@@ -244,6 +244,19 @@ class AbstractController : public ClockedObject, public Consumer
     Addr makeLineAddress(Addr addr) const;
     std::string printAddress(Addr addr) const;
 
+    /**
+     * Inject a committed TCC cache line into the protocol network.
+     *
+     * Non-TCC controllers deliberately implement this as a no-op.  A TCC
+     * SLICC controller generates a method with the same signature, so a
+     * call through AbstractController dispatches to the protocol-specific
+     * implementation without making the Ruby system depend on generated
+     * controller class names.
+     */
+    virtual void tccInjectCommit(const Addr &addr, const uint64_t &source,
+                                 const uint64_t &order)
+    {}
+
   protected:
     //! Profiles original cache requests including PUTs
     void profileRequest(const std::string &request);

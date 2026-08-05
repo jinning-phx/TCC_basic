@@ -1,0 +1,463 @@
+#include "mem/ruby/system/TCCSequencer.hh"
+
+#include <cstring>
+#include <memory>
+#include <vector>
+
+#include "base/logging.hh"
+#include "mem/packet.hh"
+#include "mem/request.hh"
+#include "mem/ruby/structures/CacheMemory.hh"
+#include "mem/ruby/system/RubySystem.hh"
+#include "mem/simple_mem.hh"
+
+namespace gem5
+{
+namespace ruby
+{
+
+std::map<ContextID, TCCSequencer *> TCCSequencer::s_by_context;
+
+TCCSequencer::TCCSequencer(const Params &p)
+    : Sequencer(p),
+      m_icache(p.icache), m_dcache(p.dcache),
+      m_write_buffer_capacity(p.tcc_write_buffer_bytes),
+      m_read_set_capacity(p.tcc_read_set_lines),
+      m_continuous_transactions(p.tcc_continuous_transactions),
+      ADD_STAT(m_tm_begins, "TCC transaction begin operations"),
+      ADD_STAT(m_tm_commits, "successfully committed TCC transactions"),
+      ADD_STAT(m_tm_aborts, "aborted TCC transactions"),
+      ADD_STAT(m_tm_conflict_aborts, "TCC aborts caused by conflicts"),
+      ADD_STAT(m_tm_explicit_aborts, "explicit TCC aborts"),
+      ADD_STAT(m_tm_remote_conflicts, "remote commit/read-set conflicts"),
+      ADD_STAT(m_tm_read_lines, "read-set lines accumulated at commit"),
+      ADD_STAT(m_tm_write_bytes, "transactional bytes written"),
+      ADD_STAT(m_tm_max_read_set_lines, "maximum live TCC read-set size"),
+      ADD_STAT(m_tm_max_write_buffer_bytes,
+               "maximum live private write-buffer size"),
+      ADD_STAT(m_tm_commit_wait_cycles, "cycles waiting to commit"),
+      ADD_STAT(m_tm_commit_wait_transactions,
+               "transactions that entered commit wait"),
+      ADD_STAT(m_tcc_commit_retries, "failed commit-token attempts"),
+      ADD_STAT(m_tcc_commit_grants, "commit-token grants"),
+      ADD_STAT(m_tcc_commit_packets, "transaction commit packets"),
+      ADD_STAT(m_tcc_commit_packet_lines, "line addresses in commit packets"),
+      ADD_STAT(m_tcc_commit_packet_bytes, "modeled commit packet bytes"),
+      ADD_STAT(m_tcc_observed_commits, "remote commit lines observed"),
+      ADD_STAT(m_tcc_read_overflows, "read-set capacity overflows"),
+      ADD_STAT(m_tcc_write_overflows, "write-buffer capacity overflows"),
+      ADD_STAT(m_tcc_overflow_serialized_transactions,
+               "transactions serialized after capacity overflow"),
+      ADD_STAT(m_tcc_order_waits, "ordered-transaction commit waits"),
+      ADD_STAT(m_tcc_network_waits, "commit packet transmission waits"),
+      ADD_STAT(m_tcc_continuous_begins,
+               "automatic begins after continuous commits")
+{
+    fatal_if(!m_icache || !m_dcache, "TCC requires separate I/D cache refs");
+    fatal_if(!m_write_buffer_capacity || !m_read_set_capacity,
+             "TCC capacities must be non-zero");
+    fatal_if(s_by_context.count(m_version),
+             "Multiple TCC sequencers registered for context %u", m_version);
+    s_by_context[m_version] = this;
+    m_ruby_system->registerTCCSequencer(m_version, this);
+}
+
+TCCSequencer::~TCCSequencer()
+{
+    m_ruby_system->unregisterTCCSequencer(m_version, this);
+    auto it = s_by_context.find(m_version);
+    if (it != s_by_context.end() && it->second == this)
+        s_by_context.erase(it);
+}
+
+TCCSequencer *
+TCCSequencer::forContext(ContextID context_id)
+{
+    auto it = s_by_context.find(context_id);
+    return it == s_by_context.end() ? nullptr : it->second;
+}
+
+Addr
+TCCSequencer::lineAddress(Addr address) const
+{
+    return makeLineAddress(address);
+}
+
+bool
+TCCSequencer::readWouldOverflow(Addr address) const
+{
+    Addr line = lineAddress(address);
+    return !m_read_overflowed && !m_read_versions.count(line) &&
+           m_read_versions.size() >= m_read_set_capacity;
+}
+
+bool
+TCCSequencer::writeWouldOverflow(PacketPtr pkt) const
+{
+    if (m_write_overflowed)
+        return false;
+    size_t new_bytes = 0;
+    for (unsigned i = 0; i < pkt->getSize(); ++i) {
+        if (!m_write_buffer.count(pkt->getAddr() + i))
+            ++new_bytes;
+    }
+    return m_write_buffer.size() + new_bytes > m_write_buffer_capacity;
+}
+
+bool
+TCCSequencer::tryAcquireCommitToken()
+{
+    if (m_commit_token_acquired)
+        return true;
+    if (!m_ruby_system->tccAcquireCommit(m_version)) {
+        ++m_tcc_commit_retries;
+        return false;
+    }
+    m_commit_token_acquired = true;
+    ++m_tcc_commit_grants;
+    return true;
+}
+
+bool
+TCCSequencer::acquireForOverflow()
+{
+    if (m_overflow_serialized)
+        return m_commit_token_acquired;
+    if (m_ordered &&
+        !m_ruby_system->tccOrderedCanCommit(m_sequence, m_phase)) {
+        ++m_tcc_order_waits;
+        return false;
+    }
+    if (!tryAcquireCommitToken())
+        return false;
+    m_overflow_serialized = true;
+    ++m_tcc_overflow_serialized_transactions;
+    return true;
+}
+
+void
+TCCSequencer::rememberReadVersion(Addr address)
+{
+    Addr line = lineAddress(address);
+    if (!m_read_versions.count(line)) {
+        m_read_versions[line] = m_ruby_system->tccVersion(line);
+        if (m_read_versions.size() > m_tm_max_read_set_lines.value())
+            m_tm_max_read_set_lines = m_read_versions.size();
+    }
+}
+
+bool
+TCCSequencer::loadFullyBuffered(PacketPtr pkt) const
+{
+    for (unsigned i = 0; i < pkt->getSize(); ++i) {
+        if (!m_write_buffer.count(pkt->getAddr() + i))
+            return false;
+    }
+    return true;
+}
+
+void
+TCCSequencer::overlayBufferedBytes(PacketPtr pkt) const
+{
+    auto *data = pkt->getPtr<uint8_t>();
+    for (unsigned i = 0; i < pkt->getSize(); ++i) {
+        auto it = m_write_buffer.find(pkt->getAddr() + i);
+        if (it != m_write_buffer.end())
+            data[i] = it->second;
+    }
+}
+
+void
+TCCSequencer::bufferStore(PacketPtr pkt)
+{
+    const auto *data = pkt->getConstPtr<uint8_t>();
+    for (unsigned i = 0; i < pkt->getSize(); ++i) {
+        Addr byte = pkt->getAddr() + i;
+        m_write_buffer[byte] = data[i];
+        m_write_lines.insert(lineAddress(byte));
+    }
+    m_tm_write_bytes += pkt->getSize();
+    if (m_write_buffer.size() > m_tm_max_write_buffer_bytes.value())
+        m_tm_max_write_buffer_bytes = m_write_buffer.size();
+}
+
+void
+TCCSequencer::markImmediate(PacketPtr pkt)
+{
+    m_immediate_packets.insert(pkt);
+    m_backing_store_bypass.insert(pkt);
+}
+
+bool
+TCCSequencer::consumeImmediateResponse(PacketPtr pkt)
+{
+    return m_immediate_packets.erase(pkt) != 0;
+}
+
+bool
+TCCSequencer::consumeBackingStoreBypass(PacketPtr pkt)
+{
+    return m_backing_store_bypass.erase(pkt) != 0;
+}
+
+RequestStatus
+TCCSequencer::makeRequest(PacketPtr pkt)
+{
+    if (!m_tm_active || pkt->req->isInstFetch())
+        return Sequencer::makeRequest(pkt);
+
+    fatal_if(pkt->isLLSC() || pkt->isAtomicOp() || pkt->req->isLockedRMW() ||
+             pkt->req->isSwap(),
+             "Atomic/locked requests inside a basic TCC transaction are "
+             "not supported");
+
+    const bool read_overflow = pkt->isRead() && readWouldOverflow(pkt->getAddr());
+    const bool write_overflow = pkt->isWrite() && writeWouldOverflow(pkt);
+    if (read_overflow && !m_read_overflowed) {
+        m_read_overflowed = true;
+        ++m_tcc_read_overflows;
+    }
+    if (write_overflow && !m_write_overflowed) {
+        m_write_overflowed = true;
+        ++m_tcc_write_overflows;
+    }
+    if ((read_overflow || write_overflow) && !acquireForOverflow())
+        return RequestStatus_BufferFull;
+
+    if (pkt->isWrite()) {
+        bufferStore(pkt);
+        markImmediate(pkt);
+        return RequestStatus_Issued;
+    }
+
+    if (pkt->isRead()) {
+        rememberReadVersion(pkt->getAddr());
+        if (loadFullyBuffered(pkt)) {
+            overlayBufferedBytes(pkt);
+            markImmediate(pkt);
+            return RequestStatus_Issued;
+        }
+    }
+
+    return Sequencer::makeRequest(pkt);
+}
+
+void
+TCCSequencer::tccPostDataAccess(PacketPtr pkt)
+{
+    if (m_tm_active && pkt->isRead() && !pkt->req->isInstFetch()) {
+        overlayBufferedBytes(pkt);
+    } else if (!m_tm_active && pkt->isWrite()) {
+        m_ruby_system->tccBumpVersion(lineAddress(pkt->getAddr()));
+    }
+}
+
+bool
+TCCSequencer::tmBegin()
+{
+    if (!m_ruby_system->tmEnabled() || m_tm_active || !empty())
+        return false;
+    m_tm_active = true;
+    m_doomed = false;
+    m_doomed_by_conflict = false;
+    m_commit_waiting = false;
+    m_commit_token_acquired = false;
+    m_overflow_serialized = false;
+    m_read_overflowed = false;
+    m_write_overflowed = false;
+    m_ordered = false;
+    m_begin_tick = curTick();
+    m_read_versions.clear();
+    m_write_buffer.clear();
+    m_write_lines.clear();
+    ++m_tm_begins;
+    return true;
+}
+
+bool
+TCCSequencer::tmBeginOrdered(uint64_t sequence, uint64_t phase)
+{
+    if (!tmBegin())
+        return false;
+    m_ordered = true;
+    m_sequence = sequence;
+    m_phase = phase;
+    m_ruby_system->tccRegisterOrdered(sequence, phase);
+    return true;
+}
+
+void
+TCCSequencer::finishCommitWait()
+{
+    if (!m_commit_waiting)
+        return;
+    m_tm_commit_wait_cycles += static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_commit_attempt_tick));
+    ++m_tm_commit_wait_transactions;
+    m_commit_waiting = false;
+}
+
+void
+TCCSequencer::clearTransaction()
+{
+    m_ruby_system->tccCancelCommit(m_version);
+    if (m_ordered)
+        m_ruby_system->tccUnregisterOrdered(m_sequence, m_phase);
+    m_tm_active = false;
+    m_doomed = false;
+    m_doomed_by_conflict = false;
+    m_commit_waiting = false;
+    m_commit_token_acquired = false;
+    m_overflow_serialized = false;
+    m_read_overflowed = false;
+    m_write_overflowed = false;
+    m_ordered = false;
+    m_read_versions.clear();
+    m_write_buffer.clear();
+    m_write_lines.clear();
+}
+
+void
+TCCSequencer::tmAbort(bool conflict, bool outstanding)
+{
+    if (!m_tm_active)
+        return;
+    finishCommitWait();
+    ++m_tm_aborts;
+    if (conflict) {
+        ++m_tm_conflict_aborts;
+        m_restart_pending = true;
+        m_restart_ordered = m_ordered;
+        m_restart_sequence = m_sequence;
+        m_restart_phase = m_phase;
+    } else {
+        ++m_tm_explicit_aborts;
+    }
+    clearTransaction();
+}
+
+bool
+TCCSequencer::tmConsumeRestartPending()
+{
+    bool pending = m_restart_pending;
+    m_restart_pending = false;
+    return pending;
+}
+
+bool
+TCCSequencer::tmRestart()
+{
+    if (m_tm_active)
+        return false;
+    bool ordered = m_restart_ordered;
+    uint64_t sequence = m_restart_sequence;
+    uint64_t phase = m_restart_phase;
+    m_restart_ordered = false;
+    return ordered ? tmBeginOrdered(sequence, phase) : tmBegin();
+}
+
+void
+TCCSequencer::injectCommitLine(Addr line, uint64_t order)
+{
+    m_controller->tccInjectCommit(line, m_version, order);
+}
+
+bool
+TCCSequencer::tmCommit()
+{
+    if (!m_tm_active)
+        return false;
+    if (!m_commit_waiting) {
+        m_commit_waiting = true;
+        m_commit_attempt_tick = curTick();
+    }
+    if (m_doomed) {
+        tmAbort(true);
+        return false;
+    }
+    if (!empty()) {
+        tmAbort(true, true);
+        return false;
+    }
+    if (m_ordered &&
+        !m_ruby_system->tccOrderedCanCommit(m_sequence, m_phase)) {
+        ++m_tcc_order_waits;
+        return false;
+    }
+
+    const uint64_t packet_bytes = m_write_buffer.size() +
+        m_write_lines.size() * sizeof(Addr);
+    if (!tryAcquireCommitToken())
+        return false;
+    if (!m_ruby_system->tccCommitPacketReady(m_version, packet_bytes)) {
+        ++m_tcc_network_waits;
+        return false;
+    }
+
+    for (const auto &[line, version] : m_read_versions) {
+        if (m_ruby_system->tccVersion(line) != version) {
+            tmAbort(true);
+            return false;
+        }
+    }
+
+    auto it = m_write_buffer.begin();
+    while (it != m_write_buffer.end()) {
+        Addr start = it->first;
+        Addr line = lineAddress(start);
+        Addr next = start;
+        std::vector<uint8_t> bytes;
+        while (it != m_write_buffer.end() && it->first == next &&
+               lineAddress(it->first) == line) {
+            bytes.push_back(it->second);
+            ++next;
+            ++it;
+        }
+        auto req = std::make_shared<Request>(
+            start, bytes.size(), 0, Request::funcRequestorId);
+        Packet pkt(req, MemCmd::WriteReq);
+        pkt.dataStatic(bytes.data());
+        m_ruby_system->getPhysMem()->functionalAccess(&pkt);
+    }
+
+    const uint64_t order = m_ruby_system->tccCommitSequence() + 1;
+    for (Addr line : m_write_lines) {
+        if (m_dcache->isTagPresent(line))
+            m_dcache->deallocate(line);
+        if (m_icache != m_dcache && m_icache->isTagPresent(line))
+            m_icache->deallocate(line);
+        m_ruby_system->tccBumpVersion(line);
+        injectCommitLine(line, order);
+    }
+
+    m_tm_read_lines += m_read_versions.size();
+    ++m_tm_commits;
+    ++m_tcc_commit_packets;
+    m_tcc_commit_packet_lines += m_write_lines.size();
+    m_tcc_commit_packet_bytes += packet_bytes;
+    m_ruby_system->tccReleaseCommit(m_version, true);
+    finishCommitWait();
+    clearTransaction();
+    if (m_continuous_transactions) {
+        fatal_if(!tmBegin(), "Failed to start continuous TCC transaction");
+        ++m_tcc_continuous_begins;
+    }
+    return true;
+}
+
+void
+TCCSequencer::tccObserveCommitLine(
+    Addr line, uint64_t source, uint64_t commit_order)
+{
+    if (source == m_version)
+        return;
+    ++m_tcc_observed_commits;
+    if (m_tm_active && !m_doomed && m_read_versions.count(line)) {
+        m_doomed = true;
+        m_doomed_by_conflict = true;
+        ++m_tm_remote_conflicts;
+    }
+}
+
+} // namespace ruby
+} // namespace gem5

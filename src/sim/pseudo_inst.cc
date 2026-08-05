@@ -48,9 +48,12 @@
 #include <array>
 #include <cerrno>
 #include <fstream>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "arch/generic/pcstate.hh"
 #include "base/debug.hh"
 #include "base/output.hh"
 #include "cpu/base.hh"
@@ -59,6 +62,7 @@
 #include "debug/Quiesce.hh"
 #include "debug/WorkItems.hh"
 #include "dev/net/dist_iface.hh"
+#include "mem/ruby/system/TCCSequencer.hh"
 #include "mem/se_translating_port_proxy.hh"
 #include "mem/translating_port_proxy.hh"
 #include "params/BaseCPU.hh"
@@ -101,7 +105,178 @@ const std::string DIST_RANK = "dist-rank";
  */
 const std::string DIST_SIZE = "dist-size";
 
+struct TmRegisterValue
+{
+    RegId id;
+    std::vector<uint8_t> bytes;
+
+    TmRegisterValue(const RegId &reg_id, size_t size)
+        : id(reg_id), bytes(size)
+    {}
+};
+
+struct TmRegisterCheckpoint
+{
+    std::vector<TmRegisterValue> registers;
+    std::unique_ptr<PCStateBase> pc;
+
+    explicit TmRegisterCheckpoint(ThreadContext *tc)
+        : pc(tc->pcState().clone())
+    {
+        for (const auto *reg_class : tc->getIsaPtr()->regClasses()) {
+            // System/IO side effects and miscellaneous control registers are
+            // outside the supported transaction model.  Save every ordinary
+            // architectural register class, including vector and CC state.
+            if (reg_class->type() == MiscRegClass)
+                continue;
+            for (const auto &id : *reg_class) {
+                registers.emplace_back(id, reg_class->regBytes());
+                tc->getReg(id, registers.back().bytes.data());
+            }
+        }
+        // The pseudo instruction itself has not retired yet.  A retry starts
+        // at the first instruction in the transaction, not at m5_tm_begin.
+        pc->advance();
+    }
+
+    void
+    restore(ThreadContext *tc) const
+    {
+        for (const auto &reg : registers)
+            tc->setReg(reg.id, reg.bytes.data());
+        tc->pcState(*pc);
+    }
+};
+
+std::map<ContextID, std::unique_ptr<TmRegisterCheckpoint>>
+    tmRegisterCheckpoints;
+
+void
+saveTmRegisterCheckpoint(ThreadContext *tc)
+{
+    tmRegisterCheckpoints[tc->contextId()] =
+        std::make_unique<TmRegisterCheckpoint>(tc);
+}
+
+void
+discardTmRegisterCheckpoint(ContextID id)
+{
+    tmRegisterCheckpoints.erase(id);
+}
+
+class TmRestartEvent : public Event
+{
+  private:
+    ruby::TCCSequencer *sequencer;
+    ThreadContext *tc;
+    TmRegisterCheckpoint *checkpoint;
+
+  public:
+    TmRestartEvent(ruby::TCCSequencer *seq, ThreadContext *context,
+                   TmRegisterCheckpoint *saved)
+        : Event(Default_Pri, AutoDelete), sequencer(seq), tc(context),
+          checkpoint(saved)
+    {}
+
+    ~TmRestartEvent() override { delete checkpoint; }
+
+    void
+    process() override
+    {
+        if (!sequencer->tmRestart()) {
+            auto *saved = checkpoint;
+            checkpoint = nullptr;
+            tc->getCpuPtr()->schedule(
+                new TmRestartEvent(sequencer, tc, saved),
+                tc->getCpuPtr()->clockEdge(Cycles(1)));
+            return;
+        }
+
+        checkpoint->restore(tc);
+        fatal_if(tmRegisterCheckpoints.count(tc->contextId()),
+                 "Duplicate TCC restart checkpoint for context %u",
+                 tc->contextId());
+        tmRegisterCheckpoints[tc->contextId()].reset(checkpoint);
+        checkpoint = nullptr;
+        tc->activate();
+    }
+
+    const char *description() const override
+    { return "TCC register rollback and restart"; }
+};
+
 } // anonymous namespace
+
+void
+tmbegin(ThreadContext *tc)
+{
+    auto *sequencer = ruby::TCCSequencer::forContext(tc->contextId());
+    if (!sequencer) {
+        warn("TCC begin requested without a TCC sequencer for context %u\n",
+             tc->contextId());
+        return;
+    }
+    const bool was_active = sequencer->tmActive();
+    if (!sequencer->tmBegin() && !sequencer->tmActive()) {
+        warn("TCC begin failed for context %u\n", tc->contextId());
+    } else if (!was_active) {
+        saveTmRegisterCheckpoint(tc);
+    }
+}
+
+void
+tmbeginordered(ThreadContext *tc, uint64_t sequence, uint64_t phase)
+{
+    auto *sequencer = ruby::TCCSequencer::forContext(tc->contextId());
+    if (!sequencer) {
+        warn("Ordered TCC begin requested without a TCC sequencer for "
+             "context %u\n", tc->contextId());
+        return;
+    }
+    const bool was_active = sequencer->tmActive();
+    if (!sequencer->tmBeginOrdered(sequence, phase)) {
+        warn("Ordered TCC begin failed for context %u\n", tc->contextId());
+    } else if (!was_active) {
+        saveTmRegisterCheckpoint(tc);
+    }
+}
+
+uint64_t
+tmcommit(ThreadContext *tc)
+{
+    auto *sequencer = ruby::TCCSequencer::forContext(tc->contextId());
+    if (!sequencer)
+        return 0;
+
+    const ContextID id = tc->contextId();
+    if (sequencer->tmCommit()) {
+        discardTmRegisterCheckpoint(id);
+        return 1;
+    }
+
+    if (sequencer->tmConsumeRestartPending()) {
+        auto it = tmRegisterCheckpoints.find(id);
+        fatal_if(it == tmRegisterCheckpoints.end(),
+                 "TCC conflict has no architectural checkpoint for "
+                 "context %u", id);
+        auto *checkpoint = it->second.release();
+        tmRegisterCheckpoints.erase(it);
+        tc->suspend();
+        tc->getCpuPtr()->schedule(
+            new TmRestartEvent(sequencer, tc, checkpoint),
+            tc->getCpuPtr()->clockEdge(Cycles(1)));
+    }
+    return 0;
+}
+
+void
+tmabort(ThreadContext *tc)
+{
+    auto *sequencer = ruby::TCCSequencer::forContext(tc->contextId());
+    if (sequencer)
+        sequencer->tmAbort();
+    discardTmRegisterCheckpoint(tc->contextId());
+}
 
 void
 arm(ThreadContext *tc)

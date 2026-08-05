@@ -1,0 +1,28 @@
+GEM5_ROOT ?= ../..
+M5_BUILD ?= $(GEM5_ROOT)/util/m5/build/x86/out
+CC ?= gcc
+
+CFLAGS := -O0 -g -std=gnu11 -static -nostdlib -nostartfiles -nodefaultlibs \
+	-I$(GEM5_ROOT)/include -I$(GEM5_ROOT)/util/m5/src
+M5_LIB := $(M5_BUILD)/libm5.a
+
+V25_TESTS := tm_smoke_v25 tcc_visibility_v25 tcc_clone_conflict_v25
+
+.PHONY: all clean m5
+
+all: $(V25_TESTS)
+
+m5:
+	$(MAKE) -C $(GEM5_ROOT)/util/m5 build/x86/out/libm5.a
+
+tm_smoke_v25: tm_smoke.c m5op.h $(M5_LIB)
+	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
+
+tcc_visibility_v25: tcc_visibility.c m5op.h $(M5_LIB)
+	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
+
+tcc_clone_conflict_v25: tcc_clone_conflict.c m5op.h $(M5_LIB)
+	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
+
+clean:
+	$(RM) $(V25_TESTS)

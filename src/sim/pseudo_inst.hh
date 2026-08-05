@@ -110,6 +110,10 @@ void debugbreak(ThreadContext *tc);
 void switchcpu(ThreadContext *tc);
 void workbegin(ThreadContext *tc, uint64_t workid, uint64_t threadid);
 void workend(ThreadContext *tc, uint64_t workid, uint64_t threadid);
+void tmbegin(ThreadContext *tc);
+uint64_t tmcommit(ThreadContext *tc);
+void tmabort(ThreadContext *tc);
+void tmbeginordered(ThreadContext *tc, uint64_t sequence, uint64_t phase);
 void m5Syscall(ThreadContext *tc);
 void togglesync(ThreadContext *tc);
 void triggerWorkloadEvent(ThreadContext *tc);
@@ -231,6 +235,22 @@ pseudoInstWork(ThreadContext *tc, uint8_t func, uint64_t &result)
 
       case M5OP_WORK_END:
         invokeSimcall<ABI>(tc, workend);
+        return true;
+
+      case M5OP_TM_BEGIN:
+        invokeSimcall<ABI>(tc, tmbegin);
+        return true;
+
+      case M5OP_TM_COMMIT:
+        result = invokeSimcall<ABI, store_ret>(tc, tmcommit);
+        return true;
+
+      case M5OP_TM_ABORT:
+        invokeSimcall<ABI>(tc, tmabort);
+        return true;
+
+      case M5OP_TM_BEGIN_ORDERED:
+        invokeSimcall<ABI>(tc, tmbeginordered);
         return true;
 
       case M5OP_RESERVED1:

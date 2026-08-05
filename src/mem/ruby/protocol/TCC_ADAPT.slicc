@@ -1,0 +1,4 @@
+protocol "TCC_ADAPT";
+include "TCC-msg.sm";
+include "TCC-cache.sm";
+include "TCC-dir.sm";

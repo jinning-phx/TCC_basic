@@ -1,0 +1,479 @@
+/*
+ * Basic invalidate-broadcast TCC L1 protocol.
+ *
+ * Stable cache states are deliberately limited to Invalid and Valid-Clean.
+ * There is no Shared/Modified/Exclusive owner state and no GETM/RFO path.
+ * Explicit transaction stores never enter this state machine: the Sequencer
+ * buffers them privately and publishes their line addresses with TCC_COMMIT.
+ */
+
+machine(MachineType:L1Cache, "Basic TCC L1 cache")
+ : Sequencer * sequencer;
+   CacheMemory * Icache;
+   CacheMemory * Dcache;
+   Cycles l1_request_latency := 5;
+   bool send_evictions;
+   bool is_blocked;
+
+   MessageBuffer * requestFromCache, network="To", virtual_network="2",
+       ordered="false", vnet_type="request";
+   MessageBuffer * requestToCache, network="From", virtual_network="2",
+       ordered="false", vnet_type="request";
+   MessageBuffer * responseToCache, network="From", virtual_network="4",
+       ordered="false", vnet_type="response";
+   MessageBuffer * mandatoryQueue;
+{
+  state_declaration(State, desc="TCC cache states",
+                    default="L1Cache_State_I") {
+    I,  AccessPermission:Invalid,   desc="No valid cache copy";
+    V,  AccessPermission:Read_Only, desc="Valid clean, non-exclusive copy";
+    IL, AccessPermission:Busy,      desc="Waiting for a data-load response";
+    II, AccessPermission:Busy,      desc="Waiting for an instruction response";
+    IW, AccessPermission:Busy,      desc="Waiting for data before write-through";
+  }
+
+  enumeration(Event, desc="TCC cache events") {
+    Load,        desc="Processor load";
+    Ifetch,      desc="Instruction fetch";
+    Store,       desc="Ordinary store (implicit one-line update)";
+    Replacement, desc="Clean cache replacement";
+    Data,        desc="Shared-memory data response";
+    OwnWrite,    desc="Observe own compatibility write";
+    OtherWrite,  desc="Observe another node compatibility write";
+    OwnCommit,   desc="Observe the local sequencer's TCC commit address";
+    Commit,      desc="Observe a TCC commit address";
+  }
+
+  structure(Entry, desc="TCC clean cache entry",
+            interface="AbstractCacheEntry") {
+    State CacheState,  desc="Cache state";
+    DataBlock DataBlk, desc="Clean line data";
+  }
+
+  structure(TBE, desc="TCC outstanding miss") {
+    Addr addr,   desc="Line address";
+    State TBEState, desc="Transient state";
+  }
+
+  structure(TBETable, external="yes") {
+    TBE lookup(Addr);
+    void allocate(Addr);
+    void deallocate(Addr);
+    bool isPresent(Addr);
+  }
+
+  TBETable TBEs, template="<L1Cache_TBE>",
+      constructor="m_number_of_TBEs";
+  Tick clockEdge();
+  Cycles ticksToCycles(Tick t);
+  Tick cyclesToTicks(Cycles c);
+  void set_cache_entry(AbstractCacheEntry a);
+  void unset_cache_entry();
+  void set_tbe(TBE a);
+  void unset_tbe();
+  void wakeUpBuffers(Addr a);
+  void wakeUpAllBuffers();
+  void profileMsgDelay(int virtualNetworkType, Cycles c);
+  MachineID mapAddressToMachine(Addr addr, MachineType mtype);
+
+  Entry getL1CacheEntry(Addr addr), return_by_pointer="yes" {
+    Entry d_entry := static_cast(Entry, "pointer", Dcache[addr]);
+    if (is_valid(d_entry)) {
+      return d_entry;
+    }
+    return static_cast(Entry, "pointer", Icache[addr]);
+  }
+
+  State getState(TBE tbe, Entry cache_entry, Addr addr) {
+    assert((Dcache.isTagPresent(addr) &&
+            Icache.isTagPresent(addr)) == false);
+    if (is_valid(tbe)) {
+      return tbe.TBEState;
+    }
+    if (is_valid(cache_entry)) {
+      return cache_entry.CacheState;
+    }
+    return State:I;
+  }
+
+  void setState(TBE tbe, Entry cache_entry, Addr addr, State state) {
+    if (is_valid(tbe)) {
+      tbe.TBEState := state;
+    }
+    if (is_valid(cache_entry)) {
+      cache_entry.CacheState := state;
+    }
+  }
+
+  AccessPermission getAccessPermission(Addr addr) {
+    TBE tbe := TBEs[addr];
+    Entry cache_entry := getL1CacheEntry(addr);
+    return L1Cache_State_to_permission(getState(tbe, cache_entry, addr));
+  }
+
+  void functionalRead(Addr addr, Packet *pkt) {
+    TBE tbe := TBEs[addr];
+    Entry cache_entry := getL1CacheEntry(addr);
+    if (is_valid(tbe)) {
+      error("Functional read found a TCC transient line");
+    } else if (is_valid(cache_entry)) {
+      testAndRead(addr, cache_entry.DataBlk, pkt);
+    }
+  }
+
+  int functionalWrite(Addr addr, Packet *pkt) {
+    int writes := 0;
+    TBE tbe := TBEs[addr];
+    Entry cache_entry := getL1CacheEntry(addr);
+    if (is_valid(tbe)) {
+      error("Functional write found a TCC transient line");
+    } else if (is_valid(cache_entry)) {
+      writes := writes + testAndWrite(addr, cache_entry.DataBlk, pkt);
+    }
+    return writes;
+  }
+
+  void setAccessPermission(Entry cache_entry, Addr addr, State state) {
+    if (is_valid(cache_entry)) {
+      cache_entry.changePermission(L1Cache_State_to_permission(state));
+    }
+  }
+
+  Event mandatory_request_type_to_event(RubyRequestType type) {
+    if (type == RubyRequestType:LD ||
+        type == RubyRequestType:RMW_Read ||
+        type == RubyRequestType:Load_Linked ||
+        type == RubyRequestType:Locked_RMW_Read) {
+      return Event:Load;
+    } else if (type == RubyRequestType:IFETCH) {
+      return Event:Ifetch;
+    } else if (type == RubyRequestType:ST ||
+               type == RubyRequestType:RMW_Write ||
+               type == RubyRequestType:Store_Conditional ||
+               type == RubyRequestType:ATOMIC_RETURN ||
+               type == RubyRequestType:ATOMIC_NO_RETURN ||
+               type == RubyRequestType:Locked_RMW_Write) {
+      return Event:Store;
+    }
+    error("Unsupported Ruby request in basic TCC");
+  }
+
+  out_port(requestNetwork_out, RequestMsg, requestFromCache);
+
+  void tccInjectCommit(Addr addr, uint64_t source, uint64_t order) {
+    enqueue(requestNetwork_out, RequestMsg, l1_request_latency) {
+      out_msg.addr := addr;
+      out_msg.Type := CoherenceRequestType:TCC_COMMIT;
+      out_msg.Requestor := machineID;
+      out_msg.Destination.broadcast(MachineType:L1Cache);
+      out_msg.MessageSize := MessageSizeType:Control;
+      out_msg.Data := source;
+      out_msg.DataOffset := order;
+      out_msg.DataSize := 0;
+      out_msg.Len := 0;
+    }
+  }
+
+  in_port(responseNetwork_in, ResponseMsg, responseToCache, rank=1) {
+    if (responseNetwork_in.isReady(clockEdge())) {
+      peek(responseNetwork_in, ResponseMsg, block_on="addr") {
+        Entry cache_entry := getL1CacheEntry(in_msg.addr);
+        TBE tbe := TBEs[in_msg.addr];
+        if (in_msg.Type == CoherenceResponseType:DATA) {
+          trigger(Event:Data, in_msg.addr, cache_entry, tbe);
+        } else {
+          error("Unexpected response in basic TCC");
+        }
+      }
+    }
+  }
+
+  in_port(requestNetwork_in, RequestMsg, requestToCache, rank=0) {
+    if (requestNetwork_in.isReady(clockEdge())) {
+      peek(requestNetwork_in, RequestMsg, block_on="addr") {
+        Entry cache_entry := getL1CacheEntry(in_msg.addr);
+        TBE tbe := TBEs[in_msg.addr];
+        if (in_msg.Type == CoherenceRequestType:TCC_COMMIT) {
+          if (in_msg.Requestor == machineID) {
+            trigger(Event:OwnCommit, in_msg.addr, cache_entry, tbe);
+          } else {
+            trigger(Event:Commit, in_msg.addr, cache_entry, tbe);
+          }
+        } else if (in_msg.Type == CoherenceRequestType:WRITE) {
+          if (in_msg.Requestor == machineID) {
+            trigger(Event:OwnWrite, in_msg.addr, cache_entry, tbe);
+          } else {
+            trigger(Event:OtherWrite, in_msg.addr, cache_entry, tbe);
+          }
+        } else {
+          error("Unexpected L1 request in basic TCC");
+        }
+      }
+    }
+  }
+
+  in_port(mandatoryQueue_in, RubyRequest, mandatoryQueue,
+          desc="Processor requests", rank=0) {
+    if (mandatoryQueue_in.isReady(clockEdge())) {
+      peek(mandatoryQueue_in, RubyRequest, block_on="LineAddress") {
+        Entry cache_entry := getL1CacheEntry(in_msg.LineAddress);
+        if (in_msg.Type == RubyRequestType:IFETCH) {
+          if (is_invalid(cache_entry) &&
+              Icache.cacheAvail(in_msg.LineAddress) == false) {
+            trigger(Event:Replacement,
+                    Icache.cacheProbe(in_msg.LineAddress),
+                    getL1CacheEntry(Icache.cacheProbe(in_msg.LineAddress)),
+                    TBEs[Icache.cacheProbe(in_msg.LineAddress)]);
+          } else {
+            trigger(mandatory_request_type_to_event(in_msg.Type),
+                    in_msg.LineAddress, cache_entry,
+                    TBEs[in_msg.LineAddress]);
+          }
+        } else {
+          if (is_invalid(cache_entry) &&
+              Dcache.cacheAvail(in_msg.LineAddress) == false) {
+            trigger(Event:Replacement,
+                    Dcache.cacheProbe(in_msg.LineAddress),
+                    getL1CacheEntry(Dcache.cacheProbe(in_msg.LineAddress)),
+                    TBEs[Dcache.cacheProbe(in_msg.LineAddress)]);
+          } else {
+            trigger(mandatory_request_type_to_event(in_msg.Type),
+                    in_msg.LineAddress, cache_entry,
+                    TBEs[in_msg.LineAddress]);
+          }
+        }
+      }
+    }
+  }
+
+  action(sendRead, "rd", desc="Request a clean shared-memory line") {
+    peek(mandatoryQueue_in, RubyRequest) {
+      enqueue(requestNetwork_out, RequestMsg, l1_request_latency) {
+        out_msg.addr := address;
+        if (in_msg.Type == RubyRequestType:IFETCH) {
+          out_msg.Type := CoherenceRequestType:IFETCH;
+        } else {
+          out_msg.Type := CoherenceRequestType:READ;
+        }
+        out_msg.Requestor := machineID;
+        out_msg.Destination.add(
+            mapAddressToMachine(address, MachineType:Directory));
+        out_msg.MessageSize := MessageSizeType:Control;
+      }
+    }
+  }
+
+  action(sendWrite, "wr", desc="Broadcast clean write-through line") {
+    enqueue(requestNetwork_out, RequestMsg, l1_request_latency) {
+      out_msg.addr := address;
+      out_msg.Type := CoherenceRequestType:WRITE;
+      out_msg.Requestor := machineID;
+      out_msg.Destination.broadcast(MachineType:L1Cache);
+      out_msg.Destination.add(
+          mapAddressToMachine(address, MachineType:Directory));
+      out_msg.DataBlk := cache_entry.DataBlk;
+      out_msg.MessageSize := MessageSizeType:Writeback_Data;
+    }
+  }
+
+  action(observeCommit, "tc", desc="Track conflict on commit address") {
+    peek(requestNetwork_in, RequestMsg) {
+      sequencer.tccObserveCommitLine(
+          in_msg.addr, in_msg.Data, in_msg.DataOffset);
+    }
+  }
+
+  action(readHit, "rh", desc="Complete a data read") {
+    sequencer.readCallback(address, cache_entry.DataBlk, false);
+  }
+
+  action(readMissComplete, "rm", desc="Complete a data miss") {
+    sequencer.readCallback(address, cache_entry.DataBlk, true);
+  }
+
+  action(storeComplete, "st", desc="Apply processor store to clean line") {
+    sequencer.writeCallback(address, cache_entry.DataBlk, false);
+  }
+
+  action(allocateD, "ad", desc="Allocate data cache entry") {
+    if (is_invalid(cache_entry)) {
+      set_cache_entry(Dcache.allocate(address, new Entry));
+    }
+  }
+
+  action(allocateI, "ai", desc="Allocate instruction cache entry") {
+    if (is_invalid(cache_entry)) {
+      set_cache_entry(Icache.allocate(address, new Entry));
+    }
+  }
+
+  action(allocateTBE, "at", desc="Allocate miss TBE") {
+    check_allocate(TBEs);
+    TBEs.allocate(address);
+    set_tbe(TBEs[address]);
+    tbe.addr := address;
+  }
+
+  action(writeResponseData, "wd", desc="Install clean response data") {
+    peek(responseNetwork_in, ResponseMsg) {
+      cache_entry.DataBlk := in_msg.DataBlk;
+    }
+  }
+
+  action(deallocateTBE, "dt", desc="Release miss TBE") {
+    TBEs.deallocate(address);
+    unset_tbe();
+  }
+
+  action(deallocateLine, "dl", desc="Invalidate a clean cache copy") {
+    if (Dcache.isTagPresent(address)) {
+      Dcache.deallocate(address);
+    } else if (Icache.isTagPresent(address)) {
+      Icache.deallocate(address);
+    }
+    unset_cache_entry();
+  }
+
+  action(popMandatory, "pm", desc="Pop processor request") {
+    mandatoryQueue_in.dequeue(clockEdge());
+  }
+
+  action(popRequest, "pr", desc="Pop commit/update request") {
+    Tick delay := requestNetwork_in.dequeue(clockEdge());
+    profileMsgDelay(2, ticksToCycles(delay));
+  }
+
+  action(popResponse, "ps", desc="Pop data response") {
+    Tick delay := responseNetwork_in.dequeue(clockEdge());
+    profileMsgDelay(4, ticksToCycles(delay));
+  }
+
+  action(stallRequest, "sr", desc="Wait for transient line") {
+    stall_and_wait(requestNetwork_in, address);
+  }
+
+  action(stallMandatory, "sm", desc="Wait for transient line") {
+    stall_and_wait(mandatoryQueue_in, address);
+  }
+
+  action(wakeAddress, "wa", desc="Wake blocked requests") {
+    wakeUpBuffers(address);
+  }
+
+  action(wakeAll, "wall", desc="Wake cache allocation waiters") {
+    wakeUpAllBuffers();
+  }
+
+  transition(I, Load, IL) {
+    allocateD;
+    allocateTBE;
+    sendRead;
+    popMandatory;
+  }
+
+  transition(I, Ifetch, II) {
+    allocateI;
+    allocateTBE;
+    sendRead;
+    popMandatory;
+  }
+
+  transition(I, Store, IW) {
+    allocateD;
+    allocateTBE;
+    sendRead;
+    popMandatory;
+  }
+
+  transition(IL, Data, V) {
+    writeResponseData;
+    readMissComplete;
+    deallocateTBE;
+    popResponse;
+    wakeAddress;
+    wakeAll;
+  }
+
+  transition(II, Data, V) {
+    writeResponseData;
+    readMissComplete;
+    deallocateTBE;
+    popResponse;
+    wakeAddress;
+    wakeAll;
+  }
+
+  transition(IW, Data, V) {
+    writeResponseData;
+    storeComplete;
+    sendWrite;
+    deallocateTBE;
+    popResponse;
+    wakeAddress;
+    wakeAll;
+  }
+
+  transition(V, {Load, Ifetch}) {
+    readHit;
+    popMandatory;
+  }
+
+  transition(V, Store) {
+    storeComplete;
+    sendWrite;
+    popMandatory;
+  }
+
+  transition(V, Replacement, I) {
+    deallocateLine;
+    wakeAll;
+  }
+
+  transition(I, Replacement) {
+    wakeAll;
+  }
+
+  transition(V, OtherWrite, I) {
+    deallocateLine;
+    popRequest;
+    wakeAddress;
+    wakeAll;
+  }
+
+  transition(I, OtherWrite) {
+    popRequest;
+  }
+
+  transition({I, V}, OwnWrite) {
+    popRequest;
+  }
+
+  transition(V, Commit, I) {
+    observeCommit;
+    deallocateLine;
+    popRequest;
+    wakeAddress;
+    wakeAll;
+  }
+
+  transition(I, Commit) {
+    observeCommit;
+    popRequest;
+  }
+
+  transition({I, V, IL, II, IW}, OwnCommit) {
+    popRequest;
+  }
+
+  transition({IL, II, IW}, {Commit, OtherWrite}) {
+    stallRequest;
+  }
+
+  transition({IL, II, IW}, {Load, Ifetch, Store, Replacement}) {
+    stallMandatory;
+  }
+
+  transition({IL, II, IW}, OwnWrite) {
+    popRequest;
+  }
+}

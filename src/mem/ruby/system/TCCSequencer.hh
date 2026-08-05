@@ -1,0 +1,129 @@
+/*
+ * Transactional Coherence and Consistency sequencer for gem5 v25.
+ *
+ * Transactional stores are byte-buffered here and never enter Ruby before
+ * commit.  Loads use ordinary clean Ruby lines, with read-your-writes
+ * overlay, while a system-wide version map validates the speculative reads.
+ */
+
+#ifndef __MEM_RUBY_SYSTEM_TCCSEQUENCER_HH__
+#define __MEM_RUBY_SYSTEM_TCCSEQUENCER_HH__
+
+#include <map>
+#include <set>
+#include <unordered_set>
+
+#include "base/statistics.hh"
+#include "mem/ruby/system/Sequencer.hh"
+#include "params/TCCSequencer.hh"
+
+namespace gem5
+{
+namespace ruby
+{
+
+class TCCSequencer : public Sequencer
+{
+  public:
+    using Params = TCCSequencerParams;
+    TCCSequencer(const Params &p);
+    ~TCCSequencer() override;
+
+    /** Return the TCC sequencer associated with a CPU context, if any. */
+    static TCCSequencer *forContext(ContextID context_id);
+
+    RequestStatus makeRequest(PacketPtr pkt) override;
+    bool consumeImmediateResponse(PacketPtr pkt) override;
+    bool consumeBackingStoreBypass(PacketPtr pkt) override;
+
+    bool tmBegin();
+    bool tmBeginOrdered(uint64_t sequence, uint64_t phase);
+    bool tmCommit();
+    void tmAbort(bool conflict = false, bool outstanding = false);
+    bool tmActive() const { return m_tm_active; }
+    bool tmConsumeRestartPending();
+    bool tmRestart();
+
+    void tccObserveCommitLine(
+        Addr line, uint64_t source, uint64_t commit_order) override;
+
+  protected:
+    void tccPostDataAccess(PacketPtr pkt) override;
+
+  private:
+    static std::map<ContextID, TCCSequencer *> s_by_context;
+
+    Addr lineAddress(Addr address) const;
+    bool readWouldOverflow(Addr address) const;
+    bool writeWouldOverflow(PacketPtr pkt) const;
+    bool acquireForOverflow();
+    bool tryAcquireCommitToken();
+    void rememberReadVersion(Addr address);
+    bool loadFullyBuffered(PacketPtr pkt) const;
+    void overlayBufferedBytes(PacketPtr pkt) const;
+    void bufferStore(PacketPtr pkt);
+    void markImmediate(PacketPtr pkt);
+    void finishCommitWait();
+    void clearTransaction();
+    void injectCommitLine(Addr line, uint64_t order);
+
+    CacheMemory *m_icache;
+    CacheMemory *m_dcache;
+    const unsigned m_write_buffer_capacity;
+    const unsigned m_read_set_capacity;
+    const bool m_continuous_transactions;
+
+    bool m_tm_active = false;
+    bool m_doomed = false;
+    bool m_doomed_by_conflict = false;
+    bool m_restart_pending = false;
+    bool m_restart_ordered = false;
+    bool m_commit_waiting = false;
+    bool m_commit_token_acquired = false;
+    bool m_overflow_serialized = false;
+    bool m_read_overflowed = false;
+    bool m_write_overflowed = false;
+    bool m_ordered = false;
+    uint64_t m_restart_sequence = 0;
+    uint64_t m_restart_phase = 0;
+    uint64_t m_sequence = 0;
+    uint64_t m_phase = 0;
+    Tick m_begin_tick = 0;
+    Tick m_commit_attempt_tick = 0;
+
+    std::map<Addr, uint64_t> m_read_versions;
+    std::map<Addr, uint8_t> m_write_buffer;
+    std::set<Addr> m_write_lines;
+    std::unordered_set<PacketPtr> m_immediate_packets;
+    std::unordered_set<PacketPtr> m_backing_store_bypass;
+
+    statistics::Scalar m_tm_begins;
+    statistics::Scalar m_tm_commits;
+    statistics::Scalar m_tm_aborts;
+    statistics::Scalar m_tm_conflict_aborts;
+    statistics::Scalar m_tm_explicit_aborts;
+    statistics::Scalar m_tm_remote_conflicts;
+    statistics::Scalar m_tm_read_lines;
+    statistics::Scalar m_tm_write_bytes;
+    statistics::Scalar m_tm_max_read_set_lines;
+    statistics::Scalar m_tm_max_write_buffer_bytes;
+    statistics::Scalar m_tm_commit_wait_cycles;
+    statistics::Scalar m_tm_commit_wait_transactions;
+    statistics::Scalar m_tcc_commit_retries;
+    statistics::Scalar m_tcc_commit_grants;
+    statistics::Scalar m_tcc_commit_packets;
+    statistics::Scalar m_tcc_commit_packet_lines;
+    statistics::Scalar m_tcc_commit_packet_bytes;
+    statistics::Scalar m_tcc_observed_commits;
+    statistics::Scalar m_tcc_read_overflows;
+    statistics::Scalar m_tcc_write_overflows;
+    statistics::Scalar m_tcc_overflow_serialized_transactions;
+    statistics::Scalar m_tcc_order_waits;
+    statistics::Scalar m_tcc_network_waits;
+    statistics::Scalar m_tcc_continuous_begins;
+};
+
+} // namespace ruby
+} // namespace gem5
+
+#endif // __MEM_RUBY_SYSTEM_TCCSEQUENCER_HH__

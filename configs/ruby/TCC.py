@@ -1,0 +1,134 @@
+"""Ruby configuration for the independent TCC protocol on gem5 v25."""
+
+import importlib
+import math
+
+import m5
+from m5.defines import buildEnv
+from m5.objects import *
+
+from .Ruby import create_directories, create_topology, send_evicts
+
+
+class L1Cache(RubyCache):
+    pass
+
+
+def define_options(parser):
+    parser.add_argument("--tcc-write-buffer-bytes", type=int, default=8192)
+    parser.add_argument("--tcc-read-set-lines", type=int, default=192)
+    parser.add_argument("--tcc-commit-overhead-cycles", type=int, default=4)
+    parser.add_argument("--tcc-commit-bytes-per-cycle", type=int, default=16)
+    parser.add_argument("--tcc-continuous-transactions", action="store_true")
+    parser.add_argument("--tcc-adaptive-enqueue-threshold", type=int, default=1)
+    parser.add_argument("--tcc-adaptive-bypass-limit", type=int, default=0)
+    parser.add_argument("--tcc-adaptive-min-contenders", type=int, default=2)
+    parser.add_argument("--tcc-adaptive-activation-losses", type=int, default=2)
+
+
+def create_system(
+    options, full_system, system, dma_ports, bootmem, ruby_system, cpus
+):
+    protocol = buildEnv["PROTOCOL"]
+    if protocol not in ("TCC", "TCC_OPT", "TCC_ADAPT"):
+        panic("This script requires a TCC-family protocol.")
+    if full_system or dma_ports:
+        panic("The independent TCC protocol currently supports SE mode only.")
+
+    # Shared memory is authoritative. Transactional stores stay private in the
+    # TCC sequencer and successful commits publish through TCC_COMMIT packets.
+    options.access_backing_store = True
+
+    objects = importlib.import_module("m5.objects")
+    L1Controller = getattr(objects, f"{protocol}_L1Cache_Controller")
+
+    cpu_sequencers = []
+    l1_cntrl_nodes = []
+    block_size_bits = int(math.log(options.cacheline_size, 2))
+
+    for i in range(options.num_cpus):
+        l1i_cache = L1Cache(
+            size=options.l1i_size,
+            assoc=options.l1i_assoc,
+            start_index_bit=block_size_bits,
+            is_icache=True,
+        )
+        l1d_cache = L1Cache(
+            size=options.l1d_size,
+            assoc=options.l1d_assoc,
+            start_index_bit=block_size_bits,
+            is_icache=False,
+        )
+        clk_domain = cpus[i].clk_domain
+
+        l1_cntrl = L1Controller(
+            version=i,
+            Icache=l1i_cache,
+            Dcache=l1d_cache,
+            send_evictions=send_evicts(options),
+            is_blocked=False,
+            transitions_per_cycle=options.ports,
+            clk_domain=clk_domain,
+            ruby_system=ruby_system,
+        )
+
+        cpu_seq = TCCSequencer(
+            version=i,
+            icache=l1i_cache,
+            dcache=l1d_cache,
+            tcc_write_buffer_bytes=options.tcc_write_buffer_bytes,
+            tcc_read_set_lines=options.tcc_read_set_lines,
+            tcc_continuous_transactions=options.tcc_continuous_transactions,
+            clk_domain=clk_domain,
+            ruby_system=ruby_system,
+        )
+        l1_cntrl.sequencer = cpu_seq
+        setattr(ruby_system, f"l1_cntrl{i}", l1_cntrl)
+
+        l1_cntrl.mandatoryQueue = MessageBuffer()
+        l1_cntrl.requestFromCache = MessageBuffer(ordered=True)
+        l1_cntrl.requestFromCache.out_port = ruby_system.network.in_port
+        l1_cntrl.requestToCache = MessageBuffer(ordered=True)
+        l1_cntrl.requestToCache.in_port = ruby_system.network.out_port
+        l1_cntrl.responseToCache = MessageBuffer(ordered=True)
+        l1_cntrl.responseToCache.in_port = ruby_system.network.out_port
+
+        cpu_sequencers.append(cpu_seq)
+        l1_cntrl_nodes.append(l1_cntrl)
+
+    mem_dirs, rom_dir = create_directories(
+        options, bootmem, ruby_system, system
+    )
+    dir_cntrl_nodes = list(mem_dirs)
+    if rom_dir is not None:
+        dir_cntrl_nodes.append(rom_dir)
+
+    for dir_cntrl in dir_cntrl_nodes:
+        dir_cntrl.requestToDir = MessageBuffer(ordered=True)
+        dir_cntrl.requestToDir.in_port = ruby_system.network.out_port
+        dir_cntrl.responseFromDir = MessageBuffer(ordered=True)
+        dir_cntrl.responseFromDir.out_port = ruby_system.network.in_port
+        dir_cntrl.requestToMemory = MessageBuffer()
+        dir_cntrl.responseFromMemory = MessageBuffer()
+
+    ruby_system.network.number_of_virtual_networks = 5
+    ruby_system.tm_enabled = True
+    ruby_system.tcc_protocol_enabled = True
+    ruby_system.tcc_fair_commit_arbiter = protocol == "TCC_OPT"
+    ruby_system.tcc_adaptive_commit_arbiter = protocol == "TCC_ADAPT"
+    ruby_system.tcc_commit_overhead_cycles = (
+        options.tcc_commit_overhead_cycles
+    )
+    ruby_system.tcc_commit_bytes_per_cycle = options.tcc_commit_bytes_per_cycle
+    ruby_system.tcc_adaptive_enqueue_threshold = (
+        options.tcc_adaptive_enqueue_threshold
+    )
+    ruby_system.tcc_adaptive_min_contenders = (
+        options.tcc_adaptive_min_contenders
+    )
+    ruby_system.tcc_adaptive_activation_losses = (
+        options.tcc_adaptive_activation_losses
+    )
+    ruby_system.tcc_adaptive_bypass_limit = options.tcc_adaptive_bypass_limit
+    topology = create_topology(l1_cntrl_nodes + dir_cntrl_nodes, options)
+    return cpu_sequencers, mem_dirs, topology

@@ -44,6 +44,7 @@
 #include <zlib.h>
 
 #include <cstdio>
+#include <algorithm>
 #include <list>
 
 #include "base/compiler.hh"
@@ -55,6 +56,7 @@
 #include "mem/ruby/network/Network.hh"
 #include "mem/ruby/system/DMASequencer.hh"
 #include "mem/ruby/system/Sequencer.hh"
+#include "mem/ruby/system/TCCSequencer.hh"
 #include "mem/simple_mem.hh"
 #include "sim/eventq.hh"
 #include "sim/simulate.hh"
@@ -80,6 +82,30 @@ RubySystem::RubySystem(const Params &p)
     m_block_size_bits = floorLog2(m_block_size_bytes);
     m_memory_size_bits = p.memory_size_bits;
 
+    m_tcc_commit_owner = -1;
+    m_tcc_commit_sequence = 0;
+    m_tcc_commit_overhead_cycles = p.tcc_commit_overhead_cycles;
+    m_tcc_commit_bytes_per_cycle = p.tcc_commit_bytes_per_cycle;
+    m_tm_enabled = p.tm_enabled;
+    m_tcc_protocol_enabled = p.tcc_protocol_enabled;
+    m_tcc_fair_commit_arbiter = p.tcc_fair_commit_arbiter;
+    m_tcc_adaptive_commit_arbiter = p.tcc_adaptive_commit_arbiter;
+    m_tcc_adaptive_enqueue_threshold = p.tcc_adaptive_enqueue_threshold;
+    m_tcc_adaptive_min_contenders = p.tcc_adaptive_min_contenders;
+    m_tcc_adaptive_activation_losses = p.tcc_adaptive_activation_losses;
+    m_tcc_adaptive_bypass_limit = p.tcc_adaptive_bypass_limit;
+    m_tcc_commit_ready_tick = 0;
+    m_tcc_adaptive_head_bypasses = 0;
+    m_tcc_adaptive_loss_burst = 0;
+    m_tcc_adaptive_active = false;
+    m_tcc_adaptive_token_contended = false;
+    m_tcc_last_grant_context = 0;
+    m_tcc_last_grant_was_bypass = false;
+    fatal_if(m_tcc_commit_bytes_per_cycle == 0,
+             "TCC commit bandwidth must be non-zero");
+    fatal_if(m_tcc_fair_commit_arbiter && m_tcc_adaptive_commit_arbiter,
+             "FIFO and adaptive TCC arbiters are mutually exclusive");
+
     // Resize to the size of different machine types
     m_abstract_controls.resize(MachineType_NUM);
 
@@ -94,6 +120,212 @@ void
 RubySystem::registerNetwork(Network* network_ptr)
 {
     m_networks.emplace_back(network_ptr);
+}
+
+void
+RubySystem::registerTCCSequencer(uint32_t id, TCCSequencer *sequencer)
+{
+    fatal_if(!sequencer, "Cannot register a null TCC sequencer");
+    fatal_if(m_tcc_sequencers.count(id),
+             "Duplicate TCC sequencer id %u", id);
+    m_tcc_sequencers[id] = sequencer;
+}
+
+void
+RubySystem::unregisterTCCSequencer(uint32_t id, TCCSequencer *sequencer)
+{
+    tccCancelCommit(id);
+    auto it = m_tcc_sequencers.find(id);
+    if (it != m_tcc_sequencers.end() && it->second == sequencer)
+        m_tcc_sequencers.erase(it);
+}
+
+TCCSequencer *
+RubySystem::getTCCSequencer(uint32_t id) const
+{
+    auto it = m_tcc_sequencers.find(id);
+    return it == m_tcc_sequencers.end() ? nullptr : it->second;
+}
+
+uint64_t
+RubySystem::tccVersion(Addr line_addr) const
+{
+    auto it = m_tcc_versions.find(line_addr);
+    return it == m_tcc_versions.end() ? 0 : it->second;
+}
+
+void
+RubySystem::tccBumpVersion(Addr line_addr)
+{
+    ++m_tcc_versions[line_addr];
+}
+
+bool
+RubySystem::tccAcquireCommit(uint32_t id)
+{
+    m_tcc_last_grant_was_bypass = false;
+    if (m_tcc_commit_owner == static_cast<int64_t>(id))
+        return true;
+
+    if (m_tcc_fair_commit_arbiter) {
+        if (!m_tcc_commit_waiter_set.count(id)) {
+            m_tcc_commit_waiters.push_back(id);
+            m_tcc_commit_waiter_set.insert(id);
+        }
+        if (m_tcc_commit_owner != -1 || m_tcc_commit_waiters.front() != id)
+            return false;
+        m_tcc_commit_waiters.pop_front();
+        m_tcc_commit_waiter_set.erase(id);
+        m_tcc_commit_owner = id;
+        m_tcc_last_grant_context = id;
+        return true;
+    }
+
+    if (m_tcc_adaptive_commit_arbiter) {
+        if (m_tcc_commit_waiter_set.count(id)) {
+            if (m_tcc_commit_owner != -1 || m_tcc_commit_waiters.front() != id)
+                return false;
+            m_tcc_commit_waiters.pop_front();
+            m_tcc_commit_waiter_set.erase(id);
+            m_tcc_adaptive_losses.erase(id);
+            m_tcc_adaptive_head_bypasses = 0;
+            m_tcc_adaptive_token_contended = false;
+            m_tcc_commit_owner = id;
+            m_tcc_last_grant_context = id;
+            return true;
+        }
+
+        if (m_tcc_commit_owner == -1 && m_tcc_commit_waiters.empty()) {
+            m_tcc_adaptive_losses.erase(id);
+            m_tcc_adaptive_token_contended = false;
+            m_tcc_commit_owner = id;
+            m_tcc_last_grant_context = id;
+            return true;
+        }
+
+        if (m_tcc_commit_owner == -1 &&
+            m_tcc_adaptive_head_bypasses < m_tcc_adaptive_bypass_limit) {
+            ++m_tcc_adaptive_head_bypasses;
+            m_tcc_adaptive_losses.erase(id);
+            m_tcc_adaptive_token_contended = false;
+            m_tcc_commit_owner = id;
+            m_tcc_last_grant_context = id;
+            m_tcc_last_grant_was_bypass = true;
+            return true;
+        }
+
+        uint32_t &losses = m_tcc_adaptive_losses[id];
+        ++losses;
+        ++m_tcc_adaptive_loss_burst;
+        m_tcc_adaptive_recent_losers.insert(id);
+        m_tcc_adaptive_token_contended = true;
+        if (m_tcc_adaptive_loss_burst >= m_tcc_adaptive_activation_losses &&
+            m_tcc_adaptive_recent_losers.size() >=
+                m_tcc_adaptive_min_contenders) {
+            m_tcc_adaptive_active = true;
+        }
+        if (m_tcc_adaptive_active &&
+            losses >= m_tcc_adaptive_enqueue_threshold &&
+            !m_tcc_commit_waiter_set.count(id)) {
+            m_tcc_commit_waiters.push_back(id);
+            m_tcc_commit_waiter_set.insert(id);
+        }
+        return false;
+    }
+
+    if (m_tcc_commit_owner != -1)
+        return false;
+    m_tcc_commit_owner = id;
+    m_tcc_last_grant_context = id;
+    return true;
+}
+
+void
+RubySystem::tccCancelCommit(uint32_t id)
+{
+    if (m_tcc_commit_owner == static_cast<int64_t>(id)) {
+        m_tcc_commit_owner = -1;
+        m_tcc_commit_ready_tick = 0;
+    }
+    m_tcc_adaptive_losses.erase(id);
+    m_tcc_adaptive_recent_losers.erase(id);
+    if (m_tcc_commit_waiter_set.erase(id)) {
+        auto it = std::find(m_tcc_commit_waiters.begin(),
+                            m_tcc_commit_waiters.end(), id);
+        fatal_if(it == m_tcc_commit_waiters.end(),
+                 "TCC FIFO and waiter set are inconsistent");
+        bool was_head = it == m_tcc_commit_waiters.begin();
+        m_tcc_commit_waiters.erase(it);
+        if (was_head)
+            m_tcc_adaptive_head_bypasses = 0;
+    }
+    if (m_tcc_adaptive_commit_arbiter && m_tcc_commit_waiters.empty() &&
+        m_tcc_commit_owner == -1) {
+        m_tcc_adaptive_active = false;
+        m_tcc_adaptive_loss_burst = 0;
+        m_tcc_adaptive_recent_losers.clear();
+        m_tcc_adaptive_token_contended = false;
+    }
+}
+
+bool
+RubySystem::tccCommitPacketReady(uint32_t id, uint64_t packet_bytes)
+{
+    fatal_if(m_tcc_commit_owner != static_cast<int64_t>(id),
+             "TCC context %u does not own the commit token", id);
+    if (!m_tcc_commit_ready_tick) {
+        const uint64_t transfer =
+            (packet_bytes + m_tcc_commit_bytes_per_cycle - 1) /
+            m_tcc_commit_bytes_per_cycle;
+        m_tcc_commit_ready_tick = clockEdge(
+            Cycles(m_tcc_commit_overhead_cycles + transfer));
+    }
+    return curTick() >= m_tcc_commit_ready_tick;
+}
+
+void
+RubySystem::tccReleaseCommit(uint32_t id, bool committed)
+{
+    fatal_if(m_tcc_commit_owner != static_cast<int64_t>(id),
+             "TCC context %u released an unowned token", id);
+    if (committed)
+        ++m_tcc_commit_sequence;
+    m_tcc_commit_owner = -1;
+    m_tcc_commit_ready_tick = 0;
+    if (m_tcc_adaptive_commit_arbiter && m_tcc_commit_waiters.empty()) {
+        m_tcc_adaptive_active = false;
+        m_tcc_adaptive_loss_burst = 0;
+        m_tcc_adaptive_recent_losers.clear();
+    }
+    m_tcc_adaptive_token_contended = false;
+}
+
+void
+RubySystem::tccRegisterOrdered(uint64_t sequence, uint64_t phase)
+{
+    m_tcc_active_phases[sequence].insert(phase);
+}
+
+void
+RubySystem::tccUnregisterOrdered(uint64_t sequence, uint64_t phase)
+{
+    auto seq = m_tcc_active_phases.find(sequence);
+    fatal_if(seq == m_tcc_active_phases.end(),
+             "Unknown ordered TCC sequence %llu",
+             static_cast<unsigned long long>(sequence));
+    auto item = seq->second.find(phase);
+    fatal_if(item == seq->second.end(), "Unknown ordered TCC phase");
+    seq->second.erase(item);
+    if (seq->second.empty())
+        m_tcc_active_phases.erase(seq);
+}
+
+bool
+RubySystem::tccOrderedCanCommit(uint64_t sequence, uint64_t phase) const
+{
+    auto seq = m_tcc_active_phases.find(sequence);
+    return seq != m_tcc_active_phases.end() && !seq->second.empty() &&
+           *seq->second.begin() == phase;
 }
 
 void

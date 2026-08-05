@@ -1,0 +1,61 @@
+/*
+ * Basic Transactional Coherence and Consistency (TCC) messages.
+ *
+ * The protocol deliberately has no GETM/ownership message. All cache copies
+ * are clean, non-exclusive copies. Explicit transactions buffer stores in the
+ * Sequencer and publish them with TCC_COMMIT. Ordinary stores are modeled as
+ * single-line write-through updates for boot/runtime compatibility.
+ */
+
+enumeration(CoherenceRequestType, desc="TCC request types") {
+  READ,       desc="Read a clean cache-line copy from shared memory";
+  IFETCH,     desc="Fetch a clean instruction cache-line copy";
+  WRITE,      desc="Nontransactional write-through update";
+  TCC_COMMIT, desc="Addr-only TCC commit notification/invalidation";
+}
+
+enumeration(CoherenceResponseType, desc="TCC response types") {
+  DATA,       desc="Clean data returned by shared memory";
+}
+
+structure(RequestMsg, desc="TCC request", interface="Message") {
+  Addr addr,                 desc="Physical cache-line address";
+  CoherenceRequestType Type,   desc="Request type";
+  MachineID Requestor,         desc="Initiating node";
+  NetDest Destination,         desc="Destination mask";
+  DataBlock DataBlk,           desc="Full line for write-through compatibility";
+  MessageSizeType MessageSize, desc="Network size category";
+  uint64_t Data,               desc="TCC source context";
+  uint64_t DataOffset,         desc="TCC global commit order";
+  int DataSize,                desc="Reserved";
+  int Len,                     desc="Reserved";
+
+  bool functionalRead(Packet *pkt) {
+    if (Type == CoherenceRequestType:WRITE) {
+      return testAndRead(addr, DataBlk, pkt);
+    }
+    return false;
+  }
+
+  bool functionalWrite(Packet *pkt) {
+    return testAndWrite(addr, DataBlk, pkt);
+  }
+}
+
+structure(ResponseMsg, desc="TCC response", interface="Message") {
+  Addr addr,                 desc="Physical cache-line address";
+  CoherenceResponseType Type,  desc="Response type";
+  MachineID Sender,            desc="Sender";
+  NetDest Destination,         desc="Destination";
+  DataBlock DataBlk,           desc="Clean cache-line data";
+  bool Dirty, default="false", desc="Always false in basic TCC";
+  MessageSizeType MessageSize, desc="Network size category";
+
+  bool functionalRead(Packet *pkt) {
+    return testAndRead(addr, DataBlk, pkt);
+  }
+
+  bool functionalWrite(Packet *pkt) {
+    return testAndWrite(addr, DataBlk, pkt);
+  }
+}

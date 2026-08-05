@@ -35,6 +35,9 @@
 #ifndef __MEM_RUBY_SYSTEM_RUBYSYSTEM_HH__
 #define __MEM_RUBY_SYSTEM_RUBYSYSTEM_HH__
 
+#include <deque>
+#include <map>
+#include <set>
 #include <unordered_map>
 
 #include "base/callback.hh"
@@ -60,6 +63,7 @@ namespace ruby
 
 class Network;
 class AbstractController;
+class TCCSequencer;
 
 class RubySystem : public ClockedObject
 {
@@ -121,6 +125,31 @@ class RubySystem : public ClockedObject
 
     const ProtocolInfo& getProtocolInfo() { return *protocolInfo; }
 
+    // Global TCC versioning and commit arbitration.  Transaction-local
+    // read/write state remains in TCCSequencer.
+    void registerTCCSequencer(uint32_t id, TCCSequencer *sequencer);
+    void unregisterTCCSequencer(uint32_t id, TCCSequencer *sequencer);
+    TCCSequencer *getTCCSequencer(uint32_t id) const;
+    uint64_t tccVersion(Addr line_addr) const;
+    void tccBumpVersion(Addr line_addr);
+    bool tccAcquireCommit(uint32_t context_id);
+    void tccCancelCommit(uint32_t context_id);
+    bool tccCommitPacketReady(uint32_t context_id, uint64_t packet_bytes);
+    void tccReleaseCommit(uint32_t context_id, bool committed);
+    void tccRegisterOrdered(uint64_t sequence, uint64_t phase);
+    void tccUnregisterOrdered(uint64_t sequence, uint64_t phase);
+    bool tccOrderedCanCommit(uint64_t sequence, uint64_t phase) const;
+    uint64_t tccCommitSequence() const { return m_tcc_commit_sequence; }
+    bool tmEnabled() const { return m_tm_enabled; }
+    bool tccProtocolEnabled() const { return m_tcc_protocol_enabled; }
+    bool tccFairCommitArbiter() const { return m_tcc_fair_commit_arbiter; }
+    bool tccAdaptiveCommitArbiter() const
+    { return m_tcc_adaptive_commit_arbiter; }
+    bool tccCommitQueued(uint32_t id) const
+    { return m_tcc_commit_waiter_set.count(id) != 0; }
+    bool tccGrantWasBypass(uint32_t id) const
+    { return m_tcc_last_grant_context == id && m_tcc_last_grant_was_bypass; }
+
   private:
     // Private copy constructor and assignment operator
     RubySystem(const RubySystem& obj);
@@ -165,6 +194,33 @@ class RubySystem : public ClockedObject
     std::unordered_map<unsigned, std::vector<AbstractController*>> netCntrls;
 
     std::unique_ptr<ProtocolInfo> protocolInfo;
+
+    std::map<uint32_t, TCCSequencer *> m_tcc_sequencers;
+    std::map<Addr, uint64_t> m_tcc_versions;
+    int64_t m_tcc_commit_owner;
+    uint64_t m_tcc_commit_sequence;
+    uint32_t m_tcc_commit_overhead_cycles;
+    uint32_t m_tcc_commit_bytes_per_cycle;
+    bool m_tm_enabled;
+    bool m_tcc_protocol_enabled;
+    bool m_tcc_fair_commit_arbiter;
+    bool m_tcc_adaptive_commit_arbiter;
+    uint32_t m_tcc_adaptive_enqueue_threshold;
+    uint32_t m_tcc_adaptive_min_contenders;
+    uint32_t m_tcc_adaptive_activation_losses;
+    uint32_t m_tcc_adaptive_bypass_limit;
+    Tick m_tcc_commit_ready_tick;
+    std::deque<uint32_t> m_tcc_commit_waiters;
+    std::set<uint32_t> m_tcc_commit_waiter_set;
+    std::map<uint32_t, uint32_t> m_tcc_adaptive_losses;
+    std::set<uint32_t> m_tcc_adaptive_recent_losers;
+    uint32_t m_tcc_adaptive_head_bypasses;
+    uint32_t m_tcc_adaptive_loss_burst;
+    bool m_tcc_adaptive_active;
+    bool m_tcc_adaptive_token_contended;
+    uint32_t m_tcc_last_grant_context;
+    bool m_tcc_last_grant_was_bypass;
+    std::map<uint64_t, std::multiset<uint64_t>> m_tcc_active_phases;
 
   public:
     Profiler* m_profiler;

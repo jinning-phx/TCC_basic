@@ -75,6 +75,10 @@
 
 #define M5OP_WORK_BEGIN         0x5a
 #define M5OP_WORK_END           0x5b
+#define M5OP_TM_BEGIN           0x5c
+#define M5OP_TM_COMMIT          0x5d
+#define M5OP_TM_ABORT           0x5e
+#define M5OP_TM_BEGIN_ORDERED   0x5f
 
 #define M5OP_DIST_TOGGLE_SYNC   0x62
 
@@ -107,6 +111,10 @@
     M5OP(m5_panic, M5OP_PANIC)                                  \
     M5OP(m5_work_begin, M5OP_WORK_BEGIN)                        \
     M5OP(m5_work_end, M5OP_WORK_END)                            \
+    M5OP(m5_tm_begin, M5OP_TM_BEGIN)                            \
+    M5OP(m5_tm_commit, M5OP_TM_COMMIT)                          \
+    M5OP(m5_tm_abort, M5OP_TM_ABORT)                            \
+    M5OP(m5_tm_begin_ordered, M5OP_TM_BEGIN_ORDERED)            \
     M5OP(m5_dist_toggle_sync, M5OP_DIST_TOGGLE_SYNC)            \
     M5OP(m5_workload, M5OP_WORKLOAD)                            \
     M5OP(m5_hypercall, M5OP_HYPERCALL)                          \

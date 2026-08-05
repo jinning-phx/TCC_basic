@@ -43,6 +43,15 @@ config RUBY_PROTOCOL_MESI_Three_Level_HTM
 config RUBY_PROTOCOL_MI_example
     bool "MI example"
     default n
+config RUBY_PROTOCOL_TCC
+    bool "Transactional Coherence and Consistency"
+    default n
+config RUBY_PROTOCOL_TCC_OPT
+    bool "TCC with FIFO commit arbitration"
+    default n
+config RUBY_PROTOCOL_TCC_ADAPT
+    bool "TCC with adaptive commit arbitration"
+    default n
 config RUBY_PROTOCOL_MOESI_CMP_directory
     bool "MOESI CMP directory"
     default n

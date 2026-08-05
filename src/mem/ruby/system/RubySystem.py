@@ -58,6 +58,37 @@ class RubySystem(ClockedObject):
         store and only use ruby for timing.",
     )
 
+    # Transactional Coherence and Consistency model.  Defaults keep all
+    # non-TCC Ruby protocols unchanged.
+    tm_enabled = Param.Bool(False, "enable TCC transaction boundaries")
+    tcc_protocol_enabled = Param.Bool(
+        False, "enable transaction-wide TCC commit broadcasts"
+    )
+    tcc_fair_commit_arbiter = Param.Bool(
+        False, "grant the commit token in FIFO order"
+    )
+    tcc_adaptive_commit_arbiter = Param.Bool(
+        False, "enable adaptive immediate/FIFO commit arbitration"
+    )
+    tcc_commit_overhead_cycles = Param.UInt32(
+        4, "fixed arbitration and packet-header latency"
+    )
+    tcc_commit_bytes_per_cycle = Param.UInt32(
+        16, "serialized TCC commit packet bandwidth"
+    )
+    tcc_adaptive_enqueue_threshold = Param.UInt32(
+        1, "losses before an adaptive requester joins the FIFO"
+    )
+    tcc_adaptive_min_contenders = Param.UInt32(
+        2, "recent contenders required to activate adaptive FIFO"
+    )
+    tcc_adaptive_activation_losses = Param.UInt32(
+        2, "global loss burst required to activate adaptive FIFO"
+    )
+    tcc_adaptive_bypass_limit = Param.UInt32(
+        0, "bounded grants allowed ahead of an adaptive FIFO head"
+    )
+
     # Profiler related configuration variables
     hot_lines = Param.Bool(False, "")
     all_instructions = Param.Bool(False, "")

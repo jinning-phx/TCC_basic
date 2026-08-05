@@ -148,6 +148,13 @@ class Sequencer : public RubyPort
     virtual bool empty() const;
     int outstandingCount() const override { return m_outstanding_count; }
 
+    /**
+     * Hook used only by the TCC Ruby protocol when it observes a committed
+     * line.  Ordinary Ruby sequencers intentionally ignore these messages;
+     * TCCSequencer overrides this method to perform version/conflict checks.
+     */
+    virtual void tccObserveCommitLine(Addr, uint64_t, uint64_t) {}
+
     bool isDeadlockEventScheduled() const override
     { return deadlockCheckEvent.scheduled(); }
 
@@ -227,6 +234,9 @@ class Sequencer : public RubyPort
                                      Cycles initialRequestTime,
                                      Cycles forwardRequestTime,
                                      Cycles firstResponseTime);
+
+    /** Called after Ruby has copied load/store data but before CPU response. */
+    virtual void tccPostDataAccess(PacketPtr) {}
 
     void recordMissLatency(SequencerRequest* srequest, bool llscSuccess,
                            const MachineType respondingMach,

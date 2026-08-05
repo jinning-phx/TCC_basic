@@ -162,6 +162,7 @@ structure (Sequencer, external = "yes") {
 
   void recordRequestType(SequencerRequestType);
   bool checkResourceAvailable(CacheResourceType, Addr);
+  void tccObserveCommitLine(Addr, uint64_t, uint64_t);
 }
 
 structure (HTMSequencer, interface="Sequencer", external = "yes") {

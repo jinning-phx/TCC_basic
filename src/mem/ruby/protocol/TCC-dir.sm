@@ -1,0 +1,248 @@
+/*
+ * Basic TCC shared-memory directory endpoint.
+ *
+ * This machine tracks no sharers and no owner. Memory is always authoritative.
+ * Clean reads fetch from memory; compatibility writes update memory directly.
+ */
+
+machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
+ : DirectoryMemory * directory;
+   Cycles to_mem_ctrl_latency := 5;
+   Cycles directory_latency := 6;
+
+   MessageBuffer * requestToDir, network="From", virtual_network="2",
+       ordered="false", vnet_type="request";
+   MessageBuffer * responseFromDir, network="To", virtual_network="4",
+       ordered="false", vnet_type="response";
+   MessageBuffer * requestToMemory;
+   MessageBuffer * responseFromMemory;
+{
+  state_declaration(State, desc="TCC memory endpoint states",
+                    default="Directory_State_I") {
+    I, AccessPermission:Read_Write,
+       desc="Memory is authoritative; no cache owner exists";
+    R, AccessPermission:Busy, desc="Waiting for a memory read";
+    W, AccessPermission:Busy, desc="Waiting for a write-through ack";
+  }
+
+  enumeration(Event, desc="TCC directory events") {
+    Read,       desc="Read or instruction fetch";
+    Write,      desc="Write-through compatibility update";
+    MemoryData, desc="Memory read completed";
+    MemoryAck,  desc="Memory write completed";
+  }
+
+  structure(Entry, desc="Ownerless TCC directory entry",
+            interface="AbstractCacheEntry", main="false") {
+    State DirectoryState, desc="Directory state";
+  }
+
+  structure(TBE, desc="TCC memory request") {
+    Addr PhysicalAddress,   desc="Line address";
+    State TBEState,            desc="Transient state";
+    MachineID PendingRequestor, desc="Read requester";
+    DataBlock DataBlk,         desc="Write-through data";
+  }
+
+  structure(TBETable, external="yes") {
+    TBE lookup(Addr);
+    void allocate(Addr);
+    void deallocate(Addr);
+    bool isPresent(Addr);
+  }
+
+  TBETable TBEs, template="<Directory_TBE>",
+      constructor="m_number_of_TBEs";
+
+  void set_tbe(TBE tbe);
+  void unset_tbe();
+  void wakeUpBuffers(Addr a);
+  Tick clockEdge();
+  Cycles ticksToCycles(Tick t);
+
+  State getState(TBE tbe, Addr addr) {
+    if (is_valid(tbe)) {
+      return tbe.TBEState;
+    }
+    return State:I;
+  }
+
+  void setState(TBE tbe, Addr addr, State state) {
+    if (is_valid(tbe)) {
+      tbe.TBEState := state;
+    }
+  }
+
+  AccessPermission getAccessPermission(Addr addr) {
+    TBE tbe := TBEs[addr];
+    return Directory_State_to_permission(getState(tbe, addr));
+  }
+
+  void functionalRead(Addr addr, Packet *pkt) {
+    TBE tbe := TBEs[addr];
+    if (is_valid(tbe) && getState(tbe, addr) == State:W) {
+      testAndRead(addr, tbe.DataBlk, pkt);
+    } else {
+      functionalMemoryRead(pkt);
+    }
+  }
+
+  int functionalWrite(Addr addr, Packet *pkt) {
+    int writes := 0;
+    TBE tbe := TBEs[addr];
+    if (is_valid(tbe) && getState(tbe, addr) == State:W) {
+      writes := writes + testAndWrite(addr, tbe.DataBlk, pkt);
+    }
+    writes := writes + functionalMemoryWrite(pkt);
+    return writes;
+  }
+
+  void setAccessPermission(Addr addr, State state) {
+  }
+
+  out_port(responseNetwork_out, ResponseMsg, responseFromDir);
+  out_port(memQueue_out, MemoryMsg, requestToMemory);
+
+  // Memory completions must win over new cache requests.  A busy request
+  // stream can otherwise keep restarting the generated wakeup loop before it
+  // reaches the memory-response port, leaving a completed DRAM request stuck.
+  in_port(requestNetwork_in, RequestMsg, requestToDir, rank=1) {
+    if (requestNetwork_in.isReady(clockEdge())) {
+      peek(requestNetwork_in, RequestMsg) {
+        TBE tbe := TBEs[in_msg.addr];
+        if (in_msg.Type == CoherenceRequestType:READ ||
+            in_msg.Type == CoherenceRequestType:IFETCH) {
+          trigger(Event:Read, in_msg.addr, tbe);
+        } else if (in_msg.Type == CoherenceRequestType:WRITE) {
+          trigger(Event:Write, in_msg.addr, tbe);
+        } else {
+          error("Unexpected request at TCC shared-memory endpoint");
+        }
+      }
+    }
+  }
+
+  in_port(memQueue_in, MemoryMsg, responseFromMemory, rank=0) {
+    if (memQueue_in.isReady(clockEdge())) {
+      peek(memQueue_in, MemoryMsg) {
+        if (in_msg.Type == MemoryRequestType:MEMORY_READ) {
+          trigger(Event:MemoryData, in_msg.addr, TBEs[in_msg.addr]);
+        } else if (in_msg.Type == MemoryRequestType:MEMORY_WB) {
+          trigger(Event:MemoryAck, in_msg.addr, TBEs[in_msg.addr]);
+        } else {
+          error("Unexpected memory response in TCC");
+        }
+      }
+    }
+  }
+
+  action(allocateReadTBE, "ar", desc="Remember read requester") {
+    peek(requestNetwork_in, RequestMsg) {
+      TBEs.allocate(address);
+      set_tbe(TBEs[address]);
+      tbe.PhysicalAddress := address;
+      tbe.PendingRequestor := in_msg.Requestor;
+    }
+  }
+
+  action(allocateWriteTBE, "aw", desc="Buffer compatibility write") {
+    peek(requestNetwork_in, RequestMsg) {
+      TBEs.allocate(address);
+      set_tbe(TBEs[address]);
+      tbe.PhysicalAddress := address;
+      tbe.PendingRequestor := in_msg.Requestor;
+      tbe.DataBlk := in_msg.DataBlk;
+    }
+  }
+
+  action(queueRead, "qr", desc="Read authoritative memory") {
+    peek(requestNetwork_in, RequestMsg) {
+      enqueue(memQueue_out, MemoryMsg, to_mem_ctrl_latency) {
+        out_msg.addr := address;
+        out_msg.Type := MemoryRequestType:MEMORY_READ;
+        out_msg.Sender := in_msg.Requestor;
+        out_msg.MessageSize := MessageSizeType:Request_Control;
+        out_msg.Len := 0;
+      }
+    }
+  }
+
+  action(queueWrite, "qw", desc="Write authoritative memory") {
+    peek(requestNetwork_in, RequestMsg) {
+      enqueue(memQueue_out, MemoryMsg, to_mem_ctrl_latency) {
+        out_msg.addr := address;
+        out_msg.Type := MemoryRequestType:MEMORY_WB;
+        out_msg.Sender := in_msg.Requestor;
+        out_msg.MessageSize := MessageSizeType:Writeback_Data;
+        out_msg.DataBlk := in_msg.DataBlk;
+        out_msg.Len := 0;
+      }
+    }
+  }
+
+  action(sendData, "sd", desc="Return clean memory data") {
+    peek(memQueue_in, MemoryMsg) {
+      enqueue(responseNetwork_out, ResponseMsg, directory_latency) {
+        out_msg.addr := address;
+        out_msg.Type := CoherenceResponseType:DATA;
+        out_msg.Sender := machineID;
+        out_msg.Destination.add(tbe.PendingRequestor);
+        out_msg.DataBlk := in_msg.DataBlk;
+        out_msg.Dirty := false;
+        out_msg.MessageSize := MessageSizeType:Response_Data;
+      }
+    }
+  }
+
+  action(popRequest, "pr", desc="Pop incoming cache request") {
+    requestNetwork_in.dequeue(clockEdge());
+  }
+
+  action(popMemory, "pm", desc="Pop memory response") {
+    // gem5 v25 memory ports may have a response waiting for queue space.
+    // This helper dequeues and sends the required retry notification.
+    dequeueMemRespQueue();
+  }
+
+  action(deallocateTBE, "dt", desc="Release memory TBE") {
+    TBEs.deallocate(address);
+    unset_tbe();
+  }
+
+  action(stallRequest, "sr", desc="Retry serialized same-line traffic") {
+    stall_and_wait(requestNetwork_in, address);
+  }
+
+  action(wakeAddress, "wa", desc="Wake serialized requests") {
+    wakeUpBuffers(address);
+  }
+
+  transition(I, Read, R) {
+    allocateReadTBE;
+    queueRead;
+    popRequest;
+  }
+
+  transition(R, MemoryData, I) {
+    sendData;
+    popMemory;
+    deallocateTBE;
+    wakeAddress;
+  }
+
+  transition(I, Write, W) {
+    allocateWriteTBE;
+    queueWrite;
+    popRequest;
+  }
+
+  transition(W, MemoryAck, I) {
+    popMemory;
+    deallocateTBE;
+    wakeAddress;
+  }
+
+  transition({R, W}, {Read, Write}) {
+    stallRequest;
+  }
+}

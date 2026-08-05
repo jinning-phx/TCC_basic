@@ -321,6 +321,9 @@ RubyPort::MemResponsePort::recvTimingReq(PacketPtr pkt)
 
         DPRINTF(RubyPort, "Request %s 0x%x issued\n", pkt->cmdString(),
                 pkt->getAddr());
+        if (owner.consumeImmediateResponse(pkt)) {
+            owner.ruby_hit_callback(pkt);
+        }
         return true;
     }
 
@@ -621,6 +624,9 @@ RubyPort::MemResponsePort::hitCallback(PacketPtr pkt)
     // Unless specified at configuration, all responses except failed SC
     // and Flush operations access M5 physical memory.
     bool accessPhysMem = access_backing_store;
+    if (owner.consumeBackingStoreBypass(pkt)) {
+        accessPhysMem = false;
+    }
 
     if (pkt->isLLSC()) {
         if (pkt->isWrite()) {

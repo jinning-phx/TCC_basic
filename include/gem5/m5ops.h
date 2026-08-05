@@ -66,6 +66,43 @@ void m5_load_symbol();
 void m5_panic(void);
 void m5_work_begin(uint64_t workid, uint64_t threadid);
 void m5_work_end(uint64_t workid, uint64_t threadid);
+#if defined(__x86_64__) && !defined(M5OP_ADDR)
+/* TM boundaries must not use call/ret while the transaction is active. */
+static __inline__ __attribute__((always_inline)) void
+m5_tm_begin(void)
+{
+    __asm__ __volatile__(".byte 0x0f, 0x04; .word 0x5c" ::: "memory");
+}
+
+static __inline__ __attribute__((always_inline)) void
+m5_tm_begin_ordered(uint64_t sequence, uint64_t phase)
+{
+    register uint64_t rdi __asm__("rdi") = sequence;
+    register uint64_t rsi __asm__("rsi") = phase;
+    __asm__ __volatile__(".byte 0x0f, 0x04; .word 0x5f"
+                         :: "D"(rdi), "S"(rsi) : "memory");
+}
+
+static __inline__ __attribute__((always_inline)) uint64_t
+m5_tm_commit(void)
+{
+    uint64_t result;
+    __asm__ __volatile__(".byte 0x0f, 0x04; .word 0x5d"
+                         : "=a"(result) :: "memory");
+    return result;
+}
+
+static __inline__ __attribute__((always_inline)) void
+m5_tm_abort(void)
+{
+    __asm__ __volatile__(".byte 0x0f, 0x04; .word 0x5e" ::: "memory");
+}
+#else
+void m5_tm_begin(void);
+uint64_t m5_tm_commit(void);
+void m5_tm_abort(void);
+void m5_tm_begin_ordered(uint64_t sequence, uint64_t phase);
+#endif
 void m5_hypercall(uint64_t hypercall_id);
 /*
  * Send a very generic poke to the workload so it can do something. It's up to

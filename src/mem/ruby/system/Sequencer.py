@@ -140,6 +140,23 @@ class RubyHTMSequencer(RubySequencer):
     cxx_header = "mem/ruby/system/HTMSequencer.hh"
 
 
+class TCCSequencer(RubySequencer):
+    type = "TCCSequencer"
+    cxx_class = "gem5::ruby::TCCSequencer"
+    cxx_header = "mem/ruby/system/TCCSequencer.hh"
+
+    icache = Param.RubyCache("TCC instruction cache")
+    tcc_write_buffer_bytes = Param.Unsigned(
+        8192, "private speculative write-buffer capacity"
+    )
+    tcc_read_set_lines = Param.Unsigned(
+        192, "hardware read-set line capacity"
+    )
+    tcc_continuous_transactions = Param.Bool(
+        False, "automatically start the next transaction after commit"
+    )
+
+
 class DMASequencer(RubyPort):
     type = "DMASequencer"
     cxx_header = "mem/ruby/system/DMASequencer.hh"

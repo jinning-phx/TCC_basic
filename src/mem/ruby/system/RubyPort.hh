@@ -165,6 +165,13 @@ class RubyPort : public ClockedObject
                   PortID idx=InvalidPortID) override;
 
     virtual RequestStatus makeRequest(PacketPtr pkt) = 0;
+    /**
+     * TCC may satisfy a request entirely from its private transaction
+     * buffer.  These hooks let that specialised sequencer return the packet
+     * without sending it through a Ruby controller or touching phys_mem.
+     */
+    virtual bool consumeImmediateResponse(PacketPtr) { return false; }
+    virtual bool consumeBackingStoreBypass(PacketPtr) { return false; }
     virtual int outstandingCount() const = 0;
     virtual bool isDeadlockEventScheduled() const = 0;
     virtual void descheduleDeadlockEvent() = 0;
