@@ -103,10 +103,11 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   out_port(responseNetwork_out, ResponseMsg, responseFromDir);
   out_port(memQueue_out, MemoryMsg, requestToMemory);
 
-  // Memory completions must win over new cache requests.  A busy request
-  // stream can otherwise keep restarting the generated wakeup loop before it
-  // reaches the memory-response port, leaving a completed DRAM request stuck.
-  in_port(requestNetwork_in, RequestMsg, requestToDir, rank=1) {
+  // Memory completions must win over new cache requests.  In SLICC, larger
+  // ranks have higher priority; wakeUpBuffers() then wakes ports below the
+  // currently executing rank.  Keeping requests at rank 0 is also required
+  // so a rank-1 memory completion can wake same-line requests stalled here.
+  in_port(requestNetwork_in, RequestMsg, requestToDir, rank=0) {
     if (requestNetwork_in.isReady(clockEdge())) {
       peek(requestNetwork_in, RequestMsg) {
         TBE tbe := TBEs[in_msg.addr];
@@ -122,7 +123,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     }
   }
 
-  in_port(memQueue_in, MemoryMsg, responseFromMemory, rank=0) {
+  in_port(memQueue_in, MemoryMsg, responseFromMemory, rank=1) {
     if (memQueue_in.isReady(clockEdge())) {
       peek(memQueue_in, MemoryMsg) {
         if (in_msg.Type == MemoryRequestType:MEMORY_READ) {
