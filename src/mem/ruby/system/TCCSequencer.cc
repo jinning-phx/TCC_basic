@@ -136,6 +136,13 @@ TCCSequencer::acquireForOverflow()
 }
 
 void
+TCCSequencer::tccRetryOverflowRequest()
+{
+    if (m_overflow_waiting)
+        trySendRetries();
+}
+
+void
 TCCSequencer::rememberReadVersion(Addr address)
 {
     Addr line = lineAddress(address);
@@ -213,16 +220,21 @@ TCCSequencer::makeRequest(PacketPtr pkt)
 
     const bool read_overflow = pkt->isRead() && readWouldOverflow(pkt->getAddr());
     const bool write_overflow = pkt->isWrite() && writeWouldOverflow(pkt);
-    if (read_overflow && !m_read_overflowed) {
-        m_read_overflowed = true;
-        ++m_tcc_read_overflows;
+    if (read_overflow || write_overflow) {
+        if (!acquireForOverflow()) {
+            m_overflow_waiting = true;
+            return RequestStatus_BufferFull;
+        }
+        m_overflow_waiting = false;
+        if (read_overflow) {
+            m_read_overflowed = true;
+            ++m_tcc_read_overflows;
+        }
+        if (write_overflow) {
+            m_write_overflowed = true;
+            ++m_tcc_write_overflows;
+        }
     }
-    if (write_overflow && !m_write_overflowed) {
-        m_write_overflowed = true;
-        ++m_tcc_write_overflows;
-    }
-    if ((read_overflow || write_overflow) && !acquireForOverflow())
-        return RequestStatus_BufferFull;
 
     if (pkt->isWrite()) {
         bufferStore(pkt);
@@ -263,6 +275,7 @@ TCCSequencer::tmBegin()
     m_commit_waiting = false;
     m_commit_token_acquired = false;
     m_overflow_serialized = false;
+    m_overflow_waiting = false;
     m_read_overflowed = false;
     m_write_overflowed = false;
     m_ordered = false;
@@ -309,6 +322,7 @@ TCCSequencer::clearTransaction()
     m_commit_waiting = false;
     m_commit_token_acquired = false;
     m_overflow_serialized = false;
+    m_overflow_waiting = false;
     m_read_overflowed = false;
     m_write_overflowed = false;
     m_ordered = false;

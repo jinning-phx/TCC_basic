@@ -44,6 +44,9 @@ class TCCSequencer : public Sequencer
     bool tmConsumeRestartPending();
     bool tmRestart();
 
+    /** Retry a CPU request stalled while waiting for overflow serialization. */
+    void tccRetryOverflowRequest();
+
     void tccObserveCommitLine(
         Addr line, uint64_t source, uint64_t commit_order) override;
 
@@ -81,6 +84,7 @@ class TCCSequencer : public Sequencer
     bool m_commit_waiting = false;
     bool m_commit_token_acquired = false;
     bool m_overflow_serialized = false;
+    bool m_overflow_waiting = false;
     bool m_read_overflowed = false;
     bool m_write_overflowed = false;
     bool m_ordered = false;

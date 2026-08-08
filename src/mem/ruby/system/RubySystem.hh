@@ -166,6 +166,7 @@ class RubySystem : public ClockedObject
                                      uint64_t uncompressed_trace_size);
 
     void processRubyEvent();
+    void notifyTCCOverflowWaiters(uint32_t excluding_id);
 
     // Called from `functionalRead` depending on if the protocol needs
     // partial functional reads.

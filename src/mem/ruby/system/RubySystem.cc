@@ -46,6 +46,7 @@
 #include <cstdio>
 #include <algorithm>
 #include <list>
+#include <limits>
 
 #include "base/compiler.hh"
 #include "base/intmath.hh"
@@ -147,6 +148,15 @@ RubySystem::getTCCSequencer(uint32_t id) const
     return it == m_tcc_sequencers.end() ? nullptr : it->second;
 }
 
+void
+RubySystem::notifyTCCOverflowWaiters(uint32_t excluding_id)
+{
+    for (const auto &[id, sequencer] : m_tcc_sequencers) {
+        if (id != excluding_id)
+            sequencer->tccRetryOverflowRequest();
+    }
+}
+
 uint64_t
 RubySystem::tccVersion(Addr line_addr) const
 {
@@ -243,9 +253,11 @@ RubySystem::tccAcquireCommit(uint32_t id)
 void
 RubySystem::tccCancelCommit(uint32_t id)
 {
+    bool availability_changed = false;
     if (m_tcc_commit_owner == static_cast<int64_t>(id)) {
         m_tcc_commit_owner = -1;
         m_tcc_commit_ready_tick = 0;
+        availability_changed = true;
     }
     m_tcc_adaptive_losses.erase(id);
     m_tcc_adaptive_recent_losers.erase(id);
@@ -256,8 +268,10 @@ RubySystem::tccCancelCommit(uint32_t id)
                  "TCC FIFO and waiter set are inconsistent");
         bool was_head = it == m_tcc_commit_waiters.begin();
         m_tcc_commit_waiters.erase(it);
-        if (was_head)
+        if (was_head) {
             m_tcc_adaptive_head_bypasses = 0;
+            availability_changed = m_tcc_commit_owner == -1;
+        }
     }
     if (m_tcc_adaptive_commit_arbiter && m_tcc_commit_waiters.empty() &&
         m_tcc_commit_owner == -1) {
@@ -266,6 +280,8 @@ RubySystem::tccCancelCommit(uint32_t id)
         m_tcc_adaptive_recent_losers.clear();
         m_tcc_adaptive_token_contended = false;
     }
+    if (availability_changed)
+        notifyTCCOverflowWaiters(id);
 }
 
 bool
@@ -298,6 +314,7 @@ RubySystem::tccReleaseCommit(uint32_t id, bool committed)
         m_tcc_adaptive_recent_losers.clear();
     }
     m_tcc_adaptive_token_contended = false;
+    notifyTCCOverflowWaiters(id);
 }
 
 void
@@ -318,6 +335,7 @@ RubySystem::tccUnregisterOrdered(uint64_t sequence, uint64_t phase)
     seq->second.erase(item);
     if (seq->second.empty())
         m_tcc_active_phases.erase(seq);
+    notifyTCCOverflowWaiters(std::numeric_limits<uint32_t>::max());
 }
 
 bool
