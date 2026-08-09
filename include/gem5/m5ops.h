@@ -71,7 +71,8 @@ void m5_work_end(uint64_t workid, uint64_t threadid);
 static __inline__ __attribute__((always_inline)) void
 m5_tm_begin(void)
 {
-    __asm__ __volatile__(".byte 0x0f, 0x04; .word 0x5c" ::: "memory");
+    __asm__ __volatile__(".byte 0x0f, 0x04; .word 0x5c"
+                         ::: "rax", "memory");
 }
 
 static __inline__ __attribute__((always_inline)) void
@@ -80,7 +81,7 @@ m5_tm_begin_ordered(uint64_t sequence, uint64_t phase)
     register uint64_t rdi __asm__("rdi") = sequence;
     register uint64_t rsi __asm__("rsi") = phase;
     __asm__ __volatile__(".byte 0x0f, 0x04; .word 0x5f"
-                         :: "D"(rdi), "S"(rsi) : "memory");
+                         :: "D"(rdi), "S"(rsi) : "rax", "memory");
 }
 
 static __inline__ __attribute__((always_inline)) uint64_t
@@ -95,7 +96,8 @@ m5_tm_commit(void)
 static __inline__ __attribute__((always_inline)) void
 m5_tm_abort(void)
 {
-    __asm__ __volatile__(".byte 0x0f, 0x04; .word 0x5e" ::: "memory");
+    __asm__ __volatile__(".byte 0x0f, 0x04; .word 0x5e"
+                         ::: "rax", "memory");
 }
 #else
 void m5_tm_begin(void);
