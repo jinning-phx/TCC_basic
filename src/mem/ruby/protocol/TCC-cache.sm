@@ -269,10 +269,7 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
       out_msg.Type := CoherenceRequestType:WRITE;
       out_msg.Requestor := machineID;
       out_msg.Destination.broadcast(MachineType:L1Cache);
-      out_msg.Destination.add(
-          mapAddressToMachine(address, MachineType:Directory));
-      out_msg.DataBlk := cache_entry.DataBlk;
-      out_msg.MessageSize := MessageSizeType:Writeback_Data;
+      out_msg.MessageSize := MessageSizeType:Control;
     }
   }
 

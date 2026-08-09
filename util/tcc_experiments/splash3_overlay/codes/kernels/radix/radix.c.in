@@ -52,7 +52,9 @@
 
 /* Keep transactions bounded so their speculative read/write sets fit in
  * the modeled TCC buffers.  Synchronization remains outside transactions. */
+#ifndef TCC_RADIX_GRAIN
 #define TCC_RADIX_GRAIN             32
+#endif
 
 #define DEFAULT_P                    1
 #define DEFAULT_N               262144

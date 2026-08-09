@@ -260,6 +260,17 @@ TCCSequencer::tccPostDataAccess(PacketPtr pkt)
     if (m_tm_active && pkt->isRead() && !pkt->req->isInstFetch()) {
         overlayBufferedBytes(pkt);
     } else if (!m_tm_active && pkt->isWrite()) {
+        // Publish only the bytes written by this request.  Publishing the
+        // complete cache line here would re-introduce stale bytes from a
+        // clean copy when two processors update different words in the same
+        // line before the invalidate broadcast reaches both processors.
+        std::vector<uint8_t> bytes(pkt->getSize());
+        pkt->writeData(bytes.data());
+        auto req = std::make_shared<Request>(
+            pkt->getAddr(), bytes.size(), 0, Request::funcRequestorId);
+        Packet write_pkt(req, MemCmd::WriteReq);
+        write_pkt.dataStatic(bytes.data());
+        m_ruby_system->getPhysMem()->functionalAccess(&write_pkt);
         m_ruby_system->tccBumpVersion(lineAddress(pkt->getAddr()));
     }
 }
