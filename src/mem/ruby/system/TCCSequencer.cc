@@ -17,6 +17,7 @@ namespace ruby
 {
 
 std::map<ContextID, TCCSequencer *> TCCSequencer::s_by_context;
+std::map<Addr, TCCSequencer *> TCCSequencer::s_compat_locked_rmw;
 
 TCCSequencer::TCCSequencer(const Params &p)
     : Sequencer(p),
@@ -64,6 +65,13 @@ TCCSequencer::TCCSequencer(const Params &p)
 
 TCCSequencer::~TCCSequencer()
 {
+    for (auto it = s_compat_locked_rmw.begin();
+         it != s_compat_locked_rmw.end();) {
+        if (it->second == this)
+            it = s_compat_locked_rmw.erase(it);
+        else
+            ++it;
+    }
     m_ruby_system->unregisterTCCSequencer(m_version, this);
     auto it = s_by_context.find(m_version);
     if (it != s_by_context.end() && it->second == this)
@@ -210,6 +218,43 @@ TCCSequencer::consumeBackingStoreBypass(PacketPtr pkt)
 RequestStatus
 TCCSequencer::makeRequest(PacketPtr pkt)
 {
+    if (!m_tm_active && pkt->req->isLockedRMW()) {
+        const Addr line = lineAddress(pkt->getAddr());
+        auto owner = s_compat_locked_rmw.find(line);
+
+        if (!pkt->isWrite()) {
+            assert(pkt->isRead());
+            if (owner != s_compat_locked_rmw.end() && owner->second != this)
+                return RequestStatus_BufferFull;
+
+            const bool acquired = owner == s_compat_locked_rmw.end();
+            if (acquired) {
+                s_compat_locked_rmw[line] = this;
+
+                // TCC cache lines are clean/shared.  Discard a potentially
+                // stale local copy so the locked read obtains the current
+                // authoritative value before the paired locked write.
+                if (m_dcache->isTagPresent(line))
+                    m_dcache->deallocate(line);
+                if (m_icache != m_dcache && m_icache->isTagPresent(line))
+                    m_icache->deallocate(line);
+            }
+
+            const RequestStatus status = Sequencer::makeRequest(pkt);
+            if (acquired && status != RequestStatus_Issued) {
+                s_compat_locked_rmw.erase(line);
+                for (const auto &entry : s_by_context)
+                    entry.second->trySendRetries();
+            }
+            return status;
+        }
+
+        // The write half must retain ownership acquired by the read half.
+        if (owner == s_compat_locked_rmw.end() || owner->second != this)
+            return RequestStatus_BufferFull;
+        return Sequencer::makeRequest(pkt);
+    }
+
     if (!m_tm_active || pkt->req->isInstFetch())
         return Sequencer::makeRequest(pkt);
 
@@ -255,23 +300,41 @@ TCCSequencer::makeRequest(PacketPtr pkt)
 }
 
 void
-TCCSequencer::tccPostDataAccess(PacketPtr pkt)
+TCCSequencer::tccPostDataAccess(
+    PacketPtr pkt, DataBlock &data, bool llsc_success)
 {
     if (m_tm_active && pkt->isRead() && !pkt->req->isInstFetch()) {
         overlayBufferedBytes(pkt);
     } else if (!m_tm_active && pkt->isWrite()) {
-        // Publish only the bytes written by this request.  Publishing the
-        // complete cache line here would re-introduce stale bytes from a
-        // clean copy when two processors update different words in the same
-        // line before the invalidate broadcast reaches both processors.
+        // A failed store-conditional did not modify the DataBlock.
+        if (pkt->isLLSC() && !llsc_success)
+            return;
+
+        // Publish the bytes from the updated Ruby DataBlock.  For swaps and
+        // atomic read-modify-writes, the packet contains the old value that
+        // must be returned to the CPU, while DataBlock contains the new value.
+        // Publishing packet bytes would therefore corrupt pthread mutexes.
+        const Addr offset = pkt->getAddr() - lineAddress(pkt->getAddr());
         std::vector<uint8_t> bytes(pkt->getSize());
-        pkt->writeData(bytes.data());
+        std::memcpy(bytes.data(), data.getData(offset, bytes.size()),
+                    bytes.size());
         auto req = std::make_shared<Request>(
             pkt->getAddr(), bytes.size(), 0, Request::funcRequestorId);
         Packet write_pkt(req, MemCmd::WriteReq);
         write_pkt.dataStatic(bytes.data());
         m_ruby_system->getPhysMem()->functionalAccess(&write_pkt);
         m_ruby_system->tccBumpVersion(lineAddress(pkt->getAddr()));
+
+        if (pkt->req->isLockedRMW()) {
+            const Addr line = lineAddress(pkt->getAddr());
+            auto owner = s_compat_locked_rmw.find(line);
+            fatal_if(owner == s_compat_locked_rmw.end() ||
+                     owner->second != this,
+                     "Locked RMW write completed without global ownership");
+            s_compat_locked_rmw.erase(owner);
+            for (const auto &entry : s_by_context)
+                entry.second->trySendRetries();
+        }
     }
 }
 

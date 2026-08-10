@@ -782,7 +782,7 @@ Sequencer::hitCallback(SequencerRequest* srequest, DataBlock& data,
         }
     }
 
-    tccPostDataAccess(pkt);
+    tccPostDataAccess(pkt, data, llscSuccess);
 
     // If using the RubyTester, update the RubyTester sender state's
     // subBlock with the recieved data.  The tester will later access

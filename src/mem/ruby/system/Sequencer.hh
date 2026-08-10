@@ -236,7 +236,7 @@ class Sequencer : public RubyPort
                                      Cycles firstResponseTime);
 
     /** Called after Ruby has copied load/store data but before CPU response. */
-    virtual void tccPostDataAccess(PacketPtr) {}
+    virtual void tccPostDataAccess(PacketPtr, DataBlock&, bool) {}
 
     void recordMissLatency(SequencerRequest* srequest, bool llscSuccess,
                            const MachineType respondingMach,

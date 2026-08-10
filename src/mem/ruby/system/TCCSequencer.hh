@@ -51,10 +51,12 @@ class TCCSequencer : public Sequencer
         Addr line, uint64_t source, uint64_t commit_order) override;
 
   protected:
-    void tccPostDataAccess(PacketPtr pkt) override;
+    void tccPostDataAccess(
+        PacketPtr pkt, DataBlock &data, bool llsc_success) override;
 
   private:
     static std::map<ContextID, TCCSequencer *> s_by_context;
+    static std::map<Addr, TCCSequencer *> s_compat_locked_rmw;
 
     Addr lineAddress(Addr address) const;
     bool readWouldOverflow(Addr address) const;
