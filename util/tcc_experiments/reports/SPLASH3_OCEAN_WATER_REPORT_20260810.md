@@ -144,6 +144,6 @@ Basic/FIFO/Adaptive 的 simTicks 完全相同。该程序的短事务主要受�
 
 ## 7. 下一步建议
 
-1. 对 Water 扫描 64/128/512 molecules，观察 abort rate 和 TCC 开销随问题规模变化。
+1. 对 Water 扫描 64/125/216 molecules；这些规模分别为 4³、5³、6³，满足规则晶格初始化要求。观察 abort rate 和 TCC 开销随问题规模变化。
 2. 为 MESI/TCC 建立完全匹配的 L1/L2/内存配置并重复至少 3 次。
 3. 针对 Water 的高冲突短事务设计 conflict-aware backoff 或仲裁策略；Water 16 核 17.66% abort rate 是比 Ocean 更合适的优化验证对象。

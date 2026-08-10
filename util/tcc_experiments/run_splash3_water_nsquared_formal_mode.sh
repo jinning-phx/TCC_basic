@@ -8,6 +8,10 @@ RESULT_ROOT=${RESULT_ROOT:-/home/bxcui/gem5/benchmarks/results/splash3_water_nsq
 MODE=${1:?usage: $0 mesi|basic|fifo|adaptive}
 CORES=${CORES:-"2 4 8 16"}
 RUN_TIMEOUT=${RUN_TIMEOUT:-12m}
+MOLECULES=${MOLECULES:-64}
+STEPS=${STEPS:-3}
+NPRINT=${NPRINT:-$STEPS}
+CUTOFF=${CUTOFF:-0.0}
 
 case "$MODE" in
   mesi) build=X86_MESI_Two_Level; source_root=$PLAIN_ROOT ;;
@@ -32,10 +36,11 @@ stat_sum() {
 }
 
 for cores in $CORES; do
-  out="$mode_root/water_n64_p${cores}"
+  out="$mode_root/water_n${MOLECULES}_p${cores}"
   mkdir -p "$out"
   input="$out/input.txt"
-  printf '1.5e-16 64 3 6\n-1 3000 3 0\n%s 0.0\n' "$cores" > "$input"
+  printf '1.5e-16 %s %s 6\n-1 3000 %s 0\n%s %s\n' \
+      "$MOLECULES" "$STEPS" "$NPRINT" "$cores" "$CUTOFF" > "$input"
   command=("$gem5" -d "$out" "$config" --ruby
            --cpu-type=TimingSimpleCPU --num-cpus="$cores"
            --cmd="$binary" --input="$input")
@@ -70,8 +75,8 @@ for cores in $CORES; do
   fi
   xtt=$(sed -n 's/.*Exited Happily with XTT = \([^ ]*\).*/\1/p' "$out/console.log" | tail -1)
   host_seconds=$(awk '$1 == "real" {print $2; exit}' "$out/host_time.txt")
-  printf '%s\twater-nsquared\t64\t3\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-      "$MODE" "$cores" "$status" "$pass" "$sim_ticks" "$sim_insts" \
-      "$commits" "$aborts" "$retries" "$wait_cycles" "$packet_bytes" \
-      "$xtt" "$host_seconds" >> "$summary"
+  printf '%s\twater-nsquared\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "$MODE" "$MOLECULES" "$STEPS" "$cores" "$status" "$pass" \
+      "$sim_ticks" "$sim_insts" "$commits" "$aborts" "$retries" \
+      "$wait_cycles" "$packet_bytes" "$xtt" "$host_seconds" >> "$summary"
 done
