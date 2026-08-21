@@ -149,11 +149,13 @@ RubySystem::getTCCSequencer(uint32_t id) const
 }
 
 void
-RubySystem::notifyTCCOverflowWaiters(uint32_t excluding_id)
+RubySystem::notifyTCCWaiters(uint32_t excluding_id)
 {
     for (const auto &[id, sequencer] : m_tcc_sequencers) {
-        if (id != excluding_id)
+        if (id != excluding_id) {
             sequencer->tccRetryOverflowRequest();
+            sequencer->tccNotifyCommitReady();
+        }
     }
 }
 
@@ -312,7 +314,7 @@ RubySystem::tccCancelCommit(uint32_t id)
         m_tcc_adaptive_token_contended = false;
     }
     if (availability_changed)
-        notifyTCCOverflowWaiters(id);
+        notifyTCCWaiters(id);
 }
 
 bool
@@ -326,6 +328,16 @@ RubySystem::tccCommitPacketReady(uint32_t id, uint64_t packet_bytes)
             m_tcc_commit_bytes_per_cycle;
         m_tcc_commit_ready_tick = clockEdge(
             Cycles(m_tcc_commit_overhead_cycles + transfer));
+        const Tick ready_tick = m_tcc_commit_ready_tick;
+        schedule(new EventFunctionWrapper(
+            [this, id, ready_tick] {
+                if (m_tcc_commit_owner == static_cast<int64_t>(id) &&
+                    m_tcc_commit_ready_tick == ready_tick) {
+                    auto *sequencer = getTCCSequencer(id);
+                    if (sequencer)
+                        sequencer->tccNotifyCommitReady();
+                }
+            }, "TCC commit packet ready"), ready_tick);
     }
     return curTick() >= m_tcc_commit_ready_tick;
 }
@@ -345,7 +357,7 @@ RubySystem::tccReleaseCommit(uint32_t id, bool committed)
         m_tcc_adaptive_recent_losers.clear();
     }
     m_tcc_adaptive_token_contended = false;
-    notifyTCCOverflowWaiters(id);
+    notifyTCCWaiters(id);
 }
 
 void
@@ -366,7 +378,7 @@ RubySystem::tccUnregisterOrdered(uint64_t sequence, uint64_t phase)
     seq->second.erase(item);
     if (seq->second.empty())
         m_tcc_active_phases.erase(seq);
-    notifyTCCOverflowWaiters(std::numeric_limits<uint32_t>::max());
+    notifyTCCWaiters(std::numeric_limits<uint32_t>::max());
 }
 
 bool

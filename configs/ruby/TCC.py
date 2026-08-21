@@ -40,6 +40,10 @@ def define_options(parser):
         "--tcc-selective-commit-broadcast", action="store_true",
         help="multicast commit lines only to conservative cache sharers",
     )
+    parser.add_argument(
+        "--tcc-event-driven-commit", action="store_true",
+        help="suspend commit waiters until arbitration or packet state changes",
+    )
     parser.add_argument("--tcc-adaptive-enqueue-threshold", type=int, default=1)
     parser.add_argument("--tcc-adaptive-bypass-limit", type=int, default=0)
     parser.add_argument("--tcc-adaptive-min-contenders", type=int, default=2)
@@ -112,6 +116,7 @@ def create_system(
             tcc_selective_commit_broadcast=(
                 options.tcc_selective_commit_broadcast
             ),
+            tcc_event_driven_commit=options.tcc_event_driven_commit,
             clk_domain=clk_domain,
             ruby_system=ruby_system,
         )

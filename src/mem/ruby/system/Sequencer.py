@@ -170,6 +170,9 @@ class TCCSequencer(RubySequencer):
     tcc_selective_commit_broadcast = Param.Bool(
         False, "send commit invalidations only to conservative cache sharers"
     )
+    tcc_event_driven_commit = Param.Bool(
+        False, "suspend commit waiters until a relevant state change"
+    )
 
 
 class DMASequencer(RubyPort):

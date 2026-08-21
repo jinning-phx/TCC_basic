@@ -45,6 +45,13 @@ class TCCSequencer : public Sequencer
     bool tmConsumeRestartPending();
     bool tmRestart();
     Cycles tmRestartBackoffCycles() const { return m_restart_backoff_cycles; }
+    bool tmCommitWaiting() const
+    { return m_tm_active && m_commit_waiting; }
+    bool tmCommitTokenAcquired() const { return m_commit_token_acquired; }
+    bool tccEventDrivenCommit() const { return m_event_driven_commit; }
+    void tccRecordCommitSuspend();
+    void tccRecordEventCommitCompletion();
+    void tccNotifyCommitReady();
 
     /** Retry a CPU request stalled while waiting for overflow serialization. */
     void tccRetryOverflowRequest();
@@ -85,6 +92,7 @@ class TCCSequencer : public Sequencer
     const unsigned m_conflict_backoff_core_skew_cycles;
     const bool m_eager_conflict_abort;
     const bool m_selective_commit_broadcast;
+    const bool m_event_driven_commit;
 
     bool m_tm_active = false;
     bool m_doomed = false;
@@ -144,6 +152,9 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_commit_recipients;
     statistics::Scalar m_tcc_commit_recipients_saved;
     statistics::Scalar m_tcc_commit_lines_without_recipients;
+    statistics::Scalar m_tcc_commit_suspends;
+    statistics::Scalar m_tcc_commit_wakeups;
+    statistics::Scalar m_tcc_event_commit_completions;
 };
 
 } // namespace ruby

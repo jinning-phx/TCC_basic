@@ -33,6 +33,7 @@ TCCSequencer::TCCSequencer(const Params &p)
           p.tcc_conflict_backoff_core_skew_cycles),
       m_eager_conflict_abort(p.tcc_eager_conflict_abort),
       m_selective_commit_broadcast(p.tcc_selective_commit_broadcast),
+      m_event_driven_commit(p.tcc_event_driven_commit),
       ADD_STAT(m_tm_begins, "TCC transaction begin operations"),
       ADD_STAT(m_tm_commits, "successfully committed TCC transactions"),
       ADD_STAT(m_tm_aborts, "aborted TCC transactions"),
@@ -74,7 +75,13 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_commit_recipients_saved,
                "L1 commit recipients removed by selective multicast"),
       ADD_STAT(m_tcc_commit_lines_without_recipients,
-               "commit lines requiring no remote invalidation")
+               "commit lines requiring no remote invalidation"),
+      ADD_STAT(m_tcc_commit_suspends,
+               "commit attempts suspended for event-driven wakeup"),
+      ADD_STAT(m_tcc_commit_wakeups,
+               "event-driven commit waiters woken by state changes"),
+      ADD_STAT(m_tcc_event_commit_completions,
+               "transactions completed directly by commit wake events")
 {
     fatal_if(!m_icache || !m_dcache, "TCC requires separate I/D cache refs");
     fatal_if(!m_write_buffer_capacity || !m_read_set_capacity,
@@ -501,6 +508,27 @@ TCCSequencer::tmRestart()
     uint64_t phase = m_restart_phase;
     m_restart_ordered = false;
     return ordered ? tmBeginOrdered(sequence, phase) : tmBegin();
+}
+
+void
+TCCSequencer::tccRecordCommitSuspend()
+{
+    ++m_tcc_commit_suspends;
+}
+
+void
+TCCSequencer::tccRecordEventCommitCompletion()
+{
+    ++m_tcc_event_commit_completions;
+}
+
+void
+TCCSequencer::tccNotifyCommitReady()
+{
+    if (m_event_driven_commit && m_commit_waiting &&
+        pseudo_inst::notifyTmCommitReady(m_version)) {
+        ++m_tcc_commit_wakeups;
+    }
 }
 
 void

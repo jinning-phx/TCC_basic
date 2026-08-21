@@ -50,11 +50,13 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "arch/generic/decoder.hh"
 #include "arch/generic/pcstate.hh"
+#include "arch/x86/regs/int.hh"
 #include "base/debug.hh"
 #include "base/output.hh"
 #include "cpu/base.hh"
@@ -153,6 +155,10 @@ struct TmRegisterCheckpoint
 std::map<ContextID, std::unique_ptr<TmRegisterCheckpoint>>
     tmRegisterCheckpoints;
 std::map<ContextID, ThreadContext *> tmTransactionContexts;
+std::map<ContextID, ThreadContext *> tmCommitWaitContexts;
+std::map<ContextID, uint64_t> tmCommitWaitGenerations;
+std::set<std::pair<ContextID, uint64_t>> tmCommitWakeScheduled;
+uint64_t tmCommitNextGeneration = 0;
 
 void
 saveTmRegisterCheckpoint(ThreadContext *tc)
@@ -167,6 +173,77 @@ discardTmRegisterCheckpoint(ContextID id)
 {
     tmRegisterCheckpoints.erase(id);
     tmTransactionContexts.erase(id);
+}
+
+void
+cancelTmCommitWait(ContextID id)
+{
+    tmCommitWaitContexts.erase(id);
+    tmCommitWaitGenerations.erase(id);
+}
+
+class TmCommitWakeEvent : public Event
+{
+  private:
+    ContextID id;
+    uint64_t generation;
+
+  public:
+    TmCommitWakeEvent(ContextID context_id, uint64_t wait_generation)
+        : Event(CPU_Tick_Pri - 1, AutoDelete), id(context_id),
+          generation(wait_generation)
+    {}
+
+    void
+    process() override
+    {
+        tmCommitWakeScheduled.erase({id, generation});
+        auto it = tmCommitWaitContexts.find(id);
+        auto generation_it = tmCommitWaitGenerations.find(id);
+        if (it == tmCommitWaitContexts.end() ||
+            generation_it == tmCommitWaitGenerations.end() ||
+            generation_it->second != generation) {
+            return;
+        }
+
+        ThreadContext *tc = it->second;
+        auto *sequencer = ruby::TCCSequencer::forContext(id);
+        if (!sequencer) {
+            tmCommitWaitContexts.erase(it);
+            tmCommitWaitGenerations.erase(generation_it);
+            return;
+        }
+
+        if (sequencer->tmCommit()) {
+            tmCommitWaitContexts.erase(it);
+            tmCommitWaitGenerations.erase(generation_it);
+            discardTmRegisterCheckpoint(id);
+            sequencer->tccRecordEventCommitCompletion();
+            tc->setReg(X86ISA::int_reg::Rax, 1);
+            tc->activate();
+            return;
+        }
+
+        // A conflict discovered during the event attempt must restore the
+        // architectural checkpoint.  Otherwise the transaction remains
+        // asleep until token, ordering, or packet state changes again.
+        scheduleTmConflictRestart(id, true);
+    }
+
+    const char *description() const override
+    { return "TCC event-driven commit wakeup"; }
+};
+
+bool
+suspendTmCommitWait(ThreadContext *tc)
+{
+    const ContextID id = tc->contextId();
+    if (tmCommitWaitContexts.count(id))
+        return false;
+    tmCommitWaitContexts[id] = tc;
+    tmCommitWaitGenerations[id] = ++tmCommitNextGeneration;
+    tc->suspend();
+    return true;
 }
 
 class TmRestartEvent : public Event
@@ -242,6 +319,8 @@ scheduleTmConflictRestart(ContextID id, bool suspend_now)
     if (!sequencer || !sequencer->tmConsumeRestartPending())
         return;
 
+    cancelTmCommitWait(id);
+
     auto checkpoint_it = tmRegisterCheckpoints.find(id);
     fatal_if(checkpoint_it == tmRegisterCheckpoints.end(),
              "TCC conflict has no architectural checkpoint for context %u",
@@ -266,6 +345,27 @@ scheduleTmConflictRestart(ContextID id, bool suspend_now)
     tc->getCpuPtr()->schedule(
         new TmRestartEvent(sequencer, tc, checkpoint, suspend_now),
         tc->getCpuPtr()->clockEdge(sequencer->tmRestartBackoffCycles()));
+}
+
+bool
+notifyTmCommitReady(ContextID id)
+{
+    auto it = tmCommitWaitContexts.find(id);
+    auto generation_it = tmCommitWaitGenerations.find(id);
+    if (it == tmCommitWaitContexts.end() ||
+        generation_it == tmCommitWaitGenerations.end()) {
+        return false;
+    }
+
+    const uint64_t generation = generation_it->second;
+    if (!tmCommitWakeScheduled.insert({id, generation}).second)
+        return false;
+
+    ThreadContext *tc = it->second;
+    tc->getCpuPtr()->schedule(
+        new TmCommitWakeEvent(id, generation),
+        tc->getCpuPtr()->clockEdge(Cycles(0)));
+    return true;
 }
 
 void
@@ -316,12 +416,18 @@ tmcommit(ThreadContext *tc)
     }
 
     scheduleTmConflictRestart(id, true);
+    if (sequencer->tccEventDrivenCommit() &&
+        sequencer->tmCommitWaiting() &&
+        !sequencer->tmCommitTokenAcquired() && suspendTmCommitWait(tc)) {
+        sequencer->tccRecordCommitSuspend();
+    }
     return 0;
 }
 
 void
 tmabort(ThreadContext *tc)
 {
+    cancelTmCommitWait(tc->contextId());
     auto *sequencer = ruby::TCCSequencer::forContext(tc->contextId());
     if (sequencer)
         sequencer->tmAbort();
