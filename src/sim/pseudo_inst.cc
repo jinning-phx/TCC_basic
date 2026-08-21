@@ -53,10 +53,12 @@
 #include <string>
 #include <vector>
 
+#include "arch/generic/decoder.hh"
 #include "arch/generic/pcstate.hh"
 #include "base/debug.hh"
 #include "base/output.hh"
 #include "cpu/base.hh"
+#include "cpu/simple/timing.hh"
 #include "cpu/thread_context.hh"
 #include "debug/Loader.hh"
 #include "debug/Quiesce.hh"
@@ -150,18 +152,21 @@ struct TmRegisterCheckpoint
 
 std::map<ContextID, std::unique_ptr<TmRegisterCheckpoint>>
     tmRegisterCheckpoints;
+std::map<ContextID, ThreadContext *> tmTransactionContexts;
 
 void
 saveTmRegisterCheckpoint(ThreadContext *tc)
 {
     tmRegisterCheckpoints[tc->contextId()] =
         std::make_unique<TmRegisterCheckpoint>(tc);
+    tmTransactionContexts[tc->contextId()] = tc;
 }
 
 void
 discardTmRegisterCheckpoint(ContextID id)
 {
     tmRegisterCheckpoints.erase(id);
+    tmTransactionContexts.erase(id);
 }
 
 class TmRestartEvent : public Event
@@ -170,28 +175,51 @@ class TmRestartEvent : public Event
     ruby::TCCSequencer *sequencer;
     ThreadContext *tc;
     TmRegisterCheckpoint *checkpoint;
+    bool contextSuspended;
 
   public:
     TmRestartEvent(ruby::TCCSequencer *seq, ThreadContext *context,
-                   TmRegisterCheckpoint *saved)
-        : Event(Default_Pri, AutoDelete), sequencer(seq), tc(context),
-          checkpoint(saved)
+                   TmRegisterCheckpoint *saved, bool suspended)
+        : Event(CPU_Tick_Pri - 1, AutoDelete), sequencer(seq), tc(context),
+          checkpoint(saved), contextSuspended(suspended)
     {}
 
     ~TmRestartEvent() override { delete checkpoint; }
 
     void
+    retryNextCycle()
+    {
+        auto *saved = checkpoint;
+        checkpoint = nullptr;
+        tc->getCpuPtr()->schedule(
+            new TmRestartEvent(
+                sequencer, tc, saved, contextSuspended),
+            tc->getCpuPtr()->clockEdge(Cycles(1)));
+    }
+
+    void
     process() override
     {
+        if (!contextSuspended) {
+            if (tc->status() != ThreadContext::Suspended) {
+                retryNextCycle();
+                return;
+            }
+            contextSuspended = true;
+        }
+
         if (!sequencer->tmRestart()) {
-            auto *saved = checkpoint;
-            checkpoint = nullptr;
-            tc->getCpuPtr()->schedule(
-                new TmRestartEvent(sequencer, tc, saved),
-                tc->getCpuPtr()->clockEdge(Cycles(1)));
+            retryNextCycle();
             return;
         }
 
+        if (auto *timing_cpu =
+                dynamic_cast<TimingSimpleCPU *>(tc->getCpuPtr())) {
+            timing_cpu->prepareTccRestart(
+                tc->getCpuPtr()->contextToThread(tc->contextId()));
+        } else {
+            tc->getDecoderPtr()->reset();
+        }
         checkpoint->restore(tc);
         fatal_if(tmRegisterCheckpoints.count(tc->contextId()),
                  "Duplicate TCC restart checkpoint for context %u",
@@ -206,6 +234,39 @@ class TmRestartEvent : public Event
 };
 
 } // anonymous namespace
+
+void
+scheduleTmConflictRestart(ContextID id, bool suspend_now)
+{
+    auto *sequencer = ruby::TCCSequencer::forContext(id);
+    if (!sequencer || !sequencer->tmConsumeRestartPending())
+        return;
+
+    auto checkpoint_it = tmRegisterCheckpoints.find(id);
+    fatal_if(checkpoint_it == tmRegisterCheckpoints.end(),
+             "TCC conflict has no architectural checkpoint for context %u",
+             id);
+    auto context_it = tmTransactionContexts.find(id);
+    fatal_if(context_it == tmTransactionContexts.end(),
+             "TCC conflict has no ThreadContext for context %u", id);
+
+    ThreadContext *tc = context_it->second;
+    auto *checkpoint = checkpoint_it->second.release();
+    tmRegisterCheckpoints.erase(checkpoint_it);
+    if (suspend_now)
+        tc->suspend();
+    else if (auto *timing_cpu =
+                 dynamic_cast<TimingSimpleCPU *>(tc->getCpuPtr()))
+        suspend_now = timing_cpu->requestTccSuspend(
+            tc->getCpuPtr()->contextToThread(id));
+    else {
+        tc->suspend();
+        suspend_now = true;
+    }
+    tc->getCpuPtr()->schedule(
+        new TmRestartEvent(sequencer, tc, checkpoint, suspend_now),
+        tc->getCpuPtr()->clockEdge(sequencer->tmRestartBackoffCycles()));
+}
 
 void
 tmbegin(ThreadContext *tc)
@@ -254,19 +315,7 @@ tmcommit(ThreadContext *tc)
         return 1;
     }
 
-    if (sequencer->tmConsumeRestartPending()) {
-        const Cycles retry_delay = sequencer->tmRestartBackoffCycles();
-        auto it = tmRegisterCheckpoints.find(id);
-        fatal_if(it == tmRegisterCheckpoints.end(),
-                 "TCC conflict has no architectural checkpoint for "
-                 "context %u", id);
-        auto *checkpoint = it->second.release();
-        tmRegisterCheckpoints.erase(it);
-        tc->suspend();
-        tc->getCpuPtr()->schedule(
-            new TmRestartEvent(sequencer, tc, checkpoint),
-            tc->getCpuPtr()->clockEdge(retry_delay));
-    }
+    scheduleTmConflictRestart(id, true);
     return 0;
 }
 

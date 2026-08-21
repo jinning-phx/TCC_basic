@@ -11,6 +11,7 @@
 #include "mem/ruby/structures/CacheMemory.hh"
 #include "mem/ruby/system/RubySystem.hh"
 #include "mem/simple_mem.hh"
+#include "sim/pseudo_inst.hh"
 
 namespace gem5
 {
@@ -30,6 +31,7 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_conflict_backoff_max_cycles(p.tcc_conflict_backoff_max_cycles),
       m_conflict_backoff_core_skew_cycles(
           p.tcc_conflict_backoff_core_skew_cycles),
+      m_eager_conflict_abort(p.tcc_eager_conflict_abort),
       ADD_STAT(m_tm_begins, "TCC transaction begin operations"),
       ADD_STAT(m_tm_commits, "successfully committed TCC transactions"),
       ADD_STAT(m_tm_aborts, "aborted TCC transactions"),
@@ -63,7 +65,9 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_conflict_backoff_cycles,
                "cycles intentionally delayed after conflict aborts"),
       ADD_STAT(m_tcc_max_consecutive_conflict_aborts,
-               "maximum consecutive conflict aborts on one core")
+               "maximum consecutive conflict aborts on one core"),
+      ADD_STAT(m_tcc_eager_conflict_aborts,
+               "remote conflicts that triggered an immediate restart")
 {
     fatal_if(!m_icache || !m_dcache, "TCC requires separate I/D cache refs");
     fatal_if(!m_write_buffer_capacity || !m_read_set_capacity,
@@ -590,6 +594,11 @@ TCCSequencer::tccObserveCommitLine(
         m_doomed = true;
         m_doomed_by_conflict = true;
         ++m_tm_remote_conflicts;
+        if (m_eager_conflict_abort) {
+            ++m_tcc_eager_conflict_aborts;
+            tmAbort(true);
+            pseudo_inst::scheduleTmConflictRestart(m_version, false);
+        }
     }
 }
 

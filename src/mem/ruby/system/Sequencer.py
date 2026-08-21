@@ -164,6 +164,9 @@ class TCCSequencer(RubySequencer):
     tcc_conflict_backoff_core_skew_cycles = Param.Unsigned(
         0, "deterministic per-core skew added to an enabled retry delay"
     )
+    tcc_eager_conflict_abort = Param.Bool(
+        False, "restart immediately when a remote commit conflicts"
+    )
 
 
 class DMASequencer(RubyPort):

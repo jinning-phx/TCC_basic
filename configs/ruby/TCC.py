@@ -32,6 +32,10 @@ def define_options(parser):
         "--tcc-conflict-backoff-core-skew-cycles", type=int, default=0,
         help="deterministic per-core skew added to an enabled retry delay",
     )
+    parser.add_argument(
+        "--tcc-eager-conflict-abort", action="store_true",
+        help="abort and restart immediately when a remote commit conflicts",
+    )
     parser.add_argument("--tcc-adaptive-enqueue-threshold", type=int, default=1)
     parser.add_argument("--tcc-adaptive-bypass-limit", type=int, default=0)
     parser.add_argument("--tcc-adaptive-min-contenders", type=int, default=2)
@@ -100,6 +104,7 @@ def create_system(
             tcc_conflict_backoff_core_skew_cycles=(
                 options.tcc_conflict_backoff_core_skew_cycles
             ),
+            tcc_eager_conflict_abort=options.tcc_eager_conflict_abort,
             clk_domain=clk_domain,
             ruby_system=ruby_system,
         )

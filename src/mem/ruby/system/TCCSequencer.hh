@@ -81,6 +81,7 @@ class TCCSequencer : public Sequencer
     const unsigned m_conflict_backoff_base_cycles;
     const unsigned m_conflict_backoff_max_cycles;
     const unsigned m_conflict_backoff_core_skew_cycles;
+    const bool m_eager_conflict_abort;
 
     bool m_tm_active = false;
     bool m_doomed = false;
@@ -136,6 +137,7 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_conflict_backoff_events;
     statistics::Scalar m_tcc_conflict_backoff_cycles;
     statistics::Scalar m_tcc_max_consecutive_conflict_aborts;
+    statistics::Scalar m_tcc_eager_conflict_aborts;
 };
 
 } // namespace ruby

@@ -259,6 +259,51 @@ TimingSimpleCPU::suspendContext(ThreadID thread_num)
 }
 
 bool
+TimingSimpleCPU::requestTccSuspend(ThreadID thread_num)
+{
+    assert(thread_num < numThreads);
+    if (_status == BaseSimpleCPU::Running) {
+        threadInfo[thread_num]->thread->suspend();
+        return true;
+    }
+    tccSuspendPending = true;
+    tccSuspendThread = thread_num;
+    return false;
+}
+
+bool
+TimingSimpleCPU::serviceTccSuspend()
+{
+    if (!tccSuspendPending)
+        return false;
+    tccSuspendPending = false;
+    threadInfo[tccSuspendThread]->thread->suspend();
+    return true;
+}
+
+void
+TimingSimpleCPU::prepareTccRestart(ThreadID thread_num)
+{
+    assert(thread_num < numThreads);
+
+    // An asynchronous TCC conflict can stop TimingSimpleCPU after an
+    // instruction has been decoded, or while its memory response is being
+    // retired.  The architectural checkpoint supplies the new PC and
+    // registers; discard all remaining state belonging to the old path so
+    // the first retry instruction is fetched and decoded from that PC.
+    auto *thread = threadInfo[thread_num]->thread;
+    thread->decoder->reset();
+    threadInfo[thread_num]->fetchOffset = 0;
+    curStaticInst = nullStaticInstPtr;
+    curMacroStaticInst = nullStaticInstPtr;
+    preExecuteTempPC.reset();
+    if (traceData) {
+        delete traceData;
+        traceData = nullptr;
+    }
+}
+
+bool
 TimingSimpleCPU::handleReadPacket(PacketPtr pkt)
 {
     SimpleExecContext &t_info = *threadInfo[curThread];
@@ -654,6 +699,13 @@ TimingSimpleCPU::finishTranslation(WholeTranslationState *state)
 {
     _status = BaseSimpleCPU::Running;
 
+    if (serviceTccSuspend()) {
+        delete [] state->data;
+        state->deleteReqs();
+        delete state;
+        return;
+    }
+
     if (state->getFault() != NoFault) {
         if (state->isPrefetch()) {
             state->setNoFault();
@@ -680,6 +732,12 @@ TimingSimpleCPU::fetch()
 {
     // Change thread if multi-threaded
     swapActiveThread();
+
+    // This is the common instruction boundary for both cached and uncached
+    // instruction streams.  Service an asynchronous TCC conflict before the
+    // next instruction can execute, even when no new cache response is due.
+    if (serviceTccSuspend())
+        return;
 
     SimpleExecContext &t_info = *threadInfo[curThread];
     SimpleThread* thread = t_info.thread;
@@ -839,6 +897,10 @@ TimingSimpleCPU::completeIfetch(PacketPtr pkt)
     if (pkt)
         pkt->req->setAccessLatency();
 
+    if (serviceTccSuspend()) {
+        delete pkt;
+        return;
+    }
 
     preExecute();
 
@@ -1011,6 +1073,11 @@ TimingSimpleCPU::completeDataAccess(PacketPtr pkt)
     }
 
     _status = BaseSimpleCPU::Running;
+
+    if (serviceTccSuspend()) {
+        delete pkt;
+        return;
+    }
 
     Fault fault;
 

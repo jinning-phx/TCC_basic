@@ -262,6 +262,10 @@ class TimingSimpleCPU : public BaseSimpleCPU
     PacketPtr dcache_pkt;
 
     Cycles previousCycle;
+    bool tccSuspendPending = false;
+    ThreadID tccSuspendThread = 0;
+
+    bool serviceTccSuspend();
 
   protected:
 
@@ -283,6 +287,8 @@ class TimingSimpleCPU : public BaseSimpleCPU
 
     void activateContext(ThreadID thread_num) override;
     void suspendContext(ThreadID thread_num) override;
+    bool requestTccSuspend(ThreadID thread_num);
+    void prepareTccRestart(ThreadID thread_num);
 
     Fault initiateMemRead(Addr addr, unsigned size,
             Request::Flags flags,

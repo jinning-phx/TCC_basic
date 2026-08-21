@@ -114,6 +114,7 @@ void tmbegin(ThreadContext *tc);
 uint64_t tmcommit(ThreadContext *tc);
 void tmabort(ThreadContext *tc);
 void tmbeginordered(ThreadContext *tc, uint64_t sequence, uint64_t phase);
+void scheduleTmConflictRestart(ContextID id, bool suspend_now = false);
 void m5Syscall(ThreadContext *tc);
 void togglesync(ThreadContext *tc);
 void triggerWorkloadEvent(ThreadContext *tc);
