@@ -1,5 +1,6 @@
 #include "mem/ruby/system/TCCSequencer.hh"
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -25,6 +26,10 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_write_buffer_capacity(p.tcc_write_buffer_bytes),
       m_read_set_capacity(p.tcc_read_set_lines),
       m_continuous_transactions(p.tcc_continuous_transactions),
+      m_conflict_backoff_base_cycles(p.tcc_conflict_backoff_base_cycles),
+      m_conflict_backoff_max_cycles(p.tcc_conflict_backoff_max_cycles),
+      m_conflict_backoff_core_skew_cycles(
+          p.tcc_conflict_backoff_core_skew_cycles),
       ADD_STAT(m_tm_begins, "TCC transaction begin operations"),
       ADD_STAT(m_tm_commits, "successfully committed TCC transactions"),
       ADD_STAT(m_tm_aborts, "aborted TCC transactions"),
@@ -52,7 +57,13 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_order_waits, "ordered-transaction commit waits"),
       ADD_STAT(m_tcc_network_waits, "commit packet transmission waits"),
       ADD_STAT(m_tcc_continuous_begins,
-               "automatic begins after continuous commits")
+               "automatic begins after continuous commits"),
+      ADD_STAT(m_tcc_conflict_backoff_events,
+               "conflict aborts delayed before retry"),
+      ADD_STAT(m_tcc_conflict_backoff_cycles,
+               "cycles intentionally delayed after conflict aborts"),
+      ADD_STAT(m_tcc_max_consecutive_conflict_aborts,
+               "maximum consecutive conflict aborts on one core")
 {
     fatal_if(!m_icache || !m_dcache, "TCC requires separate I/D cache refs");
     fatal_if(!m_write_buffer_capacity || !m_read_set_capacity,
@@ -414,12 +425,45 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding)
     ++m_tm_aborts;
     if (conflict) {
         ++m_tm_conflict_aborts;
+        ++m_consecutive_conflict_aborts;
+        if (m_consecutive_conflict_aborts >
+            m_tcc_max_consecutive_conflict_aborts.value()) {
+            m_tcc_max_consecutive_conflict_aborts =
+                m_consecutive_conflict_aborts;
+        }
+
+        uint64_t delay = 1;
+        if (m_conflict_backoff_base_cycles) {
+            delay = m_conflict_backoff_base_cycles;
+            const uint64_t limit = m_conflict_backoff_max_cycles
+                ? m_conflict_backoff_max_cycles : delay;
+            for (uint64_t attempt = 1;
+                 attempt < m_consecutive_conflict_aborts && delay < limit;
+                 ++attempt) {
+                if (delay > limit / 2) {
+                    delay = limit;
+                    break;
+                }
+                delay *= 2;
+            }
+            delay = std::min(delay, limit);
+            if (m_conflict_backoff_core_skew_cycles) {
+                const uint64_t skew = m_version %
+                    (m_conflict_backoff_core_skew_cycles + 1);
+                delay = std::min(delay + skew, limit);
+            }
+            ++m_tcc_conflict_backoff_events;
+            m_tcc_conflict_backoff_cycles += delay;
+        }
+        m_restart_backoff_cycles = Cycles(delay);
         m_restart_pending = true;
         m_restart_ordered = m_ordered;
         m_restart_sequence = m_sequence;
         m_restart_phase = m_phase;
     } else {
         ++m_tm_explicit_aborts;
+        m_consecutive_conflict_aborts = 0;
+        m_restart_backoff_cycles = Cycles(1);
     }
     clearTransaction();
 }
@@ -526,6 +570,8 @@ TCCSequencer::tmCommit()
     m_ruby_system->tccReleaseCommit(m_version, true);
     finishCommitWait();
     clearTransaction();
+    m_consecutive_conflict_aborts = 0;
+    m_restart_backoff_cycles = Cycles(1);
     if (m_continuous_transactions) {
         fatal_if(!tmBegin(), "Failed to start continuous TCC transaction");
         ++m_tcc_continuous_begins;

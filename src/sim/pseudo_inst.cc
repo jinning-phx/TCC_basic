@@ -255,6 +255,7 @@ tmcommit(ThreadContext *tc)
     }
 
     if (sequencer->tmConsumeRestartPending()) {
+        const Cycles retry_delay = sequencer->tmRestartBackoffCycles();
         auto it = tmRegisterCheckpoints.find(id);
         fatal_if(it == tmRegisterCheckpoints.end(),
                  "TCC conflict has no architectural checkpoint for "
@@ -264,7 +265,7 @@ tmcommit(ThreadContext *tc)
         tc->suspend();
         tc->getCpuPtr()->schedule(
             new TmRestartEvent(sequencer, tc, checkpoint),
-            tc->getCpuPtr()->clockEdge(Cycles(1)));
+            tc->getCpuPtr()->clockEdge(retry_delay));
     }
     return 0;
 }

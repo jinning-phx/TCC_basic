@@ -43,6 +43,7 @@ class TCCSequencer : public Sequencer
     bool tmActive() const { return m_tm_active; }
     bool tmConsumeRestartPending();
     bool tmRestart();
+    Cycles tmRestartBackoffCycles() const { return m_restart_backoff_cycles; }
 
     /** Retry a CPU request stalled while waiting for overflow serialization. */
     void tccRetryOverflowRequest();
@@ -77,6 +78,9 @@ class TCCSequencer : public Sequencer
     const unsigned m_write_buffer_capacity;
     const unsigned m_read_set_capacity;
     const bool m_continuous_transactions;
+    const unsigned m_conflict_backoff_base_cycles;
+    const unsigned m_conflict_backoff_max_cycles;
+    const unsigned m_conflict_backoff_core_skew_cycles;
 
     bool m_tm_active = false;
     bool m_doomed = false;
@@ -96,6 +100,8 @@ class TCCSequencer : public Sequencer
     uint64_t m_phase = 0;
     Tick m_begin_tick = 0;
     Tick m_commit_attempt_tick = 0;
+    Cycles m_restart_backoff_cycles = Cycles(1);
+    uint64_t m_consecutive_conflict_aborts = 0;
 
     std::map<Addr, uint64_t> m_read_versions;
     std::map<Addr, uint8_t> m_write_buffer;
@@ -127,6 +133,9 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_order_waits;
     statistics::Scalar m_tcc_network_waits;
     statistics::Scalar m_tcc_continuous_begins;
+    statistics::Scalar m_tcc_conflict_backoff_events;
+    statistics::Scalar m_tcc_conflict_backoff_cycles;
+    statistics::Scalar m_tcc_max_consecutive_conflict_aborts;
 };
 
 } // namespace ruby

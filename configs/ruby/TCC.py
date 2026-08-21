@@ -20,6 +20,18 @@ def define_options(parser):
     parser.add_argument("--tcc-commit-overhead-cycles", type=int, default=4)
     parser.add_argument("--tcc-commit-bytes-per-cycle", type=int, default=16)
     parser.add_argument("--tcc-continuous-transactions", action="store_true")
+    parser.add_argument(
+        "--tcc-conflict-backoff-base-cycles", type=int, default=0,
+        help="base retry delay after a conflict abort; zero disables backoff",
+    )
+    parser.add_argument(
+        "--tcc-conflict-backoff-max-cycles", type=int, default=512,
+        help="maximum retry delay after consecutive conflict aborts",
+    )
+    parser.add_argument(
+        "--tcc-conflict-backoff-core-skew-cycles", type=int, default=0,
+        help="deterministic per-core skew added to an enabled retry delay",
+    )
     parser.add_argument("--tcc-adaptive-enqueue-threshold", type=int, default=1)
     parser.add_argument("--tcc-adaptive-bypass-limit", type=int, default=0)
     parser.add_argument("--tcc-adaptive-min-contenders", type=int, default=2)
@@ -79,6 +91,15 @@ def create_system(
             tcc_write_buffer_bytes=options.tcc_write_buffer_bytes,
             tcc_read_set_lines=options.tcc_read_set_lines,
             tcc_continuous_transactions=options.tcc_continuous_transactions,
+            tcc_conflict_backoff_base_cycles=(
+                options.tcc_conflict_backoff_base_cycles
+            ),
+            tcc_conflict_backoff_max_cycles=(
+                options.tcc_conflict_backoff_max_cycles
+            ),
+            tcc_conflict_backoff_core_skew_cycles=(
+                options.tcc_conflict_backoff_core_skew_cycles
+            ),
             clk_domain=clk_domain,
             ruby_system=ruby_system,
         )

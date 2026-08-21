@@ -155,6 +155,15 @@ class TCCSequencer(RubySequencer):
     tcc_continuous_transactions = Param.Bool(
         False, "automatically start the next transaction after commit"
     )
+    tcc_conflict_backoff_base_cycles = Param.Unsigned(
+        0, "base retry delay after a conflict abort; zero disables backoff"
+    )
+    tcc_conflict_backoff_max_cycles = Param.Unsigned(
+        512, "maximum retry delay after consecutive conflict aborts"
+    )
+    tcc_conflict_backoff_core_skew_cycles = Param.Unsigned(
+        0, "deterministic per-core skew added to an enabled retry delay"
+    )
 
 
 class DMASequencer(RubyPort):
