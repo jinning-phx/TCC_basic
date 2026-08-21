@@ -34,6 +34,10 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_eager_conflict_abort(p.tcc_eager_conflict_abort),
       m_selective_commit_broadcast(p.tcc_selective_commit_broadcast),
       m_event_driven_commit(p.tcc_event_driven_commit),
+      m_conflict_aware_commit_deferral(
+          p.tcc_conflict_aware_commit_deferral),
+      m_conflict_aware_commit_max_cycles(
+          p.tcc_conflict_aware_commit_max_cycles),
       ADD_STAT(m_tm_begins, "TCC transaction begin operations"),
       ADD_STAT(m_tm_commits, "successfully committed TCC transactions"),
       ADD_STAT(m_tm_aborts, "aborted TCC transactions"),
@@ -81,11 +85,22 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_commit_wakeups,
                "event-driven commit waiters woken by state changes"),
       ADD_STAT(m_tcc_event_commit_completions,
-               "transactions completed directly by commit wake events")
+               "transactions completed directly by commit wake events"),
+      ADD_STAT(m_tcc_conflict_commit_deferral_checks,
+               "commit attempts deferred to give a conflicting reader grace"),
+      ADD_STAT(m_tcc_conflict_commit_deferred_transactions,
+               "transactions giving a conflicting reader a grace window"),
+      ADD_STAT(m_tcc_conflict_commit_deferral_cycles,
+               "cycles spent giving conflicting readers a grace window"),
+      ADD_STAT(m_tcc_conflict_commit_deferral_overrides,
+               "deferrals released at the configured progress bound")
 {
     fatal_if(!m_icache || !m_dcache, "TCC requires separate I/D cache refs");
     fatal_if(!m_write_buffer_capacity || !m_read_set_capacity,
              "TCC capacities must be non-zero");
+    fatal_if(m_conflict_aware_commit_deferral &&
+             !m_conflict_aware_commit_max_cycles,
+             "Conflict-aware commit deferral requires a non-zero bound");
     fatal_if(s_by_context.count(m_version),
              "Multiple TCC sequencers registered for context %u", m_version);
     s_by_context[m_version] = this;
@@ -418,8 +433,32 @@ TCCSequencer::finishCommitWait()
 }
 
 void
+TCCSequencer::finishConflictCommitDeferral()
+{
+    if (!m_conflict_commit_deferral_active)
+        return;
+    m_tcc_conflict_commit_deferral_cycles += static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_conflict_commit_deferral_start_tick));
+    m_conflict_commit_deferral_active = false;
+}
+
+bool
+TCCSequencer::tccActiveReadConflict(
+    const std::set<Addr> &write_lines) const
+{
+    if (!m_tm_active || m_doomed)
+        return false;
+    for (Addr line : write_lines) {
+        if (m_read_versions.count(line))
+            return true;
+    }
+    return false;
+}
+
+void
 TCCSequencer::clearTransaction()
 {
+    finishConflictCommitDeferral();
     m_ruby_system->tccCancelCommit(m_version);
     if (m_ordered)
         m_ruby_system->tccUnregisterOrdered(m_sequence, m_phase);
@@ -428,6 +467,7 @@ TCCSequencer::clearTransaction()
     m_doomed_by_conflict = false;
     m_commit_waiting = false;
     m_commit_token_acquired = false;
+    m_conflict_commit_deferral_active = false;
     m_overflow_serialized = false;
     m_overflow_waiting = false;
     m_read_overflowed = false;
@@ -560,6 +600,26 @@ TCCSequencer::tmCommit()
         !m_ruby_system->tccOrderedCanCommit(m_sequence, m_phase)) {
         ++m_tcc_order_waits;
         return false;
+    }
+
+    if (m_conflict_aware_commit_deferral && !m_commit_token_acquired &&
+        m_ruby_system->tccShouldDeferCommit(
+            m_version, m_write_lines)) {
+        if (!m_conflict_commit_deferral_active) {
+            m_conflict_commit_deferral_active = true;
+            m_conflict_commit_deferral_start_tick = curTick();
+            ++m_tcc_conflict_commit_deferred_transactions;
+        }
+        const uint64_t elapsed = static_cast<uint64_t>(ticksToCycles(
+            curTick() - m_conflict_commit_deferral_start_tick));
+        if (elapsed < m_conflict_aware_commit_max_cycles) {
+            ++m_tcc_conflict_commit_deferral_checks;
+            return false;
+        }
+        ++m_tcc_conflict_commit_deferral_overrides;
+        finishConflictCommitDeferral();
+    } else {
+        finishConflictCommitDeferral();
     }
 
     const uint64_t packet_bytes = m_write_buffer.size() +

@@ -283,6 +283,24 @@ RubySystem::tccAcquireCommit(uint32_t id)
     return true;
 }
 
+bool
+RubySystem::tccShouldDeferCommit(
+    uint32_t id, const std::set<Addr> &write_lines) const
+{
+    if (write_lines.empty())
+        return false;
+
+    for (const auto &[other_id, sequencer] : m_tcc_sequencers) {
+        if (other_id == id || !sequencer->tmActive())
+            continue;
+
+        if (sequencer->tccActiveReadConflict(write_lines)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void
 RubySystem::tccCancelCommit(uint32_t id)
 {

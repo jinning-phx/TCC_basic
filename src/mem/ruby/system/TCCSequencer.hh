@@ -49,6 +49,7 @@ class TCCSequencer : public Sequencer
     { return m_tm_active && m_commit_waiting; }
     bool tmCommitTokenAcquired() const { return m_commit_token_acquired; }
     bool tccEventDrivenCommit() const { return m_event_driven_commit; }
+    bool tccActiveReadConflict(const std::set<Addr> &write_lines) const;
     void tccRecordCommitSuspend();
     void tccRecordEventCommitCompletion();
     void tccNotifyCommitReady();
@@ -78,6 +79,7 @@ class TCCSequencer : public Sequencer
     void bufferStore(PacketPtr pkt);
     void markImmediate(PacketPtr pkt);
     void finishCommitWait();
+    void finishConflictCommitDeferral();
     void clearTransaction();
     void injectCommitLine(
         Addr line, uint64_t order, const NetDest &destinations);
@@ -93,6 +95,8 @@ class TCCSequencer : public Sequencer
     const bool m_eager_conflict_abort;
     const bool m_selective_commit_broadcast;
     const bool m_event_driven_commit;
+    const bool m_conflict_aware_commit_deferral;
+    const unsigned m_conflict_aware_commit_max_cycles;
 
     bool m_tm_active = false;
     bool m_doomed = false;
@@ -101,6 +105,7 @@ class TCCSequencer : public Sequencer
     bool m_restart_ordered = false;
     bool m_commit_waiting = false;
     bool m_commit_token_acquired = false;
+    bool m_conflict_commit_deferral_active = false;
     bool m_overflow_serialized = false;
     bool m_overflow_waiting = false;
     bool m_read_overflowed = false;
@@ -112,6 +117,7 @@ class TCCSequencer : public Sequencer
     uint64_t m_phase = 0;
     Tick m_begin_tick = 0;
     Tick m_commit_attempt_tick = 0;
+    Tick m_conflict_commit_deferral_start_tick = 0;
     Cycles m_restart_backoff_cycles = Cycles(1);
     uint64_t m_consecutive_conflict_aborts = 0;
 
@@ -155,6 +161,10 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_commit_suspends;
     statistics::Scalar m_tcc_commit_wakeups;
     statistics::Scalar m_tcc_event_commit_completions;
+    statistics::Scalar m_tcc_conflict_commit_deferral_checks;
+    statistics::Scalar m_tcc_conflict_commit_deferred_transactions;
+    statistics::Scalar m_tcc_conflict_commit_deferral_cycles;
+    statistics::Scalar m_tcc_conflict_commit_deferral_overrides;
 };
 
 } // namespace ruby

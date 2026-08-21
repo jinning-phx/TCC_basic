@@ -44,6 +44,14 @@ def define_options(parser):
         "--tcc-event-driven-commit", action="store_true",
         help="suspend commit waiters until arbitration or packet state changes",
     )
+    parser.add_argument(
+        "--tcc-conflict-aware-commit-deferral", action="store_true",
+        help="briefly defer a commit that would abort an active reader",
+    )
+    parser.add_argument(
+        "--tcc-conflict-aware-commit-max-cycles", type=int, default=16,
+        help="maximum conflicting-reader grace period before allowing commit",
+    )
     parser.add_argument("--tcc-adaptive-enqueue-threshold", type=int, default=1)
     parser.add_argument("--tcc-adaptive-bypass-limit", type=int, default=0)
     parser.add_argument("--tcc-adaptive-min-contenders", type=int, default=2)
@@ -117,6 +125,12 @@ def create_system(
                 options.tcc_selective_commit_broadcast
             ),
             tcc_event_driven_commit=options.tcc_event_driven_commit,
+            tcc_conflict_aware_commit_deferral=(
+                options.tcc_conflict_aware_commit_deferral
+            ),
+            tcc_conflict_aware_commit_max_cycles=(
+                options.tcc_conflict_aware_commit_max_cycles
+            ),
             clk_domain=clk_domain,
             ruby_system=ruby_system,
         )

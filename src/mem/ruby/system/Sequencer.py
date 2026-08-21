@@ -173,6 +173,12 @@ class TCCSequencer(RubySequencer):
     tcc_event_driven_commit = Param.Bool(
         False, "suspend commit waiters until a relevant state change"
     )
+    tcc_conflict_aware_commit_deferral = Param.Bool(
+        False, "briefly defer commits that would abort an active reader"
+    )
+    tcc_conflict_aware_commit_max_cycles = Param.Unsigned(
+        16, "maximum conflicting-reader grace period before forced progress"
+    )
 
 
 class DMASequencer(RubyPort):
