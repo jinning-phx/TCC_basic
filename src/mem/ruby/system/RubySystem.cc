@@ -170,6 +170,37 @@ RubySystem::tccBumpVersion(Addr line_addr)
     ++m_tcc_versions[line_addr];
 }
 
+void
+RubySystem::tccRegisterSharer(Addr line_addr, uint32_t id)
+{
+    fatal_if(!m_tcc_sequencers.count(id),
+             "Unknown TCC sharer context %u", id);
+    m_tcc_sharers[line_addr].insert(id);
+}
+
+NetDest
+RubySystem::tccCommitDestinations(
+    Addr line_addr, uint32_t source_id, bool selective)
+{
+    NetDest destinations(this);
+    if (!selective) {
+        destinations.broadcast(MachineType_L1Cache);
+        return destinations;
+    }
+
+    auto sharers = m_tcc_sharers.find(line_addr);
+    if (sharers != m_tcc_sharers.end()) {
+        for (uint32_t id : sharers->second) {
+            if (id != source_id)
+                destinations.add(MachineID(MachineType_L1Cache, id));
+        }
+        // Every listed remote cache will receive this invalidation.  The
+        // writer invalidates its own copy locally before packet injection.
+        m_tcc_sharers.erase(sharers);
+    }
+    return destinations;
+}
+
 bool
 RubySystem::tccAcquireCommit(uint32_t id)
 {

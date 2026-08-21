@@ -36,6 +36,10 @@ def define_options(parser):
         "--tcc-eager-conflict-abort", action="store_true",
         help="abort and restart immediately when a remote commit conflicts",
     )
+    parser.add_argument(
+        "--tcc-selective-commit-broadcast", action="store_true",
+        help="multicast commit lines only to conservative cache sharers",
+    )
     parser.add_argument("--tcc-adaptive-enqueue-threshold", type=int, default=1)
     parser.add_argument("--tcc-adaptive-bypass-limit", type=int, default=0)
     parser.add_argument("--tcc-adaptive-min-contenders", type=int, default=2)
@@ -105,6 +109,9 @@ def create_system(
                 options.tcc_conflict_backoff_core_skew_cycles
             ),
             tcc_eager_conflict_abort=options.tcc_eager_conflict_abort,
+            tcc_selective_commit_broadcast=(
+                options.tcc_selective_commit_broadcast
+            ),
             clk_domain=clk_domain,
             ruby_system=ruby_system,
         )

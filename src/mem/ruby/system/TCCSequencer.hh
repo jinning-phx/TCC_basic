@@ -14,6 +14,7 @@
 #include <unordered_set>
 
 #include "base/statistics.hh"
+#include "mem/ruby/common/NetDest.hh"
 #include "mem/ruby/system/Sequencer.hh"
 #include "params/TCCSequencer.hh"
 
@@ -71,7 +72,8 @@ class TCCSequencer : public Sequencer
     void markImmediate(PacketPtr pkt);
     void finishCommitWait();
     void clearTransaction();
-    void injectCommitLine(Addr line, uint64_t order);
+    void injectCommitLine(
+        Addr line, uint64_t order, const NetDest &destinations);
 
     CacheMemory *m_icache;
     CacheMemory *m_dcache;
@@ -82,6 +84,7 @@ class TCCSequencer : public Sequencer
     const unsigned m_conflict_backoff_max_cycles;
     const unsigned m_conflict_backoff_core_skew_cycles;
     const bool m_eager_conflict_abort;
+    const bool m_selective_commit_broadcast;
 
     bool m_tm_active = false;
     bool m_doomed = false;
@@ -138,6 +141,9 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_conflict_backoff_cycles;
     statistics::Scalar m_tcc_max_consecutive_conflict_aborts;
     statistics::Scalar m_tcc_eager_conflict_aborts;
+    statistics::Scalar m_tcc_commit_recipients;
+    statistics::Scalar m_tcc_commit_recipients_saved;
+    statistics::Scalar m_tcc_commit_lines_without_recipients;
 };
 
 } // namespace ruby

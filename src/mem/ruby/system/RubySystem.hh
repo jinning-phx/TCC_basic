@@ -43,6 +43,7 @@
 #include "base/callback.hh"
 #include "base/output.hh"
 #include "mem/packet.hh"
+#include "mem/ruby/common/NetDest.hh"
 #include "mem/ruby/profiler/Profiler.hh"
 #include "mem/ruby/slicc_interface/AbstractController.hh"
 #include "mem/ruby/slicc_interface/ProtocolInfo.hh"
@@ -132,6 +133,10 @@ class RubySystem : public ClockedObject
     TCCSequencer *getTCCSequencer(uint32_t id) const;
     uint64_t tccVersion(Addr line_addr) const;
     void tccBumpVersion(Addr line_addr);
+    void tccRegisterSharer(Addr line_addr, uint32_t context_id);
+    NetDest tccCommitDestinations(
+        Addr line_addr, uint32_t source_id, bool selective);
+    size_t tccSequencerCount() const { return m_tcc_sequencers.size(); }
     bool tccAcquireCommit(uint32_t context_id);
     void tccCancelCommit(uint32_t context_id);
     bool tccCommitPacketReady(uint32_t context_id, uint64_t packet_bytes);
@@ -198,6 +203,7 @@ class RubySystem : public ClockedObject
 
     std::map<uint32_t, TCCSequencer *> m_tcc_sequencers;
     std::map<Addr, uint64_t> m_tcc_versions;
+    std::map<Addr, std::set<uint32_t>> m_tcc_sharers;
     int64_t m_tcc_commit_owner;
     uint64_t m_tcc_commit_sequence;
     uint32_t m_tcc_commit_overhead_cycles;

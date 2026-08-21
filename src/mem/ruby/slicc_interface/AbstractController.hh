@@ -254,7 +254,8 @@ class AbstractController : public ClockedObject, public Consumer
      * controller class names.
      */
     virtual void tccInjectCommit(const Addr &addr, const uint64_t &source,
-                                 const uint64_t &order)
+                                 const uint64_t &order,
+                                 const NetDest &destinations)
     {}
 
   protected:

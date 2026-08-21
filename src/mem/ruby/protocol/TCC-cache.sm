@@ -160,12 +160,13 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
 
   out_port(requestNetwork_out, RequestMsg, requestFromCache);
 
-  void tccInjectCommit(Addr addr, uint64_t source, uint64_t order) {
+  void tccInjectCommit(Addr addr, uint64_t source, uint64_t order,
+                       NetDest destinations) {
     enqueue(requestNetwork_out, RequestMsg, l1_request_latency) {
       out_msg.addr := addr;
       out_msg.Type := CoherenceRequestType:TCC_COMMIT;
       out_msg.Requestor := machineID;
-      out_msg.Destination.broadcast(MachineType:L1Cache);
+      out_msg.Destination := destinations;
       out_msg.MessageSize := MessageSizeType:Control;
       out_msg.Data := source;
       out_msg.DataOffset := order;

@@ -32,6 +32,7 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_conflict_backoff_core_skew_cycles(
           p.tcc_conflict_backoff_core_skew_cycles),
       m_eager_conflict_abort(p.tcc_eager_conflict_abort),
+      m_selective_commit_broadcast(p.tcc_selective_commit_broadcast),
       ADD_STAT(m_tm_begins, "TCC transaction begin operations"),
       ADD_STAT(m_tm_commits, "successfully committed TCC transactions"),
       ADD_STAT(m_tm_aborts, "aborted TCC transactions"),
@@ -67,7 +68,13 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_max_consecutive_conflict_aborts,
                "maximum consecutive conflict aborts on one core"),
       ADD_STAT(m_tcc_eager_conflict_aborts,
-               "remote conflicts that triggered an immediate restart")
+               "remote conflicts that triggered an immediate restart"),
+      ADD_STAT(m_tcc_commit_recipients,
+               "actual L1 recipients of commit-line multicasts"),
+      ADD_STAT(m_tcc_commit_recipients_saved,
+               "L1 commit recipients removed by selective multicast"),
+      ADD_STAT(m_tcc_commit_lines_without_recipients,
+               "commit lines requiring no remote invalidation")
 {
     fatal_if(!m_icache || !m_dcache, "TCC requires separate I/D cache refs");
     fatal_if(!m_write_buffer_capacity || !m_read_set_capacity,
@@ -233,6 +240,10 @@ TCCSequencer::consumeBackingStoreBypass(PacketPtr pkt)
 RequestStatus
 TCCSequencer::makeRequest(PacketPtr pkt)
 {
+    if (m_selective_commit_broadcast && pkt->isRead())
+        m_ruby_system->tccRegisterSharer(
+            lineAddress(pkt->getAddr()), m_version);
+
     if (!m_tm_active && pkt->req->isLockedRMW()) {
         const Addr line = lineAddress(pkt->getAddr());
         auto owner = s_compat_locked_rmw.find(line);
@@ -493,9 +504,11 @@ TCCSequencer::tmRestart()
 }
 
 void
-TCCSequencer::injectCommitLine(Addr line, uint64_t order)
+TCCSequencer::injectCommitLine(
+    Addr line, uint64_t order, const NetDest &destinations)
 {
-    m_controller->tccInjectCommit(line, m_version, order);
+    m_controller->tccInjectCommit(
+        line, m_version, order, destinations);
 }
 
 bool
@@ -563,7 +576,20 @@ TCCSequencer::tmCommit()
         if (m_icache != m_dcache && m_icache->isTagPresent(line))
             m_icache->deallocate(line);
         m_ruby_system->tccBumpVersion(line);
-        injectCommitLine(line, order);
+        NetDest destinations = m_ruby_system->tccCommitDestinations(
+            line, m_version, m_selective_commit_broadcast);
+        const uint64_t recipients = destinations.count();
+        m_tcc_commit_recipients += recipients;
+        if (m_selective_commit_broadcast) {
+            const uint64_t baseline = m_ruby_system->tccSequencerCount();
+            fatal_if(recipients > baseline,
+                     "Selective TCC destination count exceeds L1 count");
+            m_tcc_commit_recipients_saved += baseline - recipients;
+        }
+        if (destinations.isEmpty())
+            ++m_tcc_commit_lines_without_recipients;
+        else
+            injectCommitLine(line, order, destinations);
     }
 
     m_tm_read_lines += m_read_versions.size();
