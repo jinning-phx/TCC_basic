@@ -139,7 +139,8 @@ class RubySystem : public ClockedObject
     size_t tccSequencerCount() const { return m_tcc_sequencers.size(); }
     bool tccAcquireCommit(uint32_t context_id);
     bool tccShouldDeferCommit(
-        uint32_t context_id, const std::set<Addr> &write_lines) const;
+        uint32_t context_id, Tick commit_attempt_tick,
+        const std::set<Addr> &write_lines) const;
     void tccCancelCommit(uint32_t context_id);
     bool tccCommitPacketReady(uint32_t context_id, uint64_t packet_bytes);
     void tccReleaseCommit(uint32_t context_id, bool committed);

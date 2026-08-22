@@ -46,11 +46,11 @@ def define_options(parser):
     )
     parser.add_argument(
         "--tcc-conflict-aware-commit-deferral", action="store_true",
-        help="briefly defer a commit that would abort an active reader",
+        help="defer for an earlier commit-ready conflicting reader",
     )
     parser.add_argument(
         "--tcc-conflict-aware-commit-max-cycles", type=int, default=16,
-        help="maximum conflicting-reader grace period before allowing commit",
+        help="maximum commit-ready reader deferral before allowing commit",
     )
     parser.add_argument("--tcc-adaptive-enqueue-threshold", type=int, default=1)
     parser.add_argument("--tcc-adaptive-bypass-limit", type=int, default=0)

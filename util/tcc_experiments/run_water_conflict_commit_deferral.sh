@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Screen bounded conflicting-reader grace periods on transactional Water.
+# Compare bounded commit-ready reader deferral on transactional Water.
 set -uo pipefail
 
 GEM5_ROOT=${GEM5_ROOT:-/home/bxcui/gem5/gem5_v25_tcc}
@@ -9,7 +9,7 @@ MOLECULES=${MOLECULES:-64}
 STEPS=${STEPS:-3}
 CORES=${CORES:-16}
 RUN_TIMEOUT=${RUN_TIMEOUT:-20m}
-CASES=${CASES:-"base:0 defer16:16 defer64:64 defer256:256"}
+CASES=${CASES:-"base:0 ready16:16"}
 
 gem5="$GEM5_ROOT/build/X86_TCC/gem5.opt"
 config="$GEM5_ROOT/configs/deprecated/example/se.py"

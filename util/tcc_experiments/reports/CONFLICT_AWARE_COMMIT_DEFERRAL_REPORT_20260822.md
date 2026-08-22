@@ -1,5 +1,11 @@
 # Conflict-aware commit deferral report
 
+> Historical note: this report characterizes the broad active-reader grace
+> prototype committed as `bbe8fd7`.  The current implementation narrows the
+> policy to earlier commit-ready readers.  See
+> `COMMIT_READY_CONFLICT_DEFERRAL_REPORT_20260822.md` for the superseding code
+> and results.
+
 ## Objective and decision
 
 This stage tested whether a bounded grace period before a conflicting TCC

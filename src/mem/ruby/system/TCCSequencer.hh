@@ -48,8 +48,10 @@ class TCCSequencer : public Sequencer
     bool tmCommitWaiting() const
     { return m_tm_active && m_commit_waiting; }
     bool tmCommitTokenAcquired() const { return m_commit_token_acquired; }
+    Tick tmCommitAttemptTick() const { return m_commit_attempt_tick; }
     bool tccEventDrivenCommit() const { return m_event_driven_commit; }
-    bool tccActiveReadConflict(const std::set<Addr> &write_lines) const;
+    bool tccCommitReadyReadConflict(
+        const std::set<Addr> &write_lines) const;
     void tccRecordCommitSuspend();
     void tccRecordEventCommitCompletion();
     void tccNotifyCommitReady();

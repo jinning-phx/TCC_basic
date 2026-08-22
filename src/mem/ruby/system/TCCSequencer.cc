@@ -87,11 +87,11 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_event_commit_completions,
                "transactions completed directly by commit wake events"),
       ADD_STAT(m_tcc_conflict_commit_deferral_checks,
-               "commit attempts deferred to give a conflicting reader grace"),
+               "commit attempts deferred for an earlier commit-ready reader"),
       ADD_STAT(m_tcc_conflict_commit_deferred_transactions,
-               "transactions giving a conflicting reader a grace window"),
+               "transactions deferred for a commit-ready conflicting reader"),
       ADD_STAT(m_tcc_conflict_commit_deferral_cycles,
-               "cycles spent giving conflicting readers a grace window"),
+               "cycles deferred for commit-ready conflicting readers"),
       ADD_STAT(m_tcc_conflict_commit_deferral_overrides,
                "deferrals released at the configured progress bound")
 {
@@ -443,10 +443,10 @@ TCCSequencer::finishConflictCommitDeferral()
 }
 
 bool
-TCCSequencer::tccActiveReadConflict(
+TCCSequencer::tccCommitReadyReadConflict(
     const std::set<Addr> &write_lines) const
 {
-    if (!m_tm_active || m_doomed)
+    if (!tmCommitWaiting() || m_commit_token_acquired || m_doomed)
         return false;
     for (Addr line : write_lines) {
         if (m_read_versions.count(line))
@@ -604,7 +604,7 @@ TCCSequencer::tmCommit()
 
     if (m_conflict_aware_commit_deferral && !m_commit_token_acquired &&
         m_ruby_system->tccShouldDeferCommit(
-            m_version, m_write_lines)) {
+            m_version, m_commit_attempt_tick, m_write_lines)) {
         if (!m_conflict_commit_deferral_active) {
             m_conflict_commit_deferral_active = true;
             m_conflict_commit_deferral_start_tick = curTick();

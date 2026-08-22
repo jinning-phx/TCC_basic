@@ -285,16 +285,23 @@ RubySystem::tccAcquireCommit(uint32_t id)
 
 bool
 RubySystem::tccShouldDeferCommit(
-    uint32_t id, const std::set<Addr> &write_lines) const
+    uint32_t id, Tick commit_attempt_tick,
+    const std::set<Addr> &write_lines) const
 {
     if (write_lines.empty())
         return false;
 
     for (const auto &[other_id, sequencer] : m_tcc_sequencers) {
-        if (other_id == id || !sequencer->tmActive())
+        if (other_id == id || !sequencer->tmCommitWaiting() ||
+            sequencer->tmCommitTokenAcquired()) {
             continue;
+        }
 
-        if (sequencer->tccActiveReadConflict(write_lines)) {
+        const Tick other_attempt = sequencer->tmCommitAttemptTick();
+        const bool other_has_priority = other_attempt < commit_attempt_tick ||
+            (other_attempt == commit_attempt_tick && other_id < id);
+        if (other_has_priority &&
+            sequencer->tccCommitReadyReadConflict(write_lines)) {
             return true;
         }
     }

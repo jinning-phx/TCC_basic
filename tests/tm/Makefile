@@ -7,7 +7,7 @@ CFLAGS := -O0 -g -std=gnu11 -static -nostdlib -nostartfiles -nodefaultlibs \
 M5_LIB := $(M5_BUILD)/libm5.a
 
 V25_TESTS := tm_smoke_v25 tcc_visibility_v25 tcc_clone_conflict_v25 \
-	tcc_successive_partial_line_v25
+	tcc_successive_partial_line_v25 tcc_commit_ready_conflict_v25
 
 .PHONY: all clean m5
 
@@ -23,6 +23,9 @@ tcc_visibility_v25: tcc_visibility.c m5op.h $(M5_LIB)
 	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
 
 tcc_clone_conflict_v25: tcc_clone_conflict.c m5op.h $(M5_LIB)
+	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
+
+tcc_commit_ready_conflict_v25: tcc_commit_ready_conflict.c m5op.h $(M5_LIB)
 	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
 
 tcc_successive_partial_line_v25: tcc_successive_partial_line.c m5op.h $(M5_LIB)
