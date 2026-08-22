@@ -6,12 +6,14 @@
 #include <vector>
 
 #include "base/logging.hh"
+#include "cpu/thread_context.hh"
 #include "mem/packet.hh"
 #include "mem/request.hh"
 #include "mem/ruby/structures/CacheMemory.hh"
 #include "mem/ruby/system/RubySystem.hh"
 #include "mem/simple_mem.hh"
 #include "sim/pseudo_inst.hh"
+#include "sim/system.hh"
 
 namespace gem5
 {
@@ -93,7 +95,47 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_conflict_commit_deferral_cycles,
                "cycles deferred for commit-ready conflicting readers"),
       ADD_STAT(m_tcc_conflict_commit_deferral_overrides,
-               "deferrals released at the configured progress bound")
+                "deferrals released at the configured progress bound"),
+      ADD_STAT(m_tcc_committed_transaction_cycles,
+               "cycles in successfully committed TCC transaction attempts"),
+      ADD_STAT(m_tcc_committed_transaction_instructions,
+               "instructions in successfully committed TCC attempts"),
+      ADD_STAT(m_tcc_first_conflict_age_cycles,
+               "transaction cycles elapsed at the first conflict in a "
+               "retry chain"),
+      ADD_STAT(m_tcc_first_conflict_age_instructions,
+               "transaction instructions elapsed at the first conflict in "
+               "a retry chain"),
+      ADD_STAT(m_tcc_conflict_recovery_cycles,
+               "cycles from first conflict through eventual successful "
+               "retry commit"),
+      ADD_STAT(m_tcc_conflict_recovery_instructions,
+               "instructions retired from first conflict through eventual "
+               "successful retry commit"),
+      ADD_STAT(m_tcc_conflict_final_retry_cycles,
+               "cycles in the final successful attempt of a conflict retry "
+               "chain"),
+      ADD_STAT(m_tcc_conflict_final_retry_instructions,
+               "instructions in the final successful attempt of a conflict "
+               "retry chain"),
+      ADD_STAT(m_tcc_conflict_estimated_remaining_cycles,
+               "estimated remaining cycles at first conflict, using the "
+               "final successful retry as a transaction-length proxy"),
+      ADD_STAT(m_tcc_conflict_estimated_remaining_instructions,
+               "estimated remaining instructions at first conflict, using "
+               "the final successful retry as a transaction-length proxy"),
+      ADD_STAT(m_tcc_conflict_estimated_progress_percent,
+               "estimated percent of transaction instructions completed at "
+               "first conflict, capped at 100"),
+      ADD_STAT(m_tcc_conflict_progress_recovered_samples,
+               "first-conflict samples followed through a successful retry"),
+      ADD_STAT(m_tcc_conflict_progress_repeated_aborts,
+               "additional conflict aborts before a sampled retry succeeds"),
+      ADD_STAT(m_tcc_conflict_progress_censored_samples,
+               "pending conflict samples ended by an explicit abort"),
+      ADD_STAT(m_tcc_conflict_progress_proxy_clamps,
+               "samples whose conflict age exceeded the successful-retry "
+               "length proxy")
 {
     fatal_if(!m_icache || !m_dcache, "TCC requires separate I/D cache refs");
     fatal_if(!m_write_buffer_capacity || !m_read_set_capacity,
@@ -103,6 +145,22 @@ TCCSequencer::TCCSequencer(const Params &p)
              "Conflict-aware commit deferral requires a non-zero bound");
     fatal_if(s_by_context.count(m_version),
              "Multiple TCC sequencers registered for context %u", m_version);
+
+    const auto progress_flags = statistics::pdf | statistics::dist |
+        statistics::nozero | statistics::nonan;
+    m_tcc_committed_transaction_cycles.init(20).flags(progress_flags);
+    m_tcc_committed_transaction_instructions.init(20).flags(progress_flags);
+    m_tcc_first_conflict_age_cycles.init(20).flags(progress_flags);
+    m_tcc_first_conflict_age_instructions.init(20).flags(progress_flags);
+    m_tcc_conflict_recovery_cycles.init(20).flags(progress_flags);
+    m_tcc_conflict_recovery_instructions.init(20).flags(progress_flags);
+    m_tcc_conflict_final_retry_cycles.init(20).flags(progress_flags);
+    m_tcc_conflict_final_retry_instructions.init(20).flags(progress_flags);
+    m_tcc_conflict_estimated_remaining_cycles.init(20).flags(progress_flags);
+    m_tcc_conflict_estimated_remaining_instructions.init(20).flags(
+        progress_flags);
+    m_tcc_conflict_estimated_progress_percent.init(20).flags(progress_flags);
+
     s_by_context[m_version] = this;
     m_ruby_system->registerTCCSequencer(m_version, this);
 }
@@ -402,6 +460,8 @@ TCCSequencer::tmBegin()
     m_write_overflowed = false;
     m_ordered = false;
     m_begin_tick = curTick();
+    m_begin_instruction = currentInstructionCount();
+    m_conflict_recorded_this_transaction = false;
     m_read_versions.clear();
     m_write_buffer.clear();
     m_write_lines.clear();
@@ -440,6 +500,81 @@ TCCSequencer::finishConflictCommitDeferral()
     m_tcc_conflict_commit_deferral_cycles += static_cast<uint64_t>(
         ticksToCycles(curTick() - m_conflict_commit_deferral_start_tick));
     m_conflict_commit_deferral_active = false;
+}
+
+uint64_t
+TCCSequencer::currentInstructionCount() const
+{
+    fatal_if(m_version >= system->threads.size() ||
+             !system->threads[m_version],
+             "TCC sequencer %u has no matching CPU thread context", m_version);
+    return system->threads[m_version]->getCurrentInstCount();
+}
+
+void
+TCCSequencer::recordConflictProgress()
+{
+    if (m_conflict_recorded_this_transaction)
+        return;
+    m_conflict_recorded_this_transaction = true;
+
+    const Tick now = curTick();
+    const uint64_t instruction = currentInstructionCount();
+    if (m_conflict_progress_pending) {
+        ++m_tcc_conflict_progress_repeated_aborts;
+        return;
+    }
+
+    m_conflict_progress_pending = true;
+    m_first_conflict_tick = now;
+    m_first_conflict_instruction = instruction;
+    m_first_conflict_age_cycles = static_cast<uint64_t>(
+        ticksToCycles(now - m_begin_tick));
+    m_first_conflict_age_instructions = instruction - m_begin_instruction;
+    m_tcc_first_conflict_age_cycles.sample(m_first_conflict_age_cycles);
+    m_tcc_first_conflict_age_instructions.sample(
+        m_first_conflict_age_instructions);
+}
+
+void
+TCCSequencer::recordCommitProgress()
+{
+    const Tick now = curTick();
+    const uint64_t instruction = currentInstructionCount();
+    const uint64_t transaction_cycles = static_cast<uint64_t>(
+        ticksToCycles(now - m_begin_tick));
+    const uint64_t transaction_instructions =
+        instruction - m_begin_instruction;
+
+    m_tcc_committed_transaction_cycles.sample(transaction_cycles);
+    m_tcc_committed_transaction_instructions.sample(
+        transaction_instructions);
+    if (!m_conflict_progress_pending)
+        return;
+
+    m_tcc_conflict_recovery_cycles.sample(static_cast<uint64_t>(
+        ticksToCycles(now - m_first_conflict_tick)));
+    m_tcc_conflict_recovery_instructions.sample(
+        instruction - m_first_conflict_instruction);
+    m_tcc_conflict_final_retry_cycles.sample(transaction_cycles);
+    m_tcc_conflict_final_retry_instructions.sample(
+        transaction_instructions);
+    const bool cycle_clamp = m_first_conflict_age_cycles > transaction_cycles;
+    const bool instruction_clamp =
+        m_first_conflict_age_instructions > transaction_instructions;
+    if (cycle_clamp || instruction_clamp)
+        ++m_tcc_conflict_progress_proxy_clamps;
+    m_tcc_conflict_estimated_remaining_cycles.sample(
+        cycle_clamp ? 0 : transaction_cycles - m_first_conflict_age_cycles);
+    m_tcc_conflict_estimated_remaining_instructions.sample(
+        instruction_clamp ? 0 : transaction_instructions -
+            m_first_conflict_age_instructions);
+    const uint64_t progress_percent = transaction_instructions == 0 ? 100 :
+        std::min<uint64_t>(100, 100 * m_first_conflict_age_instructions /
+            transaction_instructions);
+    m_tcc_conflict_estimated_progress_percent.sample(progress_percent);
+    ++m_tcc_conflict_progress_recovered_samples;
+    m_conflict_progress_pending = false;
 }
 
 bool
@@ -486,6 +621,7 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding)
     finishCommitWait();
     ++m_tm_aborts;
     if (conflict) {
+        recordConflictProgress();
         ++m_tm_conflict_aborts;
         ++m_consecutive_conflict_aborts;
         if (m_consecutive_conflict_aborts >
@@ -523,6 +659,10 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding)
         m_restart_sequence = m_sequence;
         m_restart_phase = m_phase;
     } else {
+        if (m_conflict_progress_pending) {
+            ++m_tcc_conflict_progress_censored_samples;
+            m_conflict_progress_pending = false;
+        }
         ++m_tm_explicit_aborts;
         m_consecutive_conflict_aborts = 0;
         m_restart_backoff_cycles = Cycles(1);
@@ -681,6 +821,7 @@ TCCSequencer::tmCommit()
     }
 
     m_tm_read_lines += m_read_versions.size();
+    recordCommitProgress();
     ++m_tm_commits;
     ++m_tcc_commit_packets;
     m_tcc_commit_packet_lines += m_write_lines.size();
@@ -707,6 +848,7 @@ TCCSequencer::tccObserveCommitLine(
     if (m_tm_active && !m_doomed && m_read_versions.count(line)) {
         m_doomed = true;
         m_doomed_by_conflict = true;
+        recordConflictProgress();
         ++m_tm_remote_conflicts;
         if (m_eager_conflict_abort) {
             ++m_tcc_eager_conflict_aborts;

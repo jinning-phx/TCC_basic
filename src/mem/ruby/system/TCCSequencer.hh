@@ -82,6 +82,9 @@ class TCCSequencer : public Sequencer
     void markImmediate(PacketPtr pkt);
     void finishCommitWait();
     void finishConflictCommitDeferral();
+    uint64_t currentInstructionCount() const;
+    void recordConflictProgress();
+    void recordCommitProgress();
     void clearTransaction();
     void injectCommitLine(
         Addr line, uint64_t order, const NetDest &destinations);
@@ -118,8 +121,15 @@ class TCCSequencer : public Sequencer
     uint64_t m_sequence = 0;
     uint64_t m_phase = 0;
     Tick m_begin_tick = 0;
+    uint64_t m_begin_instruction = 0;
     Tick m_commit_attempt_tick = 0;
     Tick m_conflict_commit_deferral_start_tick = 0;
+    bool m_conflict_recorded_this_transaction = false;
+    bool m_conflict_progress_pending = false;
+    Tick m_first_conflict_tick = 0;
+    uint64_t m_first_conflict_instruction = 0;
+    uint64_t m_first_conflict_age_cycles = 0;
+    uint64_t m_first_conflict_age_instructions = 0;
     Cycles m_restart_backoff_cycles = Cycles(1);
     uint64_t m_consecutive_conflict_aborts = 0;
 
@@ -167,6 +177,21 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_conflict_commit_deferred_transactions;
     statistics::Scalar m_tcc_conflict_commit_deferral_cycles;
     statistics::Scalar m_tcc_conflict_commit_deferral_overrides;
+    statistics::Histogram m_tcc_committed_transaction_cycles;
+    statistics::Histogram m_tcc_committed_transaction_instructions;
+    statistics::Histogram m_tcc_first_conflict_age_cycles;
+    statistics::Histogram m_tcc_first_conflict_age_instructions;
+    statistics::Histogram m_tcc_conflict_recovery_cycles;
+    statistics::Histogram m_tcc_conflict_recovery_instructions;
+    statistics::Histogram m_tcc_conflict_final_retry_cycles;
+    statistics::Histogram m_tcc_conflict_final_retry_instructions;
+    statistics::Histogram m_tcc_conflict_estimated_remaining_cycles;
+    statistics::Histogram m_tcc_conflict_estimated_remaining_instructions;
+    statistics::Histogram m_tcc_conflict_estimated_progress_percent;
+    statistics::Scalar m_tcc_conflict_progress_recovered_samples;
+    statistics::Scalar m_tcc_conflict_progress_repeated_aborts;
+    statistics::Scalar m_tcc_conflict_progress_censored_samples;
+    statistics::Scalar m_tcc_conflict_progress_proxy_clamps;
 };
 
 } // namespace ruby
