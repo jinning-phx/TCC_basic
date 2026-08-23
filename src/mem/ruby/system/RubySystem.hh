@@ -141,6 +141,9 @@ class RubySystem : public ClockedObject
     bool tccShouldDeferCommit(
         uint32_t context_id, Tick commit_attempt_tick,
         const std::set<Addr> &write_lines) const;
+    bool tccShouldDeferForRetry(
+        uint32_t context_id, uint64_t conflict_aborts, Tick begin_tick,
+        const std::set<Addr> &write_lines) const;
     void tccCancelCommit(uint32_t context_id);
     bool tccCommitPacketReady(uint32_t context_id, uint64_t packet_bytes);
     void tccReleaseCommit(uint32_t context_id, bool committed);

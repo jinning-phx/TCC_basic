@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -40,6 +41,11 @@ TCCSequencer::TCCSequencer(const Params &p)
           p.tcc_conflict_aware_commit_deferral),
       m_conflict_aware_commit_max_cycles(
           p.tcc_conflict_aware_commit_max_cycles),
+      m_retry_priority_deferral(p.tcc_retry_priority_deferral),
+      m_retry_priority_min_aborts(p.tcc_retry_priority_min_aborts),
+      m_retry_priority_max_cycles(p.tcc_retry_priority_max_cycles),
+      m_retry_priority_progress_margin_instructions(
+          p.tcc_retry_priority_progress_margin_instructions),
       ADD_STAT(m_tm_begins, "TCC transaction begin operations"),
       ADD_STAT(m_tm_commits, "successfully committed TCC transactions"),
       ADD_STAT(m_tm_aborts, "aborted TCC transactions"),
@@ -96,6 +102,14 @@ TCCSequencer::TCCSequencer(const Params &p)
                "cycles deferred for commit-ready conflicting readers"),
       ADD_STAT(m_tcc_conflict_commit_deferral_overrides,
                 "deferrals released at the configured progress bound"),
+      ADD_STAT(m_tcc_retry_priority_deferral_checks,
+               "commit attempts deferred for a protected conflicting retry"),
+      ADD_STAT(m_tcc_retry_priority_deferred_transactions,
+               "transactions deferred for a protected retry transaction"),
+      ADD_STAT(m_tcc_retry_priority_deferral_cycles,
+               "cycles deferred for protected retry transactions"),
+      ADD_STAT(m_tcc_retry_priority_deferral_overrides,
+               "retry-priority deferrals released at the progress bound"),
       ADD_STAT(m_tcc_committed_transaction_cycles,
                "cycles in successfully committed TCC transaction attempts"),
       ADD_STAT(m_tcc_committed_transaction_instructions,
@@ -141,8 +155,14 @@ TCCSequencer::TCCSequencer(const Params &p)
     fatal_if(!m_write_buffer_capacity || !m_read_set_capacity,
              "TCC capacities must be non-zero");
     fatal_if(m_conflict_aware_commit_deferral &&
-             !m_conflict_aware_commit_max_cycles,
-             "Conflict-aware commit deferral requires a non-zero bound");
+              !m_conflict_aware_commit_max_cycles,
+              "Conflict-aware commit deferral requires a non-zero bound");
+    fatal_if(m_retry_priority_deferral && !m_retry_priority_max_cycles,
+             "Retry-priority deferral requires a non-zero bound");
+    fatal_if(m_retry_priority_deferral && !m_retry_priority_min_aborts,
+             "Retry-priority deferral requires a non-zero abort threshold");
+    fatal_if(m_conflict_aware_commit_deferral && m_retry_priority_deferral,
+             "Commit-ready and retry-priority deferral cannot both be enabled");
     fatal_if(s_by_context.count(m_version),
              "Multiple TCC sequencers registered for context %u", m_version);
 
@@ -502,6 +522,16 @@ TCCSequencer::finishConflictCommitDeferral()
     m_conflict_commit_deferral_active = false;
 }
 
+void
+TCCSequencer::finishRetryPriorityDeferral()
+{
+    if (!m_retry_priority_deferral_active)
+        return;
+    m_tcc_retry_priority_deferral_cycles += static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_retry_priority_deferral_start_tick));
+    m_retry_priority_deferral_active = false;
+}
+
 uint64_t
 TCCSequencer::currentInstructionCount() const
 {
@@ -590,10 +620,37 @@ TCCSequencer::tccCommitReadyReadConflict(
     return false;
 }
 
+bool
+TCCSequencer::tccRetryPriorityReadConflict(
+    const std::set<Addr> &write_lines) const
+{
+    if (!m_tm_active || m_doomed ||
+        !m_conflict_progress_pending ||
+        m_consecutive_conflict_aborts < m_retry_priority_min_aborts) {
+        return false;
+    }
+    const uint64_t retry_instructions =
+        currentInstructionCount() - m_begin_instruction;
+    const uint64_t progress_limit = m_first_conflict_age_instructions >
+            std::numeric_limits<uint64_t>::max() -
+                m_retry_priority_progress_margin_instructions
+        ? std::numeric_limits<uint64_t>::max()
+        : m_first_conflict_age_instructions +
+            m_retry_priority_progress_margin_instructions;
+    if (retry_instructions > progress_limit)
+        return false;
+    for (Addr line : write_lines) {
+        if (m_read_versions.count(line))
+            return true;
+    }
+    return false;
+}
+
 void
 TCCSequencer::clearTransaction()
 {
     finishConflictCommitDeferral();
+    finishRetryPriorityDeferral();
     m_ruby_system->tccCancelCommit(m_version);
     if (m_ordered)
         m_ruby_system->tccUnregisterOrdered(m_sequence, m_phase);
@@ -603,6 +660,7 @@ TCCSequencer::clearTransaction()
     m_commit_waiting = false;
     m_commit_token_acquired = false;
     m_conflict_commit_deferral_active = false;
+    m_retry_priority_deferral_active = false;
     m_overflow_serialized = false;
     m_overflow_waiting = false;
     m_read_overflowed = false;
@@ -760,6 +818,27 @@ TCCSequencer::tmCommit()
         finishConflictCommitDeferral();
     } else {
         finishConflictCommitDeferral();
+    }
+
+    if (m_retry_priority_deferral && !m_commit_token_acquired &&
+        m_ruby_system->tccShouldDeferForRetry(
+            m_version, m_consecutive_conflict_aborts, m_begin_tick,
+            m_write_lines)) {
+        if (!m_retry_priority_deferral_active) {
+            m_retry_priority_deferral_active = true;
+            m_retry_priority_deferral_start_tick = curTick();
+            ++m_tcc_retry_priority_deferred_transactions;
+        }
+        const uint64_t elapsed = static_cast<uint64_t>(ticksToCycles(
+            curTick() - m_retry_priority_deferral_start_tick));
+        if (elapsed < m_retry_priority_max_cycles) {
+            ++m_tcc_retry_priority_deferral_checks;
+            return false;
+        }
+        ++m_tcc_retry_priority_deferral_overrides;
+        finishRetryPriorityDeferral();
+    } else {
+        finishRetryPriorityDeferral();
     }
 
     const uint64_t packet_bytes = m_write_buffer.size() +

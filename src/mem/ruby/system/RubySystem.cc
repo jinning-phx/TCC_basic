@@ -308,6 +308,33 @@ RubySystem::tccShouldDeferCommit(
     return false;
 }
 
+bool
+RubySystem::tccShouldDeferForRetry(
+    uint32_t id, uint64_t conflict_aborts, Tick begin_tick,
+    const std::set<Addr> &write_lines) const
+{
+    if (write_lines.empty())
+        return false;
+
+    for (const auto &[other_id, sequencer] : m_tcc_sequencers) {
+        if (other_id == id || sequencer->tmCommitTokenAcquired())
+            continue;
+
+        const uint64_t other_aborts =
+            sequencer->tmConsecutiveConflictAborts();
+        const Tick other_begin = sequencer->tmBeginTick();
+        const bool other_has_priority = other_aborts > conflict_aborts ||
+            (other_aborts == conflict_aborts && other_begin < begin_tick) ||
+            (other_aborts == conflict_aborts && other_begin == begin_tick &&
+             other_id < id);
+        if (other_has_priority &&
+            sequencer->tccRetryPriorityReadConflict(write_lines)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void
 RubySystem::tccCancelCommit(uint32_t id)
 {

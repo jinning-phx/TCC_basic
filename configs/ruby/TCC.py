@@ -52,6 +52,23 @@ def define_options(parser):
         "--tcc-conflict-aware-commit-max-cycles", type=int, default=16,
         help="maximum commit-ready reader deferral before allowing commit",
     )
+    parser.add_argument(
+        "--tcc-retry-priority-deferral", action="store_true",
+        help="protect a repeatedly aborted conflicting retry",
+    )
+    parser.add_argument(
+        "--tcc-retry-priority-min-aborts", type=int, default=2,
+        help="minimum consecutive aborts before retry-priority protection",
+    )
+    parser.add_argument(
+        "--tcc-retry-priority-max-cycles", type=int, default=64,
+        help="maximum retry-priority writer deferral before forced progress",
+    )
+    parser.add_argument(
+        "--tcc-retry-priority-progress-margin-instructions",
+        type=int, default=0,
+        help="instructions beyond the prior conflict point protected on retry",
+    )
     parser.add_argument("--tcc-adaptive-enqueue-threshold", type=int, default=1)
     parser.add_argument("--tcc-adaptive-bypass-limit", type=int, default=0)
     parser.add_argument("--tcc-adaptive-min-contenders", type=int, default=2)
@@ -130,6 +147,18 @@ def create_system(
             ),
             tcc_conflict_aware_commit_max_cycles=(
                 options.tcc_conflict_aware_commit_max_cycles
+            ),
+            tcc_retry_priority_deferral=(
+                options.tcc_retry_priority_deferral
+            ),
+            tcc_retry_priority_min_aborts=(
+                options.tcc_retry_priority_min_aborts
+            ),
+            tcc_retry_priority_max_cycles=(
+                options.tcc_retry_priority_max_cycles
+            ),
+            tcc_retry_priority_progress_margin_instructions=(
+                options.tcc_retry_priority_progress_margin_instructions
             ),
             clk_domain=clk_domain,
             ruby_system=ruby_system,

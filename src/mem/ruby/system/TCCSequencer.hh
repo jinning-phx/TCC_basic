@@ -49,8 +49,13 @@ class TCCSequencer : public Sequencer
     { return m_tm_active && m_commit_waiting; }
     bool tmCommitTokenAcquired() const { return m_commit_token_acquired; }
     Tick tmCommitAttemptTick() const { return m_commit_attempt_tick; }
+    Tick tmBeginTick() const { return m_begin_tick; }
+    uint64_t tmConsecutiveConflictAborts() const
+    { return m_consecutive_conflict_aborts; }
     bool tccEventDrivenCommit() const { return m_event_driven_commit; }
     bool tccCommitReadyReadConflict(
+        const std::set<Addr> &write_lines) const;
+    bool tccRetryPriorityReadConflict(
         const std::set<Addr> &write_lines) const;
     void tccRecordCommitSuspend();
     void tccRecordEventCommitCompletion();
@@ -82,6 +87,7 @@ class TCCSequencer : public Sequencer
     void markImmediate(PacketPtr pkt);
     void finishCommitWait();
     void finishConflictCommitDeferral();
+    void finishRetryPriorityDeferral();
     uint64_t currentInstructionCount() const;
     void recordConflictProgress();
     void recordCommitProgress();
@@ -102,6 +108,10 @@ class TCCSequencer : public Sequencer
     const bool m_event_driven_commit;
     const bool m_conflict_aware_commit_deferral;
     const unsigned m_conflict_aware_commit_max_cycles;
+    const bool m_retry_priority_deferral;
+    const unsigned m_retry_priority_min_aborts;
+    const unsigned m_retry_priority_max_cycles;
+    const unsigned m_retry_priority_progress_margin_instructions;
 
     bool m_tm_active = false;
     bool m_doomed = false;
@@ -111,6 +121,7 @@ class TCCSequencer : public Sequencer
     bool m_commit_waiting = false;
     bool m_commit_token_acquired = false;
     bool m_conflict_commit_deferral_active = false;
+    bool m_retry_priority_deferral_active = false;
     bool m_overflow_serialized = false;
     bool m_overflow_waiting = false;
     bool m_read_overflowed = false;
@@ -124,6 +135,7 @@ class TCCSequencer : public Sequencer
     uint64_t m_begin_instruction = 0;
     Tick m_commit_attempt_tick = 0;
     Tick m_conflict_commit_deferral_start_tick = 0;
+    Tick m_retry_priority_deferral_start_tick = 0;
     bool m_conflict_recorded_this_transaction = false;
     bool m_conflict_progress_pending = false;
     Tick m_first_conflict_tick = 0;
@@ -177,6 +189,10 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_conflict_commit_deferred_transactions;
     statistics::Scalar m_tcc_conflict_commit_deferral_cycles;
     statistics::Scalar m_tcc_conflict_commit_deferral_overrides;
+    statistics::Scalar m_tcc_retry_priority_deferral_checks;
+    statistics::Scalar m_tcc_retry_priority_deferred_transactions;
+    statistics::Scalar m_tcc_retry_priority_deferral_cycles;
+    statistics::Scalar m_tcc_retry_priority_deferral_overrides;
     statistics::Histogram m_tcc_committed_transaction_cycles;
     statistics::Histogram m_tcc_committed_transaction_instructions;
     statistics::Histogram m_tcc_first_conflict_age_cycles;

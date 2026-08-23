@@ -179,6 +179,18 @@ class TCCSequencer(RubySequencer):
     tcc_conflict_aware_commit_max_cycles = Param.Unsigned(
         16, "maximum commit-ready reader deferral before forced progress"
     )
+    tcc_retry_priority_deferral = Param.Bool(
+        False, "briefly protect a repeatedly aborted conflicting transaction"
+    )
+    tcc_retry_priority_min_aborts = Param.Unsigned(
+        2, "minimum consecutive aborts before retry-priority protection"
+    )
+    tcc_retry_priority_max_cycles = Param.Unsigned(
+        64, "maximum retry-priority protection before forced progress"
+    )
+    tcc_retry_priority_progress_margin_instructions = Param.Unsigned(
+        0, "instructions beyond the prior conflict point protected on retry"
+    )
 
 
 class DMASequencer(RubyPort):

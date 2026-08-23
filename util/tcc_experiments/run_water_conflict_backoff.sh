@@ -10,6 +10,9 @@ CORES=${CORES:-16}
 STEPS=${STEPS:-1}
 RUN_TIMEOUT=${RUN_TIMEOUT:-20m}
 BACKOFF_CASES=${BACKOFF_CASES:-"off:0:512:0 b4:4:128:15 b16:16:256:15 b64:64:512:15"}
+EAGER_CONFLICT_ABORT=${EAGER_CONFLICT_ABORT:-0}
+COMMIT_OVERHEAD_CYCLES=${COMMIT_OVERHEAD_CYCLES:-}
+COMMIT_BYTES_PER_CYCLE=${COMMIT_BYTES_PER_CYCLE:-}
 
 gem5="$GEM5_ROOT/build/X86_TCC/gem5.opt"
 config="$GEM5_ROOT/configs/deprecated/example/se.py"
@@ -17,7 +20,7 @@ binary="$SPLASH3_ROOT/codes/apps/water-nsquared/WATER-NSQUARED"
 mkdir -p "$RESULT_ROOT"
 
 summary="$RESULT_ROOT/summary.tsv"
-printf 'case\tmolecules\tcores\tbase_cycles\tmax_cycles\tskew_cycles\texit\tpass\tsim_ticks\tcommits\taborts\tabort_rate_pct\tretries\twait_cycles\tbackoff_events\tbackoff_cycles\tmax_consecutive\tpacket_bytes\txtt\thost_seconds\n' > "$summary"
+printf 'case\tmolecules\tcores\tbase_cycles\tmax_cycles\tskew_cycles\teager_abort\tcommit_overhead_cycles\tcommit_bytes_per_cycle\texit\tpass\tsim_ticks\tcommits\taborts\tabort_rate_pct\tretries\twait_cycles\tbackoff_events\tbackoff_cycles\tmax_consecutive\tpacket_bytes\txtt\thost_seconds\n' > "$summary"
 
 stat_sum() {
     awk -v suffix="$2" '$1 ~ suffix "$" {total += $2} END {printf "%.0f", total + 0}' "$1"
@@ -41,6 +44,15 @@ for molecules in $MOLECULES; do
                  --tcc-conflict-backoff-max-cycles="$max"
                  --tcc-conflict-backoff-core-skew-cycles="$skew"
                  --cmd="$binary" --input="$input")
+        if test "$EAGER_CONFLICT_ABORT" -eq 1; then
+            command+=(--tcc-eager-conflict-abort)
+        fi
+        if test -n "$COMMIT_OVERHEAD_CYCLES"; then
+            command+=(--tcc-commit-overhead-cycles="$COMMIT_OVERHEAD_CYCLES")
+        fi
+        if test -n "$COMMIT_BYTES_PER_CYCLE"; then
+            command+=(--tcc-commit-bytes-per-cycle="$COMMIT_BYTES_PER_CYCLE")
+        fi
         printf '%q ' "${command[@]}" > "$out/command.txt"
         printf '\n' >> "$out/command.txt"
 
@@ -76,9 +88,11 @@ for molecules in $MOLECULES; do
         abort_rate=$(awk -v a="$aborts" -v c="$commits" 'BEGIN {n=a+c; if (n) printf "%.6f", 100*a/n; else print "0"}')
         xtt=$(sed -n 's/.*Exited Happily with XTT = \([^ ]*\).*/\1/p' "$out/console.log" | tail -1)
         host_seconds=$(awk '$1 == "real" {print $2; exit}' "$out/host_time.txt")
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
             "$label" "$molecules" "$CORES" "$base" "$max" "$skew" \
-            "$status" "$pass" "$sim_ticks" "$commits" "$aborts" \
+            "$EAGER_CONFLICT_ABORT" "$COMMIT_OVERHEAD_CYCLES" \
+            "$COMMIT_BYTES_PER_CYCLE" "$status" "$pass" "$sim_ticks" \
+            "$commits" "$aborts" \
             "$abort_rate" "$retries" "$wait_cycles" "$backoff_events" \
             "$backoff_cycles" "$max_consecutive" "$packet_bytes" "$xtt" \
             "$host_seconds" >> "$summary"
