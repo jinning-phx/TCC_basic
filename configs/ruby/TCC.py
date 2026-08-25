@@ -41,6 +41,10 @@ def define_options(parser):
         help="multicast commit lines only to conservative cache sharers",
     )
     parser.add_argument(
+        "--tcc-selective-commit-min-lines", type=int, default=1,
+        help="minimum write-set lines before selective commit propagation",
+    )
+    parser.add_argument(
         "--tcc-event-driven-commit", action="store_true",
         help="suspend commit waiters until arbitration or packet state changes",
     )
@@ -140,6 +144,9 @@ def create_system(
             tcc_eager_conflict_abort=options.tcc_eager_conflict_abort,
             tcc_selective_commit_broadcast=(
                 options.tcc_selective_commit_broadcast
+            ),
+            tcc_selective_commit_min_lines=(
+                options.tcc_selective_commit_min_lines
             ),
             tcc_event_driven_commit=options.tcc_event_driven_commit,
             tcc_conflict_aware_commit_deferral=(

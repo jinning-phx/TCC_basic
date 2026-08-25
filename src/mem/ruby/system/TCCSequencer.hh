@@ -105,6 +105,7 @@ class TCCSequencer : public Sequencer
     const unsigned m_conflict_backoff_core_skew_cycles;
     const bool m_eager_conflict_abort;
     const bool m_selective_commit_broadcast;
+    const unsigned m_selective_commit_min_lines;
     const bool m_event_driven_commit;
     const bool m_conflict_aware_commit_deferral;
     const unsigned m_conflict_aware_commit_max_cycles;
@@ -182,6 +183,9 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_commit_recipients;
     statistics::Scalar m_tcc_commit_recipients_saved;
     statistics::Scalar m_tcc_commit_lines_without_recipients;
+    statistics::Scalar m_tcc_selective_commit_packets;
+    statistics::Scalar m_tcc_selective_commit_lines;
+    statistics::Scalar m_tcc_selective_fallback_packets;
     statistics::Scalar m_tcc_commit_suspends;
     statistics::Scalar m_tcc_commit_wakeups;
     statistics::Scalar m_tcc_event_commit_completions;

@@ -170,6 +170,9 @@ class TCCSequencer(RubySequencer):
     tcc_selective_commit_broadcast = Param.Bool(
         False, "send commit invalidations only to conservative cache sharers"
     )
+    tcc_selective_commit_min_lines = Param.Unsigned(
+        1, "minimum write-set lines before selective commit propagation"
+    )
     tcc_event_driven_commit = Param.Bool(
         False, "suspend commit waiters until a relevant state change"
     )

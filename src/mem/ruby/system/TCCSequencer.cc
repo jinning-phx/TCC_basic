@@ -36,6 +36,7 @@ TCCSequencer::TCCSequencer(const Params &p)
           p.tcc_conflict_backoff_core_skew_cycles),
       m_eager_conflict_abort(p.tcc_eager_conflict_abort),
       m_selective_commit_broadcast(p.tcc_selective_commit_broadcast),
+      m_selective_commit_min_lines(p.tcc_selective_commit_min_lines),
       m_event_driven_commit(p.tcc_event_driven_commit),
       m_conflict_aware_commit_deferral(
           p.tcc_conflict_aware_commit_deferral),
@@ -88,6 +89,12 @@ TCCSequencer::TCCSequencer(const Params &p)
                "L1 commit recipients removed by selective multicast"),
       ADD_STAT(m_tcc_commit_lines_without_recipients,
                "commit lines requiring no remote invalidation"),
+      ADD_STAT(m_tcc_selective_commit_packets,
+               "commit packets using selective propagation"),
+      ADD_STAT(m_tcc_selective_commit_lines,
+               "commit lines using selective propagation"),
+      ADD_STAT(m_tcc_selective_fallback_packets,
+               "commit packets below the selective propagation threshold"),
       ADD_STAT(m_tcc_commit_suspends,
                "commit attempts suspended for event-driven wakeup"),
       ADD_STAT(m_tcc_commit_wakeups,
@@ -877,6 +884,14 @@ TCCSequencer::tmCommit()
     }
 
     const uint64_t order = m_ruby_system->tccCommitSequence() + 1;
+    const bool selective_commit = m_selective_commit_broadcast &&
+        m_write_lines.size() >= m_selective_commit_min_lines;
+    if (selective_commit) {
+        ++m_tcc_selective_commit_packets;
+        m_tcc_selective_commit_lines += m_write_lines.size();
+    } else if (m_selective_commit_broadcast) {
+        ++m_tcc_selective_fallback_packets;
+    }
     for (Addr line : m_write_lines) {
         if (m_dcache->isTagPresent(line))
             m_dcache->deallocate(line);
@@ -884,10 +899,10 @@ TCCSequencer::tmCommit()
             m_icache->deallocate(line);
         m_ruby_system->tccBumpVersion(line);
         NetDest destinations = m_ruby_system->tccCommitDestinations(
-            line, m_version, m_selective_commit_broadcast);
+            line, m_version, selective_commit);
         const uint64_t recipients = destinations.count();
         m_tcc_commit_recipients += recipients;
-        if (m_selective_commit_broadcast) {
+        if (selective_commit) {
             const uint64_t baseline = m_ruby_system->tccSequencerCount();
             fatal_if(recipients > baseline,
                      "Selective TCC destination count exceeds L1 count");
