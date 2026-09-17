@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+GEM5_ROOT=${GEM5_ROOT:-/home/bxcui/gem5/gem5_v25_tcc}
+RESULT_ROOT=${RESULT_ROOT:-/home/bxcui/gem5/benchmarks/results/tcc_minimal_semantics}
+RUN_TIMEOUT=${RUN_TIMEOUT:-90s}
+REPETITIONS=${REPETITIONS:-3}
+CONFIG=${GEM5_ROOT}/configs/deprecated/example/se.py
+GEM5=${GEM5_ROOT}/build/X86_TCC/gem5.opt
+CFLAGS="-O0 -g -std=gnu11 -static -nostdlib -nostartfiles -nodefaultlibs -I${GEM5_ROOT}/include -I${GEM5_ROOT}/util/m5/src"
+M5LIB=${GEM5_ROOT}/util/m5/build/x86/out/libm5.a
+
+mkdir -p "${RESULT_ROOT}"
+printf 'test\trepetition\tcores\texit\tpass\tsim_ticks\tcommits\taborts\n' > "${RESULT_ROOT}/summary.tsv"
+
+build()
+{
+    output=$1
+    source=$2
+    shift 2
+    gcc ${CFLAGS} "$@" -o "${GEM5_ROOT}/tests/tm/${output}" \
+        "${GEM5_ROOT}/tests/tm/${source}" "${M5LIB}"
+}
+
+build tcc_waw_war_ordered_v25 tcc_waw_war_ordered.c
+build tcc_multiwrite_restore_v25 tcc_multiwrite_restore.c
+build tcc_buffered_store_packet_v25 tcc_buffered_store_packet.c
+build tcc_atomic_snapshot_v25 tcc_atomic_snapshot.c
+build tcc_cross_dirty_line_v25 tcc_cross_dirty_line.c
+for lines in 127 128 129; do
+    build "tcc_capacity_write_${lines}_v25" tcc_capacity_sweep.c \
+        -DWORKING_LINES="${lines}" -DTRANSACTIONS=4 -DACCESS_MODE=1
+done
+
+run_one()
+{
+    name=$1
+    repetition=$2
+    cores=$3
+    binary=$4
+    out=${RESULT_ROOT}/${name}_r${repetition}
+    mkdir -p "${out}"
+    timeout "${RUN_TIMEOUT}" "${GEM5}" -d "${out}" "${CONFIG}" \
+        --ruby --cpu-type=TimingSimpleCPU --num-cpus="${cores}" \
+        --cmd="${GEM5_ROOT}/tests/tm/${binary}" \
+        > "${out}/console.log" 2>&1
+    status=$?
+    pass=0
+    grep -q '^PASS:' "${out}/console.log" && pass=1
+    ticks=$(awk '$1 == "simTicks" {print $2; exit}' "${out}/stats.txt" 2>/dev/null)
+    commits=$(awk '$1 ~ /m_tm_commits$/ {x += $2} END {print x + 0}' "${out}/stats.txt" 2>/dev/null)
+    aborts=$(awk '$1 ~ /m_tm_aborts$/ {x += $2} END {print x + 0}' "${out}/stats.txt" 2>/dev/null)
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "${name}" "${repetition}" "${cores}" "${status}" "${pass}" \
+        "${ticks}" "${commits}" "${aborts}" >> "${RESULT_ROOT}/summary.tsv"
+}
+
+for repetition in $(seq 1 "${REPETITIONS}"); do
+    run_one waw_war "${repetition}" 2 tcc_waw_war_ordered_v25
+    run_one multiwrite_restore "${repetition}" 2 tcc_multiwrite_restore_v25
+    run_one buffered_multiwrite "${repetition}" 1 tcc_buffered_store_packet_v25
+    run_one atomic_snapshot "${repetition}" 2 tcc_atomic_snapshot_v25
+    run_one cross_dirty_line "${repetition}" 2 tcc_cross_dirty_line_v25
+    run_one capacity_write_127 "${repetition}" 1 tcc_capacity_write_127_v25
+    run_one capacity_write_128 "${repetition}" 1 tcc_capacity_write_128_v25
+    run_one capacity_write_129 "${repetition}" 1 tcc_capacity_write_129_v25
+done
+
+cat "${RESULT_ROOT}/summary.tsv"
+awk -F '\t' 'NR > 1 && ($4 != 0 || $5 != 1) {failed = 1} END {exit failed}' \
+    "${RESULT_ROOT}/summary.tsv"
