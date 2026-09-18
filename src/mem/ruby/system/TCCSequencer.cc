@@ -72,6 +72,8 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_overflow_serialized_transactions,
                "transactions serialized after capacity overflow"),
       ADD_STAT(m_tcc_order_waits, "ordered-transaction commit waits"),
+      ADD_STAT(m_tcc_timestamp_order_waits,
+               "commit attempts waiting for an older transaction timestamp"),
       ADD_STAT(m_tcc_network_waits, "commit packet transmission waits"),
       ADD_STAT(m_tcc_continuous_begins,
                "automatic begins after continuous commits"),
@@ -486,6 +488,7 @@ TCCSequencer::tmBegin()
     m_read_overflowed = false;
     m_write_overflowed = false;
     m_ordered = false;
+    m_transaction_timestamp = m_ruby_system->tccAllocateTimestamp();
     m_begin_tick = curTick();
     m_begin_instruction = currentInstructionCount();
     m_conflict_recorded_this_transaction = false;
@@ -676,6 +679,7 @@ TCCSequencer::clearTransaction()
     m_read_versions.clear();
     m_write_buffer.clear();
     m_write_lines.clear();
+    m_ruby_system->tccTransactionStateChanged(m_version);
 }
 
 void
@@ -686,6 +690,8 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding)
     finishCommitWait();
     ++m_tm_aborts;
     if (conflict) {
+        m_restart_timestamp = m_transaction_timestamp;
+        m_restart_timestamp_valid = true;
         recordConflictProgress();
         ++m_tm_conflict_aborts;
         ++m_consecutive_conflict_aborts;
@@ -728,6 +734,7 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding)
             ++m_tcc_conflict_progress_censored_samples;
             m_conflict_progress_pending = false;
         }
+        m_restart_timestamp_valid = false;
         ++m_tm_explicit_aborts;
         m_consecutive_conflict_aborts = 0;
         m_restart_backoff_cycles = Cycles(1);
@@ -751,8 +758,19 @@ TCCSequencer::tmRestart()
     bool ordered = m_restart_ordered;
     uint64_t sequence = m_restart_sequence;
     uint64_t phase = m_restart_phase;
+    const bool preserve_timestamp = m_restart_timestamp_valid;
+    const uint64_t timestamp = m_restart_timestamp;
     m_restart_ordered = false;
-    return ordered ? tmBeginOrdered(sequence, phase) : tmBegin();
+    m_restart_timestamp_valid = false;
+    const bool started =
+        ordered ? tmBeginOrdered(sequence, phase) : tmBegin();
+    if (!started) {
+        m_restart_timestamp_valid = preserve_timestamp;
+        return false;
+    }
+    if (preserve_timestamp)
+        m_transaction_timestamp = timestamp;
+    return true;
 }
 
 void
@@ -804,6 +822,12 @@ TCCSequencer::tmCommit()
     if (m_ordered &&
         !m_ruby_system->tccOrderedCanCommit(m_sequence, m_phase)) {
         ++m_tcc_order_waits;
+        return false;
+    }
+
+    if (m_ruby_system->tccTimestampCommitArbiter() &&
+        !m_ruby_system->tccTimestampCanCommit(m_version)) {
+        ++m_tcc_timestamp_order_waits;
         return false;
     }
 

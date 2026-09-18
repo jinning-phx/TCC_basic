@@ -50,6 +50,12 @@ class TCCSequencer : public Sequencer
     bool tmCommitTokenAcquired() const { return m_commit_token_acquired; }
     Tick tmCommitAttemptTick() const { return m_commit_attempt_tick; }
     Tick tmBeginTick() const { return m_begin_tick; }
+    uint64_t tmTimestamp() const
+    {
+        return m_tm_active ? m_transaction_timestamp : m_restart_timestamp;
+    }
+    bool tmTimestampBlocksCommit() const
+    { return m_tm_active || m_restart_timestamp_valid; }
     uint64_t tmConsecutiveConflictAborts() const
     { return m_consecutive_conflict_aborts; }
     bool tccEventDrivenCommit() const { return m_event_driven_commit; }
@@ -132,6 +138,9 @@ class TCCSequencer : public Sequencer
     uint64_t m_restart_phase = 0;
     uint64_t m_sequence = 0;
     uint64_t m_phase = 0;
+    uint64_t m_transaction_timestamp = 0;
+    uint64_t m_restart_timestamp = 0;
+    bool m_restart_timestamp_valid = false;
     Tick m_begin_tick = 0;
     uint64_t m_begin_instruction = 0;
     Tick m_commit_attempt_tick = 0;
@@ -174,6 +183,7 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_write_overflows;
     statistics::Scalar m_tcc_overflow_serialized_transactions;
     statistics::Scalar m_tcc_order_waits;
+    statistics::Scalar m_tcc_timestamp_order_waits;
     statistics::Scalar m_tcc_network_waits;
     statistics::Scalar m_tcc_continuous_begins;
     statistics::Scalar m_tcc_conflict_backoff_events;

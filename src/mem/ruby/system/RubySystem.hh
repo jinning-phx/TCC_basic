@@ -137,6 +137,9 @@ class RubySystem : public ClockedObject
     NetDest tccCommitDestinations(
         Addr line_addr, uint32_t source_id, bool selective);
     size_t tccSequencerCount() const { return m_tcc_sequencers.size(); }
+    uint64_t tccAllocateTimestamp();
+    bool tccTimestampCanCommit(uint32_t context_id) const;
+    void tccTransactionStateChanged(uint32_t context_id);
     bool tccAcquireCommit(uint32_t context_id);
     bool tccShouldDeferCommit(
         uint32_t context_id, Tick commit_attempt_tick,
@@ -156,6 +159,8 @@ class RubySystem : public ClockedObject
     bool tccFairCommitArbiter() const { return m_tcc_fair_commit_arbiter; }
     bool tccAdaptiveCommitArbiter() const
     { return m_tcc_adaptive_commit_arbiter; }
+    bool tccTimestampCommitArbiter() const
+    { return m_tcc_timestamp_commit_arbiter; }
     bool tccCommitQueued(uint32_t id) const
     { return m_tcc_commit_waiter_set.count(id) != 0; }
     bool tccGrantWasBypass(uint32_t id) const
@@ -218,6 +223,8 @@ class RubySystem : public ClockedObject
     bool m_tcc_protocol_enabled;
     bool m_tcc_fair_commit_arbiter;
     bool m_tcc_adaptive_commit_arbiter;
+    bool m_tcc_timestamp_commit_arbiter;
+    uint64_t m_tcc_next_timestamp;
     uint32_t m_tcc_adaptive_enqueue_threshold;
     uint32_t m_tcc_adaptive_min_contenders;
     uint32_t m_tcc_adaptive_activation_losses;

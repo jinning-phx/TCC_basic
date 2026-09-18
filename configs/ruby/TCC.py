@@ -21,6 +21,10 @@ def define_options(parser):
     parser.add_argument("--tcc-commit-bytes-per-cycle", type=int, default=16)
     parser.add_argument("--tcc-continuous-transactions", action="store_true")
     parser.add_argument(
+        "--tcc-timestamp-commit-arbiter", action="store_true",
+        help="commit in transaction-start timestamp order; retries keep age",
+    )
+    parser.add_argument(
         "--tcc-conflict-backoff-base-cycles", type=int, default=0,
         help="base retry delay after a conflict abort; zero disables backoff",
     )
@@ -204,6 +208,9 @@ def create_system(
     ruby_system.tcc_protocol_enabled = True
     ruby_system.tcc_fair_commit_arbiter = protocol == "TCC_OPT"
     ruby_system.tcc_adaptive_commit_arbiter = protocol == "TCC_ADAPT"
+    ruby_system.tcc_timestamp_commit_arbiter = (
+        options.tcc_timestamp_commit_arbiter
+    )
     ruby_system.tcc_commit_overhead_cycles = (
         options.tcc_commit_overhead_cycles
     )

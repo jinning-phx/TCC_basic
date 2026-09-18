@@ -70,6 +70,9 @@ class RubySystem(ClockedObject):
     tcc_adaptive_commit_arbiter = Param.Bool(
         False, "enable adaptive immediate/FIFO commit arbitration"
     )
+    tcc_timestamp_commit_arbiter = Param.Bool(
+        False, "commit active transactions in transaction-start timestamp order"
+    )
     tcc_commit_overhead_cycles = Param.UInt32(
         4, "fixed arbitration and packet-header latency"
     )

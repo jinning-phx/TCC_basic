@@ -91,6 +91,8 @@ RubySystem::RubySystem(const Params &p)
     m_tcc_protocol_enabled = p.tcc_protocol_enabled;
     m_tcc_fair_commit_arbiter = p.tcc_fair_commit_arbiter;
     m_tcc_adaptive_commit_arbiter = p.tcc_adaptive_commit_arbiter;
+    m_tcc_timestamp_commit_arbiter = p.tcc_timestamp_commit_arbiter;
+    m_tcc_next_timestamp = 1;
     m_tcc_adaptive_enqueue_threshold = p.tcc_adaptive_enqueue_threshold;
     m_tcc_adaptive_min_contenders = p.tcc_adaptive_min_contenders;
     m_tcc_adaptive_activation_losses = p.tcc_adaptive_activation_losses;
@@ -104,8 +106,12 @@ RubySystem::RubySystem(const Params &p)
     m_tcc_last_grant_was_bypass = false;
     fatal_if(m_tcc_commit_bytes_per_cycle == 0,
              "TCC commit bandwidth must be non-zero");
-    fatal_if(m_tcc_fair_commit_arbiter && m_tcc_adaptive_commit_arbiter,
-             "FIFO and adaptive TCC arbiters are mutually exclusive");
+    const unsigned enabled_arbiters =
+        static_cast<unsigned>(m_tcc_fair_commit_arbiter) +
+        static_cast<unsigned>(m_tcc_adaptive_commit_arbiter) +
+        static_cast<unsigned>(m_tcc_timestamp_commit_arbiter);
+    fatal_if(enabled_arbiters > 1,
+             "FIFO, adaptive, and timestamp TCC arbiters are mutually exclusive");
 
     // Resize to the size of different machine types
     m_abstract_controls.resize(MachineType_NUM);
@@ -203,12 +209,55 @@ RubySystem::tccCommitDestinations(
     return destinations;
 }
 
+uint64_t
+RubySystem::tccAllocateTimestamp()
+{
+    fatal_if(m_tcc_next_timestamp == std::numeric_limits<uint64_t>::max(),
+             "TCC transaction timestamp space exhausted");
+    return m_tcc_next_timestamp++;
+}
+
+bool
+RubySystem::tccTimestampCanCommit(uint32_t id) const
+{
+    auto *requester = getTCCSequencer(id);
+    if (!requester || !requester->tmActive())
+        return false;
+
+    const uint64_t timestamp = requester->tmTimestamp();
+    for (const auto &[other_id, sequencer] : m_tcc_sequencers) {
+        if (other_id == id || !sequencer->tmTimestampBlocksCommit())
+            continue;
+        const uint64_t other_timestamp = sequencer->tmTimestamp();
+        if (other_timestamp < timestamp ||
+            (other_timestamp == timestamp && other_id < id)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void
+RubySystem::tccTransactionStateChanged(uint32_t id)
+{
+    if (m_tcc_timestamp_commit_arbiter && m_tcc_commit_owner == -1)
+        notifyTCCWaiters(id);
+}
+
 bool
 RubySystem::tccAcquireCommit(uint32_t id)
 {
     m_tcc_last_grant_was_bypass = false;
     if (m_tcc_commit_owner == static_cast<int64_t>(id))
         return true;
+
+    if (m_tcc_timestamp_commit_arbiter) {
+        if (m_tcc_commit_owner != -1 || !tccTimestampCanCommit(id))
+            return false;
+        m_tcc_commit_owner = id;
+        m_tcc_last_grant_context = id;
+        return true;
+    }
 
     if (m_tcc_fair_commit_arbiter) {
         if (!m_tcc_commit_waiter_set.count(id)) {
