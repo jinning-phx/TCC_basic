@@ -172,6 +172,8 @@ class RubyPort : public ClockedObject
      */
     virtual bool consumeImmediateResponse(PacketPtr) { return false; }
     virtual bool consumeBackingStoreBypass(PacketPtr) { return false; }
+    /** Called after physical-memory response bytes are ready. */
+    virtual void tccPostBackingStoreAccess(PacketPtr) {}
     virtual int outstandingCount() const = 0;
     virtual bool isDeadlockEventScheduled() const = 0;
     virtual void descheduleDeadlockEvent() = 0;

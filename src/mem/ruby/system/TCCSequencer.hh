@@ -36,6 +36,7 @@ class TCCSequencer : public Sequencer
     RequestStatus makeRequest(PacketPtr pkt) override;
     bool consumeImmediateResponse(PacketPtr pkt) override;
     bool consumeBackingStoreBypass(PacketPtr pkt) override;
+    void tccPostBackingStoreAccess(PacketPtr pkt) override;
 
     bool tmBegin();
     bool tmBeginOrdered(uint64_t sequence, uint64_t phase);
@@ -90,6 +91,7 @@ class TCCSequencer : public Sequencer
     bool loadFullyBuffered(PacketPtr pkt) const;
     void overlayBufferedBytes(PacketPtr pkt) const;
     void bufferStore(PacketPtr pkt);
+    void tracePacketBytes(const char *event, PacketPtr pkt) const;
     void markImmediate(PacketPtr pkt);
     void finishCommitWait();
     void finishTimestampOrderWait();

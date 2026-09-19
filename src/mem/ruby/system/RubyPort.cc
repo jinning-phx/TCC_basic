@@ -680,6 +680,8 @@ RubyPort::MemResponsePort::hitCallback(PacketPtr pkt)
         pkt->makeResponse();
     }
 
+    owner.tccPostBackingStoreAccess(pkt);
+
     // turn packet around to go back to request port if response expected
     if (needsResponse || pkt->isResponse()) {
         DPRINTF(RubyPort, "Sending packet back over port\n");

@@ -23,8 +23,9 @@ class Transaction:
 
 
 class Checker:
-    def __init__(self, initial: dict[int, int]):
+    def __init__(self, initial: dict[int, int], infer_initial=False):
         self.memory = dict(initial)
+        self.infer_initial = infer_initial
         self.active: dict[int, Transaction] = {}
         self.terminal: set[tuple[int, int]] = set()
         self.commit_order: list[tuple[int, int]] = []
@@ -79,6 +80,9 @@ class Checker:
                 expected = tx.writes[address]
             elif address in self.memory:
                 expected = self.memory[address]
+            elif self.infer_initial:
+                self.memory[address] = observed
+                expected = observed
             else:
                 raise TraceError(
                     f"{key}: address {address:#x} has no initial committed value"
@@ -144,10 +148,11 @@ def main():
     parser.add_argument("trace", type=Path)
     parser.add_argument("--initial-memory", type=Path, required=True)
     parser.add_argument("--expected-memory", type=Path)
+    parser.add_argument("--infer-initial", action="store_true")
     parser.add_argument("--allow-active-at-end", action="store_true")
     args = parser.parse_args()
 
-    checker = Checker(load_memory(args.initial_memory))
+    checker = Checker(load_memory(args.initial_memory), args.infer_initial)
     try:
         for line_number, line in enumerate(args.trace.read_text().splitlines(), 1):
             if not line.strip() or line.lstrip().startswith("#"):

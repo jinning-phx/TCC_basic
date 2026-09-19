@@ -19,6 +19,8 @@ A separate JSON object supplies initial committed memory, for example:
 {"0x1000": 0, "0x1001": 7}
 ```
 
+For traces containing dynamic stack addresses, `--infer-initial` records an unknown address on its first LOAD. This bootstrap mode is weaker than a complete initial-memory image and cannot detect a dirty read on that first observation.
+
 The first version checks read-own-write, dirty/stale reads, terminal uniqueness,
 commit-start ordering, RAW invalidation, abort isolation, and final committed
 memory. It deliberately does not model cache states, packets, arbitration

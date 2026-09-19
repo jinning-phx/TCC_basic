@@ -8,6 +8,7 @@
 
 #include "base/logging.hh"
 #include "cpu/thread_context.hh"
+#include "debug/RubySequencer.hh"
 #include "mem/packet.hh"
 #include "mem/request.hh"
 #include "mem/ruby/structures/CacheMemory.hh"
@@ -330,9 +331,27 @@ TCCSequencer::bufferStore(PacketPtr pkt)
         m_write_buffer[byte] = data[i];
         m_write_lines.insert(lineAddress(byte));
     }
+    tracePacketBytes("STORE", pkt);
     m_tm_write_bytes += pkt->getSize();
     if (m_write_buffer.size() > m_tm_max_write_buffer_bytes.value())
         m_tm_max_write_buffer_bytes = m_write_buffer.size();
+}
+
+void
+TCCSequencer::tracePacketBytes(const char *event, PacketPtr pkt) const
+{
+    if (!debug::RubySequencer)
+        return;
+    const auto *data = pkt->getConstPtr<uint8_t>();
+    for (unsigned i = 0; i < pkt->getSize(); ++i) {
+        DPRINTF(RubySequencer,
+                "TCC_TRACE {\"event\":\"%s\",\"core\":%u,"
+                "\"tx\":%llu,\"addr\":%llu,\"value\":%u}\n",
+                event, m_version,
+                static_cast<unsigned long long>(m_transaction_serial),
+                static_cast<unsigned long long>(pkt->getAddr() + i),
+                static_cast<unsigned>(data[i]));
+    }
 }
 
 void
@@ -433,7 +452,6 @@ TCCSequencer::makeRequest(PacketPtr pkt)
     if (pkt->isRead()) {
         rememberReadVersion(pkt->getAddr());
         if (loadFullyBuffered(pkt)) {
-            overlayBufferedBytes(pkt);
             markImmediate(pkt);
             return RequestStatus_Issued;
         }
@@ -446,9 +464,7 @@ void
 TCCSequencer::tccPostDataAccess(
     PacketPtr pkt, DataBlock &data, bool llsc_success)
 {
-    if (m_tm_active && pkt->isRead() && !pkt->req->isInstFetch()) {
-        overlayBufferedBytes(pkt);
-    } else if (!m_tm_active && pkt->isWrite()) {
+    if (!m_tm_active && pkt->isWrite()) {
         // A failed store-conditional did not modify the DataBlock.
         if (pkt->isLLSC() && !llsc_success)
             return;
@@ -481,6 +497,16 @@ TCCSequencer::tccPostDataAccess(
     }
 }
 
+void
+TCCSequencer::tccPostBackingStoreAccess(PacketPtr pkt)
+{
+    if (m_tm_active && pkt->isRead() && !pkt->req->isInstFetch()) {
+        // Merge private bytes after RubyPort has refilled committed memory.
+        overlayBufferedBytes(pkt);
+        tracePacketBytes("LOAD", pkt);
+    }
+}
+
 bool
 TCCSequencer::tmBegin()
 {
@@ -500,6 +526,9 @@ TCCSequencer::tmBegin()
     fatal_if(m_transaction_serial == std::numeric_limits<uint64_t>::max(),
              "TCC transaction serial space exhausted");
     ++m_transaction_serial;
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"BEGIN\",\"core\":%u,\"tx\":%llu}\n",
+            m_version, static_cast<unsigned long long>(m_transaction_serial));
     m_begin_tick = curTick();
     m_begin_instruction = currentInstructionCount();
     m_conflict_recorded_this_transaction = false;
@@ -761,6 +790,11 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding)
 {
     if (!m_tm_active)
         return;
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"ABORT\",\"core\":%u,\"tx\":%llu,"
+            "\"reason\":\"%s\"}\n", m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            conflict ? "conflict" : "explicit");
     recordTerminalEvent();
     finishCommitWait();
     ++m_tm_aborts;
@@ -883,6 +917,10 @@ TCCSequencer::tmCommit()
     if (!m_tm_active)
         return false;
     if (!m_commit_waiting) {
+        DPRINTF(RubySequencer,
+                "TCC_TRACE {\"event\":\"COMMIT_START\",\"core\":%u,"
+                "\"tx\":%llu}\n", m_version,
+                static_cast<unsigned long long>(m_transaction_serial));
         m_commit_waiting = true;
         m_commit_attempt_tick = curTick();
     }
@@ -1018,6 +1056,9 @@ TCCSequencer::tmCommit()
             injectCommitLine(line, order, destinations);
     }
 
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"COMMIT_END\",\"core\":%u,\"tx\":%llu}\n",
+            m_version, static_cast<unsigned long long>(m_transaction_serial));
     m_tm_read_lines += m_read_versions.size();
     recordCommitProgress();
     recordTerminalEvent();
