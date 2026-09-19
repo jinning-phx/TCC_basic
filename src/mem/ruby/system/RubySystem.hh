@@ -163,6 +163,8 @@ class RubySystem : public ClockedObject
     { return m_tcc_timestamp_commit_arbiter; }
     bool tccCommitQueued(uint32_t id) const
     { return m_tcc_commit_waiter_set.count(id) != 0; }
+    bool tccCommitOwnedBy(uint32_t id) const
+    { return m_tcc_commit_owner == static_cast<int64_t>(id); }
     bool tccGrantWasBypass(uint32_t id) const
     { return m_tcc_last_grant_context == id && m_tcc_last_grant_was_bypass; }
 

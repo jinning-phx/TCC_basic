@@ -98,6 +98,8 @@ class TCCSequencer : public Sequencer
     uint64_t currentInstructionCount() const;
     void recordConflictProgress();
     void recordCommitProgress();
+    void validateTransactionState(const char *where) const;
+    void recordTerminalEvent();
     void clearTransaction();
     void injectCommitLine(
         Addr line, uint64_t order, const NetDest &destinations);
@@ -141,6 +143,8 @@ class TCCSequencer : public Sequencer
     uint64_t m_sequence = 0;
     uint64_t m_phase = 0;
     uint64_t m_transaction_timestamp = 0;
+    uint64_t m_transaction_serial = 0;
+    uint64_t m_last_terminal_serial = 0;
     uint64_t m_restart_timestamp = 0;
     bool m_restart_timestamp_valid = false;
     Tick m_begin_tick = 0;

@@ -497,6 +497,9 @@ TCCSequencer::tmBegin()
     m_write_overflowed = false;
     m_ordered = false;
     m_transaction_timestamp = m_ruby_system->tccAllocateTimestamp();
+    fatal_if(m_transaction_serial == std::numeric_limits<uint64_t>::max(),
+             "TCC transaction serial space exhausted");
+    ++m_transaction_serial;
     m_begin_tick = curTick();
     m_begin_instruction = currentInstructionCount();
     m_conflict_recorded_this_transaction = false;
@@ -504,6 +507,7 @@ TCCSequencer::tmBegin()
     m_write_buffer.clear();
     m_write_lines.clear();
     ++m_tm_begins;
+    validateTransactionState("tmBegin");
     return true;
 }
 
@@ -681,6 +685,49 @@ TCCSequencer::tccRetryPriorityReadConflict(
     return false;
 }
 
+
+void
+TCCSequencer::validateTransactionState(const char *where) const
+{
+    const bool owns_global =
+        m_ruby_system->tccCommitOwnedBy(m_version);
+    fatal_if(m_commit_token_acquired != owns_global,
+             "TCC invariant failure at %s: local/global commit ownership "
+             "disagree for context %u", where, m_version);
+
+    if (m_tm_active) {
+        fatal_if(m_last_terminal_serial == m_transaction_serial,
+                 "TCC invariant failure at %s: terminal transaction remains "
+                 "active on context %u", where, m_version);
+        fatal_if(m_commit_token_acquired &&
+                 !m_commit_waiting && !m_overflow_serialized,
+                 "TCC invariant failure at %s: context %u owns commit token "
+                 "outside commit wait or overflow serialization",
+                 where, m_version);
+        return;
+    }
+
+    fatal_if(m_commit_waiting || m_commit_token_acquired || m_doomed ||
+             m_doomed_by_conflict || m_overflow_serialized ||
+             m_overflow_waiting || !m_read_versions.empty() ||
+             !m_write_buffer.empty() || !m_write_lines.empty(),
+             "TCC invariant failure at %s: inactive context %u retains "
+             "transaction state", where, m_version);
+}
+
+void
+TCCSequencer::recordTerminalEvent()
+{
+    fatal_if(!m_tm_active,
+             "TCC invariant failure: terminal event on inactive context %u",
+             m_version);
+    fatal_if(m_last_terminal_serial == m_transaction_serial,
+             "TCC invariant failure: duplicate terminal event for context %u "
+             "transaction %llu", m_version,
+             static_cast<unsigned long long>(m_transaction_serial));
+    m_last_terminal_serial = m_transaction_serial;
+}
+
 void
 TCCSequencer::clearTransaction()
 {
@@ -706,6 +753,7 @@ TCCSequencer::clearTransaction()
     m_write_buffer.clear();
     m_write_lines.clear();
     m_ruby_system->tccTransactionStateChanged(m_version);
+    validateTransactionState("clearTransaction");
 }
 
 void
@@ -713,6 +761,7 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding)
 {
     if (!m_tm_active)
         return;
+    recordTerminalEvent();
     finishCommitWait();
     ++m_tm_aborts;
     if (conflict) {
@@ -971,6 +1020,7 @@ TCCSequencer::tmCommit()
 
     m_tm_read_lines += m_read_versions.size();
     recordCommitProgress();
+    recordTerminalEvent();
     ++m_tm_commits;
     ++m_tcc_commit_packets;
     m_tcc_commit_packet_lines += m_write_lines.size();
