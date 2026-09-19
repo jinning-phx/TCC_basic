@@ -14,7 +14,7 @@ names are the stable anchors.
 | INV-06 | Stale readers cannot commit | versions captured by `rememberReadVersion`; validation in `TCCSequencer::tmCommit`; remote path dooms conflicts | `tcc_pthread_conflict.c`, `tcc_commit_ready_conflict.c` | Directed tests and application aborts | explicit stale-commit negative test |
 | INV-07 | Abort discards speculative state | `tmAbort`, `clearTransaction` | `tcc_multiwrite_restore.c`, overflow rollback tests | State cleanup assertion + directed PASS 2026-09-19 | unchanged-memory oracle and negative test |
 | INV-08 | Retry restores architectural state | `tmAbort`, `tmRestart`, pseudo-instruction CPU integration | restart phase tests | TimingSimpleCPU directed PASS x3 2026-09-20 | O3, exception, and interrupt coverage |
-| INV-09 | Successful history has a legal serial replay | commit sequence and line versions | final-value checks in selected microbenchmarks/apps | Unverified globally | trace schema and independent history checker |
+| INV-09 | Successful history has a legal serial replay | commit sequence and line versions | final-value checks in selected microbenchmarks/apps | Offline checker unit PASS 2026-09-20 | connect gem5 trace emitter and validate real histories |
 | INV-10 | Exactly one terminal event per dynamic transaction | active-state guards in `tmCommit`/`tmAbort` | implicit in tests | Online assertion + directed PASS 2026-09-19 | negative duplicate-terminal test |
 | CAP-01 | Capacity boundary is defined | `readWouldOverflow`, `writeWouldOverflow`, `acquireForOverflow` | capacity 127/128/129 and read-overflow tests | Directed tests exist | rerun and document exact policy |
 | REP-01 | Replacement cannot lose speculative state | private write map is outside cache; read versions retained | no complete focused evidence | Partial | forced eviction during active transaction |
@@ -47,5 +47,5 @@ Every PASS promoted into this table must include:
 1. COMPLETED 2026-09-19: online ownership, cleanup, and terminal-event assertions.
 2. COMPLETED 2026-09-19: current-binary minimum directed suite.
 3. COMPLETED 2026-09-20: dirty-read and TimingSimpleCPU register/PC oracles.
-4. Define the six-event trace and implement the small offline checker.
+4. COMPLETED 2026-09-20: six-event schema and unit-tested offline checker; gem5 emitter remains.
 5. Add reproducible randomized transactional stress.

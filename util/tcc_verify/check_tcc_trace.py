@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Check a small JSON-lines TCC history against the abstract TCC contract."""
+
+import argparse
+import json
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+class TraceError(Exception):
+    pass
+
+
+@dataclass
+class Transaction:
+    core: int
+    tx: int
+    state: str = "executing"
+    reads: dict[int, int] = field(default_factory=dict)
+    writes: dict[int, int] = field(default_factory=dict)
+    must_abort: bool = False
+
+
+class Checker:
+    def __init__(self, initial: dict[int, int]):
+        self.memory = dict(initial)
+        self.active: dict[int, Transaction] = {}
+        self.terminal: set[tuple[int, int]] = set()
+        self.commit_order: list[tuple[int, int]] = []
+        self.events = 0
+
+    @staticmethod
+    def _integer(event, key):
+        value = event.get(key)
+        if isinstance(value, str):
+            return int(value, 0)
+        if isinstance(value, int):
+            return value
+        raise TraceError(f"missing/integer field {key}")
+
+    def _current(self, event):
+        core = self._integer(event, "core")
+        tx = self._integer(event, "tx")
+        current = self.active.get(core)
+        if current is None or current.tx != tx:
+            raise TraceError(f"core {core} tx {tx}: no matching active transaction")
+        return current
+
+    def consume(self, event):
+        self.events += 1
+        kind = event.get("event")
+        core = self._integer(event, "core")
+        txid = self._integer(event, "tx")
+        key = (core, txid)
+
+        if kind == "BEGIN":
+            if core in self.active:
+                raise TraceError(f"core {core}: nested/overlapping BEGIN")
+            if key in self.terminal:
+                raise TraceError(f"{key}: transaction identifier reused")
+            self.active[core] = Transaction(core, txid)
+            return
+
+        tx = self._current(event)
+
+        if kind == "STORE":
+            address = self._integer(event, "addr")
+            value = self._integer(event, "value")
+            if not 0 <= value <= 255:
+                raise TraceError(f"{key}: byte value outside [0,255]")
+            tx.writes[address] = value
+            return
+
+        if kind == "LOAD":
+            address = self._integer(event, "addr")
+            observed = self._integer(event, "value")
+            if address in tx.writes:
+                expected = tx.writes[address]
+            elif address in self.memory:
+                expected = self.memory[address]
+            else:
+                raise TraceError(
+                    f"{key}: address {address:#x} has no initial committed value"
+                )
+            if observed != expected:
+                raise TraceError(
+                    f"{key}: LOAD {address:#x} observed {observed}, expected {expected}"
+                )
+            tx.reads[address] = observed
+            return
+
+        if kind == "COMMIT_START":
+            if tx.state != "executing":
+                raise TraceError(f"{key}: duplicate/illegal COMMIT_START")
+            tx.state = "commit_wait"
+            return
+
+        if kind == "ABORT":
+            if key in self.terminal:
+                raise TraceError(f"{key}: duplicate terminal event")
+            self.terminal.add(key)
+            del self.active[core]
+            return
+
+        if kind == "COMMIT_END":
+            if tx.state != "commit_wait":
+                raise TraceError(f"{key}: COMMIT_END without COMMIT_START")
+            if tx.must_abort:
+                raise TraceError(f"{key}: stale/conflicting transaction committed")
+            if key in self.terminal:
+                raise TraceError(f"{key}: duplicate terminal event")
+
+            written = set(tx.writes)
+            for other in self.active.values():
+                if other is tx:
+                    continue
+                if written.intersection(other.reads):
+                    other.must_abort = True
+
+            self.memory.update(tx.writes)
+            self.commit_order.append(key)
+            self.terminal.add(key)
+            del self.active[core]
+            return
+
+        raise TraceError(f"unknown event {kind!r}")
+
+    def finish(self, allow_active=False):
+        if self.active and not allow_active:
+            live = sorted((core, tx.tx) for core, tx in self.active.items())
+            raise TraceError(f"trace ended with active transactions: {live}")
+
+
+def load_memory(path):
+    if path is None:
+        return {}
+    raw = json.loads(Path(path).read_text())
+    return {int(key, 0): int(value) for key, value in raw.items()}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("trace", type=Path)
+    parser.add_argument("--initial-memory", type=Path, required=True)
+    parser.add_argument("--expected-memory", type=Path)
+    parser.add_argument("--allow-active-at-end", action="store_true")
+    args = parser.parse_args()
+
+    checker = Checker(load_memory(args.initial_memory))
+    try:
+        for line_number, line in enumerate(args.trace.read_text().splitlines(), 1):
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            try:
+                event = json.loads(line)
+                checker.consume(event)
+            except (json.JSONDecodeError, TraceError, ValueError) as error:
+                raise TraceError(f"line {line_number}: {error}") from error
+        checker.finish(args.allow_active_at_end)
+        if args.expected_memory:
+            expected = load_memory(args.expected_memory)
+            if checker.memory != expected:
+                raise TraceError(
+                    f"final memory mismatch: got={checker.memory}, expected={expected}"
+                )
+    except TraceError as error:
+        print(f"FAIL: {error}", file=sys.stderr)
+        return 1
+
+    print(
+        f"PASS: events={checker.events} commits={len(checker.commit_order)} "
+        f"terminal={len(checker.terminal)}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
