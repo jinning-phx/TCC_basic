@@ -1,0 +1,84 @@
+--- a/lib/tm.h	2021-08-11 05:38:31.000000000 +0800
++++ b/lib/tm.h	2026-09-19 16:28:54.978486033 +0800
+@@ -326,6 +326,47 @@
+ #  endif /* !OTM */
+
+
++#elif defined(GEM5_TCC)
++
++#  include <assert.h>
++#  include <gem5/m5ops.h>
++#  include "memory.h"
++#  include "thread.h"
++#  include "types.h"
++
++#  define TM_ARG                        /* nothing */
++#  define TM_ARG_ALONE                  /* nothing */
++#  define TM_ARGDECL                    /* nothing */
++#  define TM_ARGDECL_ALONE              /* nothing */
++#  define TM_CALLABLE                   /* nothing */
++
++#  define TM_STARTUP(numThread)         do { \
++                                            bool_t status; \
++                                            status = memory_init((numThread), \
++                                                ((1<<30) / (numThread)), 2); \
++                                            assert(status); \
++                                        } while (0)
++#  define TM_SHUTDOWN()                 memory_destroy()
++
++#  define TM_THREAD_ENTER()             /* nothing */
++#  define TM_THREAD_EXIT()              /* nothing */
++
++#  define P_MALLOC(size)                memory_get(thread_getId(), size)
++#  define P_FREE(ptr)                   /* per-thread arena owns storage */
++#  define TM_MALLOC(size)               memory_get(thread_getId(), size)
++#  define TM_FREE(ptr)                  /* reclaimed with the arena */
++
++#  define TM_BEGIN()                    m5_tm_begin()
++#  define TM_BEGIN_RO()                 m5_tm_begin()
++#  define TM_END()                      do { \
++                                            while (!m5_tm_commit()) {} \
++                                        } while (0)
++#  define TM_RESTART()                  m5_tm_abort()
++
++/* The current gem5 TCC model has no safe read-set early-release operation. */
++#  define TM_EARLY_RELEASE(var)         /* unsupported */
++
++
+ #elif defined(SGL)
+ /*
+ #if defined(__x86_64__) || defined(__x86_64)
+--- /dev/null	2026-08-04 18:49:00.608000338 +0800
++++ b/common/Makefile.tcc	2026-09-19 16:30:27.197769517 +0800
+@@ -0,0 +1,19 @@
++GEM5_ROOT ?= /home/bxcui/gem5/gem5_v25_tcc
++
++CFLAGS   += -DGEM5_TCC -I$(GEM5_ROOT)/include
++CPPFLAGS := $(CFLAGS)
++LDFLAGS  +=
++LIBS     += $(GEM5_ROOT)/util/m5/build/x86/out/libm5.a
++OBJS     += ../lib/memory.o
++
++.PHONY: default
++default: $(PROG)
++
++.PHONY: clean
++clean:
++	$(RM) $(OBJS) $(PROG) $(OUTPUT)
++
++$(PROG): $(OBJS)
++	$(LD) $(LDFLAGS) $^ $(LIBS) -o $(PROG)
++
++include ../common/Makefile.common
+--- /dev/null	2026-08-04 18:49:00.608000338 +0800
++++ b/kmeans/Makefile.tcc	2026-09-19 16:28:26.346699980 +0800
+@@ -0,0 +1,3 @@
++include ../common/Defines.common.mk
++include ./Defines.common.mk
++include ../common/Makefile.tcc
+--- /dev/null	2026-08-04 18:49:00.608000338 +0800
++++ b/ssca2/Makefile.tcc	2026-09-19 17:46:12.746267975 +0800
+@@ -0,0 +1,3 @@
++include ../common/Defines.common.mk
++include ./Defines.common.mk
++include ../common/Makefile.tcc

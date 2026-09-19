@@ -59,6 +59,8 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tm_max_write_buffer_bytes,
                "maximum live private write-buffer size"),
       ADD_STAT(m_tm_commit_wait_cycles, "cycles waiting to commit"),
+      ADD_STAT(m_tm_max_commit_wait_cycles,
+               "maximum cycles one transaction waited to commit"),
       ADD_STAT(m_tm_commit_wait_transactions,
                "transactions that entered commit wait"),
       ADD_STAT(m_tcc_commit_retries, "failed commit-token attempts"),
@@ -74,6 +76,12 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_order_waits, "ordered-transaction commit waits"),
       ADD_STAT(m_tcc_timestamp_order_waits,
                "commit attempts waiting for an older transaction timestamp"),
+      ADD_STAT(m_tcc_timestamp_wait_cycles,
+               "cycles blocked by older transaction timestamps"),
+      ADD_STAT(m_tcc_timestamp_wait_transactions,
+               "transactions blocked by older transaction timestamps"),
+      ADD_STAT(m_tcc_timestamp_max_wait_cycles,
+               "maximum cycles blocked by an older transaction timestamp"),
       ADD_STAT(m_tcc_network_waits, "commit packet transmission waits"),
       ADD_STAT(m_tcc_continuous_begins,
                "automatic begins after continuous commits"),
@@ -516,10 +524,27 @@ TCCSequencer::finishCommitWait()
 {
     if (!m_commit_waiting)
         return;
-    m_tm_commit_wait_cycles += static_cast<uint64_t>(
+    const uint64_t cycles = static_cast<uint64_t>(
         ticksToCycles(curTick() - m_commit_attempt_tick));
+    m_tm_commit_wait_cycles += cycles;
+    if (cycles > m_tm_max_commit_wait_cycles.value())
+        m_tm_max_commit_wait_cycles = cycles;
     ++m_tm_commit_wait_transactions;
     m_commit_waiting = false;
+}
+
+void
+TCCSequencer::finishTimestampOrderWait()
+{
+    if (!m_timestamp_order_wait_active)
+        return;
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_timestamp_order_wait_start_tick));
+    m_tcc_timestamp_wait_cycles += cycles;
+    if (cycles > m_tcc_timestamp_max_wait_cycles.value())
+        m_tcc_timestamp_max_wait_cycles = cycles;
+    ++m_tcc_timestamp_wait_transactions;
+    m_timestamp_order_wait_active = false;
 }
 
 void
@@ -659,6 +684,7 @@ TCCSequencer::tccRetryPriorityReadConflict(
 void
 TCCSequencer::clearTransaction()
 {
+    finishTimestampOrderWait();
     finishConflictCommitDeferral();
     finishRetryPriorityDeferral();
     m_ruby_system->tccCancelCommit(m_version);
@@ -827,9 +853,14 @@ TCCSequencer::tmCommit()
 
     if (m_ruby_system->tccTimestampCommitArbiter() &&
         !m_ruby_system->tccTimestampCanCommit(m_version)) {
+        if (!m_timestamp_order_wait_active) {
+            m_timestamp_order_wait_active = true;
+            m_timestamp_order_wait_start_tick = curTick();
+        }
         ++m_tcc_timestamp_order_waits;
         return false;
     }
+    finishTimestampOrderWait();
 
     if (m_conflict_aware_commit_deferral && !m_commit_token_acquired &&
         m_ruby_system->tccShouldDeferCommit(

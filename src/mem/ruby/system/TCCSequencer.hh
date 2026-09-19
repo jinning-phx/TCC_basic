@@ -92,6 +92,7 @@ class TCCSequencer : public Sequencer
     void bufferStore(PacketPtr pkt);
     void markImmediate(PacketPtr pkt);
     void finishCommitWait();
+    void finishTimestampOrderWait();
     void finishConflictCommitDeferral();
     void finishRetryPriorityDeferral();
     uint64_t currentInstructionCount() const;
@@ -127,6 +128,7 @@ class TCCSequencer : public Sequencer
     bool m_restart_ordered = false;
     bool m_commit_waiting = false;
     bool m_commit_token_acquired = false;
+    bool m_timestamp_order_wait_active = false;
     bool m_conflict_commit_deferral_active = false;
     bool m_retry_priority_deferral_active = false;
     bool m_overflow_serialized = false;
@@ -144,6 +146,7 @@ class TCCSequencer : public Sequencer
     Tick m_begin_tick = 0;
     uint64_t m_begin_instruction = 0;
     Tick m_commit_attempt_tick = 0;
+    Tick m_timestamp_order_wait_start_tick = 0;
     Tick m_conflict_commit_deferral_start_tick = 0;
     Tick m_retry_priority_deferral_start_tick = 0;
     bool m_conflict_recorded_this_transaction = false;
@@ -172,6 +175,7 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tm_max_read_set_lines;
     statistics::Scalar m_tm_max_write_buffer_bytes;
     statistics::Scalar m_tm_commit_wait_cycles;
+    statistics::Scalar m_tm_max_commit_wait_cycles;
     statistics::Scalar m_tm_commit_wait_transactions;
     statistics::Scalar m_tcc_commit_retries;
     statistics::Scalar m_tcc_commit_grants;
@@ -184,6 +188,9 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_overflow_serialized_transactions;
     statistics::Scalar m_tcc_order_waits;
     statistics::Scalar m_tcc_timestamp_order_waits;
+    statistics::Scalar m_tcc_timestamp_wait_cycles;
+    statistics::Scalar m_tcc_timestamp_wait_transactions;
+    statistics::Scalar m_tcc_timestamp_max_wait_cycles;
     statistics::Scalar m_tcc_network_waits;
     statistics::Scalar m_tcc_continuous_begins;
     statistics::Scalar m_tcc_conflict_backoff_events;
