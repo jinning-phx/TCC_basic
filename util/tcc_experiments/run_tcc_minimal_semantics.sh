@@ -24,6 +24,8 @@ build()
 
 build tcc_waw_war_ordered_v25 tcc_waw_war_ordered.c
 build tcc_multiwrite_restore_v25 tcc_multiwrite_restore.c
+build tcc_visibility_v25 tcc_visibility.c
+build tcc_checkpoint_restore_v25 tcc_checkpoint_restore.c
 build tcc_buffered_store_packet_v25 tcc_buffered_store_packet.c
 build tcc_atomic_snapshot_v25 tcc_atomic_snapshot.c
 build tcc_cross_dirty_line_v25 tcc_cross_dirty_line.c
@@ -58,6 +60,8 @@ run_one()
 for repetition in $(seq 1 "${REPETITIONS}"); do
     run_one waw_war "${repetition}" 2 tcc_waw_war_ordered_v25
     run_one multiwrite_restore "${repetition}" 2 tcc_multiwrite_restore_v25
+    run_one visibility "${repetition}" 2 tcc_visibility_v25
+    run_one checkpoint_restore "${repetition}" 2 tcc_checkpoint_restore_v25
     run_one buffered_multiwrite "${repetition}" 1 tcc_buffered_store_packet_v25
     run_one atomic_snapshot "${repetition}" 2 tcc_atomic_snapshot_v25
     run_one cross_dirty_line "${repetition}" 2 tcc_cross_dirty_line_v25
