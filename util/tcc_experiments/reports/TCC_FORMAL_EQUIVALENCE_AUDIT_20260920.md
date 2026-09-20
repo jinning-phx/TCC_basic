@@ -112,11 +112,18 @@ Basic、FIFO、Timestamp 是提交顺序选择策略。只要满足唯一提交�
 
 ## 6. 下一步按优先级
 
-1. 继续补齐 9 条 L1 可达未覆盖转换；
-2. 让 gem5 的 `TCC_TRACE` 自动投影为抽象事件，并由 checker 比较 concrete/abstract trace；
-3. 设计具有收集/发布屏障的事务 commit-data 协议，保持多行原子可见；
-4. 把抽象模型扩展到双地址、多行事务、容量边界及 Basic/FIFO/Timestamp；
-5. 面向可综合 RTL/周期可预测性，显式建模 commit 分片、带宽、接收、安装、ack 和有限缓冲。
+已完成的细化步骤：gem5 `TCC_TRACE` 现在由
+`project_gem5_tcc_trace.py` 自动投影为六类抽象事件；投影器检查 tick 单调、
+组件/核心对应、事件结构，并把 BEGIN/COMMIT_END/ABORT 与 `stats.txt` 交叉核对。
+历史 9 组仲裁日志及新运行 3 组均通过投影和抽象 checker。证据见
+`TCC_TRACE_REFINEMENT_REPORT_20260920.md`。
+
+后续优先级调整为：
+
+1. 设计具有收集/发布屏障的事务 commit-data 协议，保持多行原子可见；
+2. 把抽象模型扩展到双地址、多行事务、容量边界及 Basic/FIFO/Timestamp；
+3. 继续补齐 L1 可达未覆盖转换，并把新路径纳入自动细化检查；
+4. 面向可综合 RTL/周期可预测性，显式建模 commit 分片、带宽、接收、安装、ack 和有限缓冲。
 
 ## 7. 可复现命令
 

@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+import unittest
+
+from project_gem5_tcc_trace import ProjectionError, project, verify_stats
+
+
+def record(tick, core, payload):
+    return (
+        f" {tick}: system.ruby.l1_cntrl{core}.sequencer: "
+        f"TCC_TRACE {payload}\n"
+    )
+
+
+class ProjectTraceTest(unittest.TestCase):
+    def test_projection_and_range_filter(self):
+        lines = [
+            "unrelated debug output\n",
+            record(10, 0, '{"event":"BEGIN","core":0,"tx":1}'),
+            record(11, 0,
+                   '{"event":"LOAD","core":0,"tx":1,'
+                   '"addr":4096,"value":7}'),
+            record(12, 0,
+                   '{"event":"STORE","core":0,"tx":1,'
+                   '"addr":8192,"value":9}'),
+            record(13, 0,
+                   '{"event":"COMMIT_START","core":0,"tx":1}'),
+            record(14, 0,
+                   '{"event":"COMMIT_END","core":0,"tx":1}'),
+        ]
+        events, summary = project(lines, [(0x1000, 0x1100)])
+        self.assertEqual([event["event"] for event in events], [
+            "BEGIN", "LOAD", "COMMIT_START", "COMMIT_END"
+        ])
+        self.assertEqual(summary["concrete_events"], 5)
+        self.assertEqual(summary["projected_events"], 4)
+        self.assertEqual(summary["dropped_data_events"], 1)
+        self.assertEqual(summary["cores"], [0])
+
+    def test_component_core_mismatch_is_rejected(self):
+        with self.assertRaises(ProjectionError):
+            project([
+                record(10, 1, '{"event":"BEGIN","core":0,"tx":1}')
+            ])
+
+    def test_decreasing_tick_is_rejected(self):
+        with self.assertRaises(ProjectionError):
+            project([
+                record(11, 0, '{"event":"BEGIN","core":0,"tx":1}'),
+                record(10, 0,
+                       '{"event":"COMMIT_START","core":0,"tx":1}'),
+            ])
+
+    def test_malformed_marker_is_rejected(self):
+        with self.assertRaises(ProjectionError):
+            project(["10: component: TCC_TRACE not-json\n"])
+
+    def test_unknown_event_is_rejected(self):
+        with self.assertRaises(ProjectionError):
+            project([
+                record(10, 0, '{"event":"PUBLISH","core":0,"tx":1}')
+            ])
+
+    def test_abort_reason_is_preserved(self):
+        events, summary = project([
+            record(10, 2, '{"event":"BEGIN","core":2,"tx":4}'),
+            record(11, 2,
+                   '{"event":"ABORT","core":2,"tx":4,'
+                   '"reason":"conflict"}'),
+        ])
+        self.assertEqual(events[-1]["reason"], "conflict")
+        self.assertEqual(summary["event_counts"]["ABORT"], 1)
+
+
+    def test_stats_cross_check(self):
+        summary = {
+            "event_counts": {"BEGIN": 3, "COMMIT_END": 2, "ABORT": 1}
+        }
+        verify_stats([
+            "system.x.m_tm_begins 3 # begin\n",
+            "system.x.m_tm_commits 2 # commit\n",
+            "system.x.m_tm_aborts 1 # abort\n",
+        ], summary)
+        self.assertTrue(summary["stats_verified"])
+        with self.assertRaises(ProjectionError):
+            verify_stats([
+                "system.x.m_tm_begins 4\n",
+                "system.x.m_tm_commits 2\n",
+                "system.x.m_tm_aborts 1\n",
+            ], summary)
+
+
+if __name__ == "__main__":
+    unittest.main()

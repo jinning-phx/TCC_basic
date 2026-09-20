@@ -12,7 +12,7 @@ RUN_TIMEOUT=${RUN_TIMEOUT:-120s}
 CFLAGS="-O0 -g -std=gnu11 -static -nostdlib -nostartfiles -nodefaultlibs -I${GEM5_ROOT}/include -I${GEM5_ROOT}/util/m5/src"
 
 mkdir -p "${RESULT_ROOT}"
-printf 'mode\tseed\texit\tprogram_pass\ttrace_pass\tevents\tcommits\taborts\tabort_rate_pct\tcommit_wait_cycles\tmax_commit_wait_cycles\ttimestamp_hol_cycles\tsim_ticks\n' > "${RESULT_ROOT}/summary.tsv"
+printf 'mode\tseed\texit\tprogram_pass\tprojection_pass\ttrace_pass\tevents\tcommits\taborts\tabort_rate_pct\tcommit_wait_cycles\tmax_commit_wait_cycles\ttimestamp_hol_cycles\tsim_ticks\n' > "${RESULT_ROOT}/summary.tsv"
 
 for seed in ${SEEDS}; do
     gcc ${CFLAGS} -DRANDOM_SEED="${seed}" -DITERATIONS="${ITERATIONS}" \
@@ -46,11 +46,20 @@ for seed in ${SEEDS}; do
 
         program_pass=0
         grep -q '^PASS: randomized transactions' "${out}/console.log" && program_pass=1
-        grep 'TCC_TRACE' "${out}/debug.log" | sed 's/^.*TCC_TRACE //' > "${out}/trace.jsonl"
         python3 -c 'import json,sys; start=int(sys.argv[1]); end=int(sys.argv[2]); print(json.dumps({hex(a): 0 for a in range(start, end)}))' \
             "${cell_start}" "${cell_end}" > "${out}/initial.json"
+        projection_pass=0
+        if python3 "${GEM5_ROOT}/util/tcc_verify/project_gem5_tcc_trace.py" \
+            --address-range "${cell_start}:${cell_end}" \
+            --stats "${out}/stats.txt" \
+            --summary-json "${out}/projection.json" \
+            "${out}/debug.log" "${out}/trace.jsonl" \
+            > "${out}/projection.log" 2>&1; then
+            projection_pass=1
+        fi
         trace_pass=0
-        if python3 "${GEM5_ROOT}/util/tcc_verify/check_tcc_trace.py" \
+        if (( projection_pass )) && \
+           python3 "${GEM5_ROOT}/util/tcc_verify/check_tcc_trace.py" \
             --initial-memory "${out}/initial.json" \
             --address-range "${cell_start}:${cell_end}" \
             "${out}/trace.jsonl" > "${out}/checker.log" 2>&1; then
@@ -67,13 +76,13 @@ for seed in ${SEEDS}; do
                  $1 == "simTicks" {t = $2}
                  END {print c+0, a+0, w+0, mw+0, h+0, t+0}' "${out}/stats.txt")
         abort_rate=$(awk -v c="${commits}" -v a="${aborts}" 'BEGIN {printf "%.4f", 100*a/(a+c)}')
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-            "${mode}" "${seed}" "${status}" "${program_pass}" "${trace_pass}" \
-            "${events}" "${commits}" "${aborts}" "${abort_rate}" "${waits}" \
-            "${max_wait}" "${hol}" "${ticks}" >> "${RESULT_ROOT}/summary.tsv"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+            "${mode}" "${seed}" "${status}" "${program_pass}" "${projection_pass}" \
+            "${trace_pass}" "${events}" "${commits}" "${aborts}" "${abort_rate}" \
+            "${waits}" "${max_wait}" "${hol}" "${ticks}" >> "${RESULT_ROOT}/summary.tsv"
     done
 done
 
 cat "${RESULT_ROOT}/summary.tsv"
-awk -F '\t' 'NR > 1 && ($3 != 0 || $4 != 1 || $5 != 1 || $7 != 2 * iter) {failed = 1} END {exit failed}' \
+awk -F '\t' 'NR > 1 && ($3 != 0 || $4 != 1 || $5 != 1 || $6 != 1 || $8 != 2 * iter) {failed = 1} END {exit failed}' \
     iter="${ITERATIONS}" "${RESULT_ROOT}/summary.tsv"

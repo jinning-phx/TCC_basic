@@ -43,3 +43,39 @@ boundaries and terminal events remain fully checked, while LOAD/STORE value
 checking is restricted to the declared shared-memory oracle. Supply explicit
 initial bytes for that region whenever possible; this is stronger than
 `--infer-initial`.
+
+## Concrete gem5 trace projection
+
+`TCC_TRACE` records in a gem5 `RubySequencer` debug log include a simulation
+tick and component name in addition to the JSON payload. Do not strip these
+fields with `grep | sed`: they are evidence used to validate global tick order
+and the correspondence between `l1_cntrlN.sequencer` and payload `core=N`.
+
+Project a concrete log into the abstract six-event history with:
+
+```bash
+python3 util/tcc_verify/project_gem5_tcc_trace.py \
+  --address-range START:END \
+  --stats OUTDIR/stats.txt \
+  --summary-json OUTDIR/projection.json \
+  OUTDIR/debug.log OUTDIR/trace.jsonl
+```
+
+The projector rejects malformed or unknown records, decreasing ticks,
+component/core mismatches, invalid identifiers and trace/statistics count
+mismatches. `--stats` cross-checks aggregate `BEGIN`, `COMMIT_END` and `ABORT`
+counts against `m_tm_begins`, `m_tm_commits` and `m_tm_aborts`. Address ranges
+filter only LOAD/STORE events; all transaction boundary and terminal events
+remain in the abstract history.
+
+Then run the semantic oracle:
+
+```bash
+python3 util/tcc_verify/check_tcc_trace.py \
+  --initial-memory OUTDIR/initial.json \
+  --address-range START:END \
+  OUTDIR/trace.jsonl
+```
+
+A pass is bounded observational refinement evidence for the recorded execution.
+It is not a proof that unobserved C++/SLICC paths implement the full paper.
