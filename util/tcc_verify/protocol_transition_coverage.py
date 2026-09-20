@@ -2,9 +2,19 @@
 """Compare declared TCC SLICC transitions with ProtocolTrace observations."""
 
 import argparse
+from collections import Counter
 import json
 import re
 from pathlib import Path
+
+
+CLASSIFICATIONS = {
+    "observed_reachable",
+    "reachable_uncovered",
+    "defensive_unproven",
+    "topology_unreachable",
+    "redundant",
+}
 
 
 def split_args(text):
@@ -77,12 +87,32 @@ def row(item):
     return f"{state} + {event} -> {next_state}"
 
 
+def load_classifications(path):
+    raw = json.loads(Path(path).read_text())
+    result = {}
+    for machine, entries in raw["machines"].items():
+        mapped = {}
+        for entry in entries:
+            key = (entry["state"], entry["event"], entry["next_state"])
+            if key in mapped:
+                raise ValueError(f"duplicate classification: {machine} {row(key)}")
+            if entry["classification"] not in CLASSIFICATIONS:
+                raise ValueError(
+                    f"unknown classification {entry['classification']}: "
+                    f"{machine} {row(key)}"
+                )
+            mapped[key] = entry
+        result[machine] = mapped
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--l1", type=Path, required=True)
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--trace", type=Path, action="append", default=[])
     parser.add_argument("--trace-root", type=Path, action="append", default=[])
+    parser.add_argument("--classification", type=Path)
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
 
@@ -95,7 +125,12 @@ def main():
         "Directory": declared_transitions(args.directory),
     }
     observed = observed_transitions(traces)
+    classifications = (
+        load_classifications(args.classification)
+        if args.classification else None
+    )
     payload = {}
+    classification_errors = []
 
     for machine in ("L1Cache", "Directory"):
         missing = declared[machine] - observed[machine]
@@ -115,10 +150,59 @@ def main():
         for item in payload[machine]["unexpected"]:
             print(f"  UNEXPECTED {item}")
 
+        if classifications is not None:
+            mapped = classifications.get(machine, {})
+            absent = declared[machine] - set(mapped)
+            extra = set(mapped) - declared[machine]
+            for item in sorted(absent):
+                classification_errors.append(
+                    f"{machine}: unclassified {row(item)}"
+                )
+            for item in sorted(extra):
+                classification_errors.append(
+                    f"{machine}: classification not declared {row(item)}"
+                )
+
+            counts = Counter(
+                entry["classification"]
+                for key, entry in mapped.items()
+                if key in declared[machine]
+            )
+            payload[machine]["classification_counts"] = dict(sorted(counts.items()))
+            print(
+                f"  CLASSIFIED "
+                + " ".join(f"{name}={count}" for name, count in sorted(counts.items()))
+            )
+
+            if traces:
+                for item in sorted(declared[machine]):
+                    if item not in mapped:
+                        continue
+                    label = mapped[item]["classification"]
+                    was_observed = item in observed[machine]
+                    if was_observed and label != "observed_reachable":
+                        classification_errors.append(
+                            f"{machine}: observed but labelled {label}: {row(item)}"
+                        )
+                    if not was_observed and label == "observed_reachable":
+                        classification_errors.append(
+                            f"{machine}: labelled observed but absent: {row(item)}"
+                        )
+
+    if classification_errors:
+        print("CLASSIFICATION ERRORS:")
+        for error in classification_errors:
+            print(f"  {error}")
+    payload["classification_errors"] = classification_errors
+
     if args.json:
+        args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps(payload, indent=2) + "\n")
 
-    return 1 if any(payload[m]["unexpected"] for m in payload) else 0
+    has_unexpected = any(
+        payload[m]["unexpected"] for m in ("L1Cache", "Directory")
+    )
+    return 1 if has_unexpected or classification_errors else 0
 
 
 if __name__ == "__main__":

@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "classes": {
+    "observed_reachable": "Observed in the committed ProtocolTrace suite.",
+    "reachable_uncovered": "A concrete producer and legal ordering exist, but the suite has not observed it.",
+    "defensive_unproven": "A defensive handler for a collision or replacement; reachability is not yet established.",
+    "topology_unreachable": "No message producer or predecessor state exists in the current connected topology.",
+    "redundant": "The triggering code invariant prevents this state/event pair in the current implementation."
+  },
+  "machines": {
+    "L1Cache": [
+      {"state":"I","event":"Commit","next_state":"I","classification":"observed_reachable","rationale":"Remote commit to an uncached line observed."},
+      {"state":"I","event":"Ifetch","next_state":"II","classification":"observed_reachable","rationale":"Instruction miss observed."},
+      {"state":"I","event":"Load","next_state":"IL","classification":"observed_reachable","rationale":"Data load miss observed."},
+      {"state":"I","event":"OtherWrite","next_state":"I","classification":"observed_reachable","rationale":"Remote compatibility write to an invalid line observed."},
+      {"state":"I","event":"OwnCommit","next_state":"I","classification":"observed_reachable","rationale":"Local committed line is deallocated before its notification is injected."},
+      {"state":"I","event":"Store","next_state":"IW","classification":"observed_reachable","rationale":"Compatibility store miss observed."},
+      {"state":"II","event":"Data","next_state":"V","classification":"observed_reachable","rationale":"Instruction fill completion observed."},
+      {"state":"IL","event":"Commit","next_state":"IL","classification":"observed_reachable","rationale":"Remote commit collided with a data miss and stalled."},
+      {"state":"IL","event":"Data","next_state":"V","classification":"observed_reachable","rationale":"Data load fill completion observed."},
+      {"state":"IW","event":"Data","next_state":"V","classification":"observed_reachable","rationale":"Store fill completion observed."},
+      {"state":"IW","event":"OwnCommit","next_state":"IW","classification":"observed_reachable","rationale":"Delayed local commit notification collided with a store miss."},
+      {"state":"V","event":"Commit","next_state":"I","classification":"observed_reachable","rationale":"Remote commit invalidated a valid copy."},
+      {"state":"V","event":"Ifetch","next_state":"V","classification":"observed_reachable","rationale":"Instruction hit observed."},
+      {"state":"V","event":"Load","next_state":"V","classification":"observed_reachable","rationale":"Data load hit observed."},
+      {"state":"V","event":"OtherWrite","next_state":"I","classification":"observed_reachable","rationale":"Remote compatibility write invalidated a valid copy."},
+      {"state":"V","event":"OwnWrite","next_state":"V","classification":"observed_reachable","rationale":"Local compatibility write broadcast returned to its valid line."},
+      {"state":"V","event":"Store","next_state":"V","classification":"observed_reachable","rationale":"Compatibility store hit observed."},
+
+      {"state":"I","event":"OwnWrite","next_state":"I","classification":"reachable_uncovered","rationale":"A local write broadcast can be delayed until the line has been invalidated."},
+      {"state":"V","event":"OwnCommit","next_state":"V","classification":"reachable_uncovered","rationale":"The core can refill a committed line before its delayed local notification arrives."},
+      {"state":"V","event":"Replacement","next_state":"I","classification":"reachable_uncovered","rationale":"A full-set victim must evict a valid clean line; current tests do not force this."},
+      {"state":"II","event":"Commit","next_state":"II","classification":"reachable_uncovered","rationale":"A remote commit can target an outstanding instruction miss."},
+      {"state":"IW","event":"Commit","next_state":"IW","classification":"reachable_uncovered","rationale":"A remote commit can target an outstanding store fill."},
+      {"state":"IL","event":"OtherWrite","next_state":"IL","classification":"reachable_uncovered","rationale":"A remote compatibility write can target an outstanding load miss."},
+      {"state":"II","event":"OtherWrite","next_state":"II","classification":"reachable_uncovered","rationale":"A remote compatibility write can target an outstanding instruction miss."},
+      {"state":"IW","event":"OtherWrite","next_state":"IW","classification":"reachable_uncovered","rationale":"A remote compatibility write can target an outstanding store fill."},
+      {"state":"IL","event":"OwnCommit","next_state":"IL","classification":"reachable_uncovered","rationale":"A delayed local commit notification can meet a later load miss to the same line."},
+      {"state":"II","event":"OwnCommit","next_state":"II","classification":"reachable_uncovered","rationale":"A delayed local commit notification can meet a later instruction miss to the same line."},
+
+      {"state":"IL","event":"Load","next_state":"IL","classification":"defensive_unproven","rationale":"Same-line processor request while a load miss is outstanding; Sequencer serialization may suppress it."},
+      {"state":"IL","event":"Ifetch","next_state":"IL","classification":"defensive_unproven","rationale":"Cross-port same-line request while a load miss is outstanding."},
+      {"state":"IL","event":"Store","next_state":"IL","classification":"defensive_unproven","rationale":"Same-line store while a load miss is outstanding; retained as a stall guard."},
+      {"state":"IL","event":"Replacement","next_state":"IL","classification":"defensive_unproven","rationale":"Replacement policy should avoid a Busy line; handler is defensive."},
+      {"state":"IL","event":"OwnWrite","next_state":"IL","classification":"defensive_unproven","rationale":"Delayed self-write collision is possible only under a narrow invalidate/refill ordering."},
+      {"state":"II","event":"Load","next_state":"II","classification":"defensive_unproven","rationale":"Cross-port same-line request while an instruction miss is outstanding."},
+      {"state":"II","event":"Ifetch","next_state":"II","classification":"defensive_unproven","rationale":"Repeated same-line instruction request may be merged by the Sequencer."},
+      {"state":"II","event":"Store","next_state":"II","classification":"defensive_unproven","rationale":"Cross-port store while an instruction miss is outstanding."},
+      {"state":"II","event":"Replacement","next_state":"II","classification":"defensive_unproven","rationale":"Replacement policy should avoid a Busy line; handler is defensive."},
+      {"state":"II","event":"OwnWrite","next_state":"II","classification":"defensive_unproven","rationale":"Delayed self-write collision is possible only under a narrow ordering."},
+      {"state":"IW","event":"Load","next_state":"IW","classification":"defensive_unproven","rationale":"Same-line load while a store fill is outstanding may be serialized earlier."},
+      {"state":"IW","event":"Ifetch","next_state":"IW","classification":"defensive_unproven","rationale":"Cross-port fetch while a store fill is outstanding."},
+      {"state":"IW","event":"Store","next_state":"IW","classification":"defensive_unproven","rationale":"Repeated same-line store may be serialized by the Sequencer."},
+      {"state":"IW","event":"Replacement","next_state":"IW","classification":"defensive_unproven","rationale":"Replacement policy should avoid a Busy line; handler is defensive."},
+      {"state":"IW","event":"OwnWrite","next_state":"IW","classification":"defensive_unproven","rationale":"Delayed self-write collision is possible only under a narrow ordering."},
+
+      {"state":"I","event":"Replacement","next_state":"I","classification":"redundant","rationale":"Replacement is triggered only after cacheAvail is false and cacheProbe selects an allocated victim; trigger and state lookup are synchronous."}
+    ],
+    "Directory": [
+      {"state":"I","event":"Read","next_state":"R","classification":"observed_reachable","rationale":"Clean memory read request observed."},
+      {"state":"R","event":"MemoryData","next_state":"I","classification":"observed_reachable","rationale":"Memory read completion observed."},
+      {"state":"R","event":"Read","next_state":"R","classification":"observed_reachable","rationale":"Same-line read serialization observed."},
+
+      {"state":"I","event":"Write","next_state":"W","classification":"topology_unreachable","rationale":"The only WRITE producer broadcasts exclusively to MachineType:L1Cache."},
+      {"state":"R","event":"Write","next_state":"R","classification":"topology_unreachable","rationale":"No WRITE message is routed to Directory in the current topology."},
+      {"state":"W","event":"MemoryAck","next_state":"I","classification":"topology_unreachable","rationale":"W cannot be entered because Directory receives no WRITE."},
+      {"state":"W","event":"Read","next_state":"W","classification":"topology_unreachable","rationale":"W has no reachable predecessor in the current topology."},
+      {"state":"W","event":"Write","next_state":"W","classification":"topology_unreachable","rationale":"W has no reachable predecessor and Directory receives no WRITE."}
+    ]
+  }
+}
