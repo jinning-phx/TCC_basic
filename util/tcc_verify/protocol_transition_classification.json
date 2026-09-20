@@ -32,7 +32,7 @@
       {"state":"V","event":"Replacement","next_state":"I","classification":"reachable_uncovered","rationale":"A full-set victim must evict a valid clean line; current tests do not force this."},
       {"state":"II","event":"Commit","next_state":"II","classification":"reachable_uncovered","rationale":"A remote commit can target an outstanding instruction miss."},
       {"state":"IW","event":"Commit","next_state":"IW","classification":"reachable_uncovered","rationale":"A remote commit can target an outstanding store fill."},
-      {"state":"IL","event":"OtherWrite","next_state":"IL","classification":"reachable_uncovered","rationale":"A remote compatibility write can target an outstanding load miss."},
+      {"state":"IL","event":"OtherWrite","next_state":"IL","classification":"observed_reachable","rationale":"Compatibility-write invalidation collided with an outstanding load miss in the partial-write trace."},
       {"state":"II","event":"OtherWrite","next_state":"II","classification":"reachable_uncovered","rationale":"A remote compatibility write can target an outstanding instruction miss."},
       {"state":"IW","event":"OtherWrite","next_state":"IW","classification":"reachable_uncovered","rationale":"A remote compatibility write can target an outstanding store fill."},
       {"state":"IL","event":"OwnCommit","next_state":"IL","classification":"reachable_uncovered","rationale":"A delayed local commit notification can meet a later load miss to the same line."},
@@ -61,11 +61,11 @@
       {"state":"R","event":"MemoryData","next_state":"I","classification":"observed_reachable","rationale":"Memory read completion observed."},
       {"state":"R","event":"Read","next_state":"R","classification":"observed_reachable","rationale":"Same-line read serialization observed."},
 
-      {"state":"I","event":"Write","next_state":"W","classification":"topology_unreachable","rationale":"The only WRITE producer broadcasts exclusively to MachineType:L1Cache."},
-      {"state":"R","event":"Write","next_state":"R","classification":"topology_unreachable","rationale":"No WRITE message is routed to Directory in the current topology."},
-      {"state":"W","event":"MemoryAck","next_state":"I","classification":"topology_unreachable","rationale":"W cannot be entered because Directory receives no WRITE."},
-      {"state":"W","event":"Read","next_state":"W","classification":"topology_unreachable","rationale":"W has no reachable predecessor in the current topology."},
-      {"state":"W","event":"Write","next_state":"W","classification":"topology_unreachable","rationale":"W has no reachable predecessor and Directory receives no WRITE."}
+      {"state":"I","event":"Write","next_state":"W","classification":"observed_reachable","rationale":"A compatibility write entered the Directory and issued a partial memory write."},
+      {"state":"R","event":"Write","next_state":"R","classification":"observed_reachable","rationale":"A write was serialized behind an outstanding same-line memory read."},
+      {"state":"W","event":"MemoryAck","next_state":"I","classification":"observed_reachable","rationale":"A partial memory write completed and released the Directory TBE."},
+      {"state":"W","event":"Read","next_state":"W","classification":"observed_reachable","rationale":"The directed compatibility-write test issued a same-line read while the partial memory write awaited acknowledgement."},
+      {"state":"W","event":"Write","next_state":"W","classification":"observed_reachable","rationale":"Concurrent same-line compatibility writes were serialized behind the active write TBE."}
     ]
   }
 }

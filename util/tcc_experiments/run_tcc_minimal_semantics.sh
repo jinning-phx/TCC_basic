@@ -29,6 +29,7 @@ build tcc_checkpoint_restore_v25 tcc_checkpoint_restore.c
 build tcc_buffered_store_packet_v25 tcc_buffered_store_packet.c
 build tcc_atomic_snapshot_v25 tcc_atomic_snapshot.c
 build tcc_cross_dirty_line_v25 tcc_cross_dirty_line.c
+build tcc_compat_partial_write_v25 tcc_compat_partial_write.c
 for lines in 127 128 129; do
     build "tcc_capacity_write_${lines}_v25" tcc_capacity_sweep.c \
         -DWORKING_LINES="${lines}" -DTRANSACTIONS=4 -DACCESS_MODE=1
@@ -65,6 +66,7 @@ for repetition in $(seq 1 "${REPETITIONS}"); do
     run_one buffered_multiwrite "${repetition}" 1 tcc_buffered_store_packet_v25
     run_one atomic_snapshot "${repetition}" 2 tcc_atomic_snapshot_v25
     run_one cross_dirty_line "${repetition}" 2 tcc_cross_dirty_line_v25
+    run_one compat_partial_write "${repetition}" 2 tcc_compat_partial_write_v25
     run_one capacity_write_127 "${repetition}" 1 tcc_capacity_write_127_v25
     run_one capacity_write_128 "${repetition}" 1 tcc_capacity_write_128_v25
     run_one capacity_write_129 "${repetition}" 1 tcc_capacity_write_129_v25

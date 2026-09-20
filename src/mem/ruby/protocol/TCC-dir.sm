@@ -42,6 +42,8 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     State TBEState,            desc="Transient state";
     MachineID PendingRequestor, desc="Read requester";
     DataBlock DataBlk,         desc="Write-through data";
+    int DataOffset,            desc="First modified byte in the line";
+    int DataSize,              desc="Number of modified bytes";
   }
 
   structure(TBETable, external="yes") {
@@ -129,7 +131,8 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
         if (in_msg.Type == MemoryRequestType:MEMORY_READ) {
           trigger(Event:MemoryData, in_msg.addr, TBEs[in_msg.addr]);
         } else if (in_msg.Type == MemoryRequestType:MEMORY_WB) {
-          trigger(Event:MemoryAck, in_msg.addr, TBEs[in_msg.addr]);
+          trigger(Event:MemoryAck, makeLineAddress(in_msg.addr),
+                  TBEs[makeLineAddress(in_msg.addr)]);
         } else {
           error("Unexpected memory response in TCC");
         }
@@ -153,6 +156,8 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
       tbe.PhysicalAddress := address;
       tbe.PendingRequestor := in_msg.Requestor;
       tbe.DataBlk := in_msg.DataBlk;
+      tbe.DataOffset := in_msg.WriteOffset;
+      tbe.DataSize := in_msg.DataSize;
     }
   }
 
@@ -171,12 +176,12 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   action(queueWrite, "qw", desc="Write authoritative memory") {
     peek(requestNetwork_in, RequestMsg) {
       enqueue(memQueue_out, MemoryMsg, to_mem_ctrl_latency) {
-        out_msg.addr := address;
+        out_msg.addr := address + tbe.DataOffset;
         out_msg.Type := MemoryRequestType:MEMORY_WB;
         out_msg.Sender := in_msg.Requestor;
         out_msg.MessageSize := MessageSizeType:Writeback_Data;
-        out_msg.DataBlk := in_msg.DataBlk;
-        out_msg.Len := 0;
+        out_msg.DataBlk := tbe.DataBlk;
+        out_msg.Len := tbe.DataSize;
       }
     }
   }

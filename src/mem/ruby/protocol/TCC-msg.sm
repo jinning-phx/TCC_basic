@@ -27,7 +27,8 @@ structure(RequestMsg, desc="TCC request", interface="Message") {
   MessageSizeType MessageSize, desc="Network size category";
   uint64_t Data,               desc="TCC source context";
   uint64_t DataOffset,         desc="TCC global commit order";
-  int DataSize,                desc="Reserved";
+  int WriteOffset,             desc="Compatibility-write byte offset";
+  int DataSize,                desc="Compatibility-write byte count";
   int Len,                     desc="Reserved";
 
   bool functionalRead(Packet *pkt) {

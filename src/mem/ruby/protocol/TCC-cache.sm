@@ -53,6 +53,8 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
   structure(TBE, desc="TCC outstanding miss") {
     Addr addr,   desc="Line address";
     State TBEState, desc="Transient state";
+    int WriteOffset, desc="Store-miss byte offset";
+    int WriteSize, desc="Store-miss byte count";
   }
 
   structure(TBETable, external="yes") {
@@ -264,13 +266,35 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
     }
   }
 
-  action(sendWrite, "wr", desc="Broadcast clean write-through line") {
+  action(sendWriteHit, "wrh", desc="Broadcast partial write hit") {
+    peek(mandatoryQueue_in, RubyRequest) {
+      enqueue(requestNetwork_out, RequestMsg, l1_request_latency) {
+        out_msg.addr := address;
+        out_msg.Type := CoherenceRequestType:WRITE;
+        out_msg.Requestor := machineID;
+        out_msg.Destination.broadcast(MachineType:L1Cache);
+        out_msg.Destination.add(
+            mapAddressToMachine(address, MachineType:Directory));
+        out_msg.DataBlk := cache_entry.DataBlk;
+        out_msg.WriteOffset := addressOffset(in_msg.PhysicalAddress, address);
+        out_msg.DataSize := in_msg.Size;
+        out_msg.MessageSize := MessageSizeType:Writeback_Data;
+      }
+    }
+  }
+
+  action(sendWriteMiss, "wrm", desc="Broadcast partial write miss") {
     enqueue(requestNetwork_out, RequestMsg, l1_request_latency) {
       out_msg.addr := address;
       out_msg.Type := CoherenceRequestType:WRITE;
       out_msg.Requestor := machineID;
       out_msg.Destination.broadcast(MachineType:L1Cache);
-      out_msg.MessageSize := MessageSizeType:Control;
+      out_msg.Destination.add(
+          mapAddressToMachine(address, MachineType:Directory));
+      out_msg.DataBlk := cache_entry.DataBlk;
+      out_msg.WriteOffset := tbe.WriteOffset;
+      out_msg.DataSize := tbe.WriteSize;
+      out_msg.MessageSize := MessageSizeType:Writeback_Data;
     }
   }
 
@@ -310,6 +334,13 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
     TBEs.allocate(address);
     set_tbe(TBEs[address]);
     tbe.addr := address;
+  }
+
+  action(captureWriteRange, "cwr", desc="Remember store-miss byte range") {
+    peek(mandatoryQueue_in, RubyRequest) {
+      tbe.WriteOffset := addressOffset(in_msg.PhysicalAddress, address);
+      tbe.WriteSize := in_msg.Size;
+    }
   }
 
   action(writeResponseData, "wd", desc="Install clean response data") {
@@ -379,6 +410,7 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
   transition(I, Store, IW) {
     allocateD;
     allocateTBE;
+    captureWriteRange;
     sendRead;
     popMandatory;
   }
@@ -404,7 +436,7 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
   transition(IW, Data, V) {
     writeResponseData;
     storeComplete;
-    sendWrite;
+    sendWriteMiss;
     deallocateTBE;
     popResponse;
     wakeAddress;
@@ -418,7 +450,7 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
 
   transition(V, Store) {
     storeComplete;
-    sendWrite;
+    sendWriteHit;
     popMandatory;
   }
 

@@ -37,30 +37,32 @@
 
 工具：`util/tcc_verify/protocol_transition_coverage.py`。
 
-输入：11 类最小测试产生的 ProtocolTrace：WAW/WAR、同地址多次写、提交前私有可见性、checkpoint/rollback、buffered store、atomic snapshot、cross dirty line、写集容量 127/128/129、randomized linearization。
+输入：12 类最小测试产生的 ProtocolTrace：WAW/WAR、同地址多次写、提交前私有可见性、checkpoint/rollback、buffered store、atomic snapshot、cross dirty line、普通写同一行不同字段并发更新、写集容量 127/128/129、randomized linearization。
 
 | 状态机 | 已声明迁移 | 已观测 | 覆盖率 |
 |---|---:|---:|---:|
-| L1Cache | 43 | 17 | 39.5% |
-| Directory | 8 | 3 | 37.5% |
+| L1Cache | 43 | 18 | 41.9% |
+| Directory | 8 | 8 | 100.0% |
 
 因此，测试没有穷举全部 Ruby 迁移。缺失清单由工具输出到 `results/tcc_protocol_coverage_suite/coverage.json`。未覆盖不自动等于错误，必须进一步分类为“可达但缺测试”“防御性自环”“在当前拓扑不可达”“冗余/死代码”。
 
 ## 3. 已发现的具体缺漏
 
-### 3.1 Directory 写状态路径疑似不可达
+### 3.1 Directory 普通写路径已接通，但事务提交数据仍未接通
 
-`sendWrite` 只向 L1Cache 广播 WRITE（`src/mem/ruby/protocol/TCC-cache.sm:267-274`），没有把 WRITE 发给 Directory。因此 `I + Write -> W`、`W + MemoryAck -> I`、`R + Write -> R`、`W + Read/Write -> W` 在当前连接方式下没有调用证据。
+普通非事务写现在同时发往 L1 广播目标和映射 Directory（`TCC-cache.sm:269-298`）。命中请求直接携带字节范围；Store miss 在 IW TBE 保存范围（`:53-58`、`:339-344`），避免从已出队的 mandatory request 取错元数据。Directory 保存数据和范围并发出部分 MemoryMsg（`TCC-dir.sm:152-185`），MemoryAck 按行地址匹配 TBE（`:128-136`）。
 
-下一步应选择：删除死路径，或把真实写请求接入 Directory 并增加定向测试。
+ProtocolTrace 已观察 Directory 的全部 8 条转换；第二阶段定向写/读碰撞命中了 `W + Read -> W`。双核 `tcc_compat_partial_write.c` 验证两个核心并发修改同一缓存行的不同字段不会丢失更新；完整最小回归 11/11 PASS。
+
+该改动只接通 ordinary compatibility write。显式事务的多行提交仍需保持原子可见，因此没有草率地改成逐行 timing write。
 
 ### 3.2 提交数据没有作为真实 Ruby commit packet 传输
 
 `TCCSequencer::tmCommit`：
 
-- 以 `packet_bytes` 调用 `tccCommitPacketReady` 计入分析性网络等待（`TCCSequencer.cc:993-1000`）；
-- 把 write buffer 通过 `functionalAccess` 直接写入物理内存（`:1009-1025`）；
-- 再逐行注入只携带地址/源/顺序等元数据的控制提交消息（入口为 `:906-912`）。
+- 以 `packet_bytes` 调用 `tccCommitPacketReady` 计入分析性网络等待（`TCCSequencer.cc:983-990`）；
+- 把 write buffer 通过 `functionalAccess` 直接写入物理内存（`:999-1016`）；
+- 再逐行注入只携带地址/源/顺序等元数据的控制提交消息（入口为 `:897-902`）。
 
 所以功能原子性和冲突语义可以验证，网络时延和包大小有近似建模；但“写数据逐拍经过 Ruby 网络、被接收端安装并确认”的硬件数据通路并未实现。它不是论文提交包微架构的周期精确等价模型。
 
@@ -110,12 +112,11 @@ Basic、FIFO、Timestamp 是提交顺序选择策略。只要满足唯一提交�
 
 ## 6. 下一步按优先级
 
-1. 将 43/8 条迁移逐条标记为 reachable、defensive、dead 或 redundant；
-2. 处理 Directory 写路径：连接真实数据通路或删除不可达 W 状态；
-3. 为所有可达 transient collision 和 replacement 迁移增加定向测试；
+1. 继续补齐 9 条 L1 可达未覆盖转换；
+2. 让 gem5 的 `TCC_TRACE` 自动投影为抽象事件，并由 checker 比较 concrete/abstract trace；
+3. 设计具有收集/发布屏障的事务 commit-data 协议，保持多行原子可见；
 4. 把抽象模型扩展到双地址、多行事务、容量边界及 Basic/FIFO/Timestamp；
-5. 让 gem5 的 `TCC_TRACE` 自动投影为抽象事件，并由 checker 比较 concrete/abstract trace；
-6. 若目标是可综合 RTL/周期可预测性，把 write data 真正放入 Ruby commit message，显式建模分片、带宽、接收、安装、ack 和有限缓冲。
+5. 面向可综合 RTL/周期可预测性，显式建模 commit 分片、带宽、接收、安装、ack 和有限缓冲。
 
 ## 7. 可复现命令
 

@@ -469,19 +469,9 @@ TCCSequencer::tccPostDataAccess(
         if (pkt->isLLSC() && !llsc_success)
             return;
 
-        // Publish the bytes from the updated Ruby DataBlock.  For swaps and
-        // atomic read-modify-writes, the packet contains the old value that
-        // must be returned to the CPU, while DataBlock contains the new value.
-        // Publishing packet bytes would therefore corrupt pthread mutexes.
-        const Addr offset = pkt->getAddr() - lineAddress(pkt->getAddr());
-        std::vector<uint8_t> bytes(pkt->getSize());
-        std::memcpy(bytes.data(), data.getData(offset, bytes.size()),
-                    bytes.size());
-        auto req = std::make_shared<Request>(
-            pkt->getAddr(), bytes.size(), 0, Request::funcRequestorId);
-        Packet write_pkt(req, MemCmd::WriteReq);
-        write_pkt.dataStatic(bytes.data());
-        m_ruby_system->getPhysMem()->functionalAccess(&write_pkt);
+        // The updated DataBlock is carried by TCC-cache.sm's WRITE message
+        // through Directory state W and the real memory request queue.  Do not
+        // bypass Ruby with a functional physical-memory write here.
         m_ruby_system->tccBumpVersion(lineAddress(pkt->getAddr()));
 
         if (pkt->req->isLockedRMW()) {
