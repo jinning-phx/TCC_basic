@@ -54,6 +54,15 @@ class CheckerTest(unittest.TestCase):
         with self.assertRaises(TraceError):
             c.consume({"event": "COMMIT_END", "core": 0, "tx": 1})
 
+    def test_untracked_private_memory_is_ignored(self):
+        c = Checker({0x1000: 0}, tracked_ranges=[(0x1000, 0x1100)])
+        c.consume({"event": "BEGIN", "core": 0, "tx": 1})
+        c.consume({"event": "LOAD", "core": 0, "tx": 1,
+                   "addr": 0x2000, "value": 99})
+        c.consume({"event": "COMMIT_START", "core": 0, "tx": 1})
+        c.consume({"event": "COMMIT_END", "core": 0, "tx": 1})
+        c.finish()
+
     def test_commit_without_start_is_rejected(self):
         c = Checker({})
         c.consume({"event": "BEGIN", "core": 0, "tx": 1})

@@ -23,13 +23,21 @@ class Transaction:
 
 
 class Checker:
-    def __init__(self, initial: dict[int, int], infer_initial=False):
+    def __init__(self, initial: dict[int, int], infer_initial=False,
+                 tracked_ranges=None):
         self.memory = dict(initial)
+        self.tracked_ranges = tracked_ranges
         self.infer_initial = infer_initial
         self.active: dict[int, Transaction] = {}
         self.terminal: set[tuple[int, int]] = set()
         self.commit_order: list[tuple[int, int]] = []
         self.events = 0
+
+    def _tracked(self, address):
+        if self.tracked_ranges is None:
+            return True
+        return any(start <= address < end
+                   for start, end in self.tracked_ranges)
 
     @staticmethod
     def _integer(event, key):
@@ -67,6 +75,8 @@ class Checker:
 
         if kind == "STORE":
             address = self._integer(event, "addr")
+            if not self._tracked(address):
+                return
             value = self._integer(event, "value")
             if not 0 <= value <= 255:
                 raise TraceError(f"{key}: byte value outside [0,255]")
@@ -75,6 +85,8 @@ class Checker:
 
         if kind == "LOAD":
             address = self._integer(event, "addr")
+            if not self._tracked(address):
+                return
             observed = self._integer(event, "value")
             if address in tx.writes:
                 expected = tx.writes[address]
@@ -143,16 +155,30 @@ def load_memory(path):
     return {int(key, 0): int(value) for key, value in raw.items()}
 
 
+def parse_range(value):
+    try:
+        start_text, end_text = value.split(":", 1)
+        start, end = int(start_text, 0), int(end_text, 0)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("range must be START:END") from error
+    if start >= end:
+        raise argparse.ArgumentTypeError("range START must be below END")
+    return start, end
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("trace", type=Path)
     parser.add_argument("--initial-memory", type=Path, required=True)
     parser.add_argument("--expected-memory", type=Path)
     parser.add_argument("--infer-initial", action="store_true")
+    parser.add_argument("--address-range", action="append", type=parse_range,
+                        help="check only bytes in START:END (repeatable)")
     parser.add_argument("--allow-active-at-end", action="store_true")
     args = parser.parse_args()
 
-    checker = Checker(load_memory(args.initial_memory), args.infer_initial)
+    checker = Checker(load_memory(args.initial_memory), args.infer_initial,
+                      args.address_range)
     try:
         for line_number, line in enumerate(args.trace.read_text().splitlines(), 1):
             if not line.strip() or line.lstrip().startswith("#"):

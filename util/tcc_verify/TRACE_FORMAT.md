@@ -34,3 +34,12 @@ Example:
 {"event":"COMMIT_START","core":0,"tx":1}
 {"event":"COMMIT_END","core":0,"tx":1}
 ```
+
+## Address scoping
+
+Use `--address-range START:END` (repeatable) when a trace contains stack or
+core-private accesses that are modified outside transactions. Transaction
+boundaries and terminal events remain fully checked, while LOAD/STORE value
+checking is restricted to the declared shared-memory oracle. Supply explicit
+initial bytes for that region whenever possible; this is stronger than
+`--infer-initial`.
