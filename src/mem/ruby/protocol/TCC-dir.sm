@@ -23,11 +23,17 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
        desc="Memory is authoritative; no cache owner exists";
     R, AccessPermission:Busy, desc="Waiting for a memory read";
     W, AccessPermission:Busy, desc="Waiting for a write-through ack";
+    C, AccessPermission:Busy, desc="Complete TCC line collected privately";
+    P, AccessPermission:Busy, desc="Published TCC line installing to memory";
+    A, AccessPermission:Busy, desc="Installed TCC line awaiting release";
   }
 
   enumeration(Event, desc="TCC directory events") {
     Read,       desc="Read or instruction fetch";
     Write,      desc="Write-through compatibility update";
+    CommitData, desc="Collect one complete private TCC line";
+    Publish,    desc="Install a collected TCC line";
+    Release,    desc="Make an installed TCC line readable";
     MemoryData, desc="Memory read completed";
     MemoryAck,  desc="Memory write completed";
   }
@@ -44,6 +50,8 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     DataBlock DataBlk,         desc="Write-through data";
     int DataOffset,            desc="First modified byte in the line";
     int DataSize,              desc="Number of modified bytes";
+    uint64_t CommitSource,     desc="TCC committing context";
+    uint64_t CommitOrder,      desc="TCC global commit order";
   }
 
   structure(TBETable, external="yes") {
@@ -59,6 +67,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   void set_tbe(TBE tbe);
   void unset_tbe();
   void wakeUpBuffers(Addr a);
+  void wakeUpAllBuffers(Addr a);
   Tick clockEdge();
   Cycles ticksToCycles(Tick t);
 
@@ -118,6 +127,12 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
           trigger(Event:Read, in_msg.addr, tbe);
         } else if (in_msg.Type == CoherenceRequestType:WRITE) {
           trigger(Event:Write, in_msg.addr, tbe);
+        } else if (in_msg.Type == CoherenceRequestType:TCC_COMMIT_DATA) {
+          trigger(Event:CommitData, in_msg.addr, tbe);
+        } else if (in_msg.Type == CoherenceRequestType:TCC_COMMIT) {
+          trigger(Event:Publish, in_msg.addr, tbe);
+        } else if (in_msg.Type == CoherenceRequestType:TCC_RELEASE) {
+          trigger(Event:Release, in_msg.addr, tbe);
         } else {
           error("Unexpected request at TCC shared-memory endpoint");
         }
@@ -161,6 +176,30 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     }
   }
 
+  action(allocateCommitTBE, "ac", desc="Privately collect commit data") {
+    peek(requestNetwork_in, RequestMsg) {
+      TBEs.allocate(address);
+      set_tbe(TBEs[address]);
+      tbe.PhysicalAddress := address;
+      tbe.PendingRequestor := in_msg.Requestor;
+      tbe.DataBlk := in_msg.DataBlk;
+      tbe.DataOffset := 0;
+      // Ruby uses Len == 0 for a complete cache-line transfer. Keep non-zero
+      // lengths exclusively for compatibility partial writes.
+      tbe.DataSize := 0;
+      tbe.CommitSource := in_msg.Data;
+      tbe.CommitOrder := in_msg.DataOffset;
+    }
+  }
+
+  action(checkCommitIdentity, "cci", desc="Match publish/release to collected line") {
+    peek(requestNetwork_in, RequestMsg) {
+      assert(tbe.PendingRequestor == in_msg.Requestor);
+      assert(tbe.CommitSource == in_msg.Data);
+      assert(tbe.CommitOrder == in_msg.DataOffset);
+    }
+  }
+
   action(queueRead, "qr", desc="Read authoritative memory") {
     peek(requestNetwork_in, RequestMsg) {
       enqueue(memQueue_out, MemoryMsg, to_mem_ctrl_latency) {
@@ -182,6 +221,49 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
         out_msg.MessageSize := MessageSizeType:Writeback_Data;
         out_msg.DataBlk := tbe.DataBlk;
         out_msg.Len := tbe.DataSize;
+      }
+    }
+  }
+
+  action(sendCollectAck, "sca", desc="Acknowledge private line collection") {
+    peek(requestNetwork_in, RequestMsg) {
+      enqueue(responseNetwork_out, ResponseMsg, directory_latency) {
+        out_msg.addr := address;
+        out_msg.Type := CoherenceResponseType:TCC_COLLECT_ACK;
+        out_msg.Sender := machineID;
+        out_msg.Destination.add(in_msg.Requestor);
+        out_msg.Dirty := false;
+        out_msg.MessageSize := MessageSizeType:Control;
+        out_msg.Data := tbe.CommitSource;
+        out_msg.DataOffset := tbe.CommitOrder;
+      }
+    }
+  }
+
+  action(sendInstallAck, "sia", desc="Acknowledge published line installation") {
+    enqueue(responseNetwork_out, ResponseMsg, directory_latency) {
+      out_msg.addr := address;
+      out_msg.Type := CoherenceResponseType:TCC_INSTALL_ACK;
+      out_msg.Sender := machineID;
+      out_msg.Destination.add(tbe.PendingRequestor);
+      out_msg.Dirty := false;
+      out_msg.MessageSize := MessageSizeType:Control;
+      out_msg.Data := tbe.CommitSource;
+      out_msg.DataOffset := tbe.CommitOrder;
+    }
+  }
+
+  action(sendReleaseAck, "sra", desc="Acknowledge atomic line release") {
+    peek(requestNetwork_in, RequestMsg) {
+      enqueue(responseNetwork_out, ResponseMsg, directory_latency) {
+        out_msg.addr := address;
+        out_msg.Type := CoherenceResponseType:TCC_RELEASE_ACK;
+        out_msg.Sender := machineID;
+        out_msg.Destination.add(in_msg.Requestor);
+        out_msg.Dirty := false;
+        out_msg.MessageSize := MessageSizeType:Control;
+        out_msg.Data := tbe.CommitSource;
+        out_msg.DataOffset := tbe.CommitOrder;
       }
     }
   }
@@ -222,6 +304,9 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   action(wakeAddress, "wa", desc="Wake serialized requests") {
     wakeUpBuffers(address);
   }
+  action(wakeAllAddress, "waa", desc="Wake requests stalled on the active input port") {
+    wakeUpAllBuffers(address);
+  }
 
   transition(I, Read, R) {
     allocateReadTBE;
@@ -248,7 +333,40 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     wakeAddress;
   }
 
-  transition({R, W}, {Read, Write}) {
+  transition(I, CommitData, C) {
+    allocateCommitTBE;
+    sendCollectAck;
+    popRequest;
+  }
+
+  transition(C, Publish, P) {
+    checkCommitIdentity;
+    queueWrite;
+    popRequest;
+  }
+
+  transition(P, MemoryAck, A) {
+    sendInstallAck;
+    popMemory;
+  }
+
+  transition(A, Release, I) {
+    checkCommitIdentity;
+    sendReleaseAck;
+    popRequest;
+    deallocateTBE;
+    wakeAllAddress;
+  }
+
+  transition({R, W, C, P, A}, {Read, Write, CommitData}) {
+    stallRequest;
+  }
+
+  transition({R, W, P, A}, Publish) {
+    stallRequest;
+  }
+
+  transition({R, W, C, P}, Release) {
     stallRequest;
   }
 }

@@ -253,9 +253,16 @@ class AbstractController : public ClockedObject, public Consumer
      * implementation without making the Ruby system depend on generated
      * controller class names.
      */
+    virtual void tccInjectCommitData(
+        const Addr &addr, const uint64_t &source, const uint64_t &order,
+        const DataBlock &data, const int &data_size)
+    {}
     virtual void tccInjectCommit(const Addr &addr, const uint64_t &source,
                                  const uint64_t &order,
                                  const NetDest &destinations)
+    {}
+    virtual void tccInjectCommitRelease(
+        const Addr &addr, const uint64_t &source, const uint64_t &order)
     {}
 
   protected:

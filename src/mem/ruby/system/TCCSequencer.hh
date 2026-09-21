@@ -73,6 +73,10 @@ class TCCSequencer : public Sequencer
 
     void tccObserveCommitLine(
         Addr line, uint64_t source, uint64_t commit_order) override;
+    void tccObserveCommitDataAck(uint64_t commit_order) override;
+    void tccObserveCommitInstallAck(uint64_t commit_order) override;
+    void tccObserveCommitPublishAck(uint64_t commit_order) override;
+    void tccObserveCommitReleaseAck(uint64_t commit_order) override;
 
   protected:
     void tccPostDataAccess(
@@ -103,8 +107,11 @@ class TCCSequencer : public Sequencer
     void validateTransactionState(const char *where) const;
     void recordTerminalEvent();
     void clearTransaction();
+    DataBlock buildCommitLine(Addr line) const;
+    void injectCommitData(Addr line, uint64_t order, const DataBlock &data);
     void injectCommitLine(
         Addr line, uint64_t order, const NetDest &destinations);
+    void injectCommitRelease(Addr line, uint64_t order);
 
     CacheMemory *m_icache;
     CacheMemory *m_dcache;
@@ -140,6 +147,17 @@ class TCCSequencer : public Sequencer
     bool m_read_overflowed = false;
     bool m_write_overflowed = false;
     bool m_ordered = false;
+    bool m_commit_data_sent = false;
+    bool m_commit_publish_sent = false;
+    bool m_commit_release_sent = false;
+    uint64_t m_commit_data_acks_pending = 0;
+    uint64_t m_commit_install_acks_pending = 0;
+    uint64_t m_commit_publish_acks_pending = 0;
+    uint64_t m_commit_release_acks_pending = 0;
+    uint64_t m_commit_data_order = 0;
+    Tick m_commit_data_wait_start_tick = 0;
+    Tick m_commit_publish_wait_start_tick = 0;
+    Tick m_commit_release_wait_start_tick = 0;
     uint64_t m_restart_sequence = 0;
     uint64_t m_restart_phase = 0;
     uint64_t m_sequence = 0;
@@ -168,7 +186,6 @@ class TCCSequencer : public Sequencer
     std::map<Addr, uint8_t> m_write_buffer;
     std::set<Addr> m_write_lines;
     std::unordered_set<PacketPtr> m_immediate_packets;
-    std::unordered_set<PacketPtr> m_backing_store_bypass;
 
     statistics::Scalar m_tm_begins;
     statistics::Scalar m_tm_commits;
@@ -188,6 +205,15 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_commit_packets;
     statistics::Scalar m_tcc_commit_packet_lines;
     statistics::Scalar m_tcc_commit_packet_bytes;
+    statistics::Scalar m_tcc_commit_data_messages;
+    statistics::Scalar m_tcc_commit_data_bytes;
+    statistics::Scalar m_tcc_commit_data_acks;
+    statistics::Scalar m_tcc_commit_install_acks;
+    statistics::Scalar m_tcc_commit_publish_acks;
+    statistics::Scalar m_tcc_commit_release_acks;
+    statistics::Scalar m_tcc_commit_data_wait_cycles;
+    statistics::Scalar m_tcc_commit_publish_wait_cycles;
+    statistics::Scalar m_tcc_commit_release_wait_cycles;
     statistics::Scalar m_tcc_observed_commits;
     statistics::Scalar m_tcc_read_overflows;
     statistics::Scalar m_tcc_write_overflows;

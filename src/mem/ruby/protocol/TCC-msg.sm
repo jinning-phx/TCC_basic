@@ -10,12 +10,18 @@
 enumeration(CoherenceRequestType, desc="TCC request types") {
   READ,       desc="Read a clean cache-line copy from shared memory";
   IFETCH,     desc="Fetch a clean instruction cache-line copy";
-  WRITE,      desc="Nontransactional write-through update";
-  TCC_COMMIT, desc="Addr-only TCC commit notification/invalidation";
+  WRITE,           desc="Nontransactional write-through update";
+  TCC_COMMIT_DATA, desc="Committed line data collected at the directory";
+  TCC_COMMIT,      desc="Publish/invalidate a collected TCC line";
+  TCC_RELEASE,     desc="Release an atomically installed TCC line";
+  TCC_COMMIT_ACK,  desc="L1 acknowledgement of a published line";
 }
 
 enumeration(CoherenceResponseType, desc="TCC response types") {
-  DATA,       desc="Clean data returned by shared memory";
+  DATA,               desc="Clean data returned by shared memory";
+  TCC_COLLECT_ACK,    desc="Directory accepted a complete commit line";
+  TCC_INSTALL_ACK,    desc="Directory installed a published commit line";
+  TCC_RELEASE_ACK,    desc="Directory released an installed commit line";
 }
 
 structure(RequestMsg, desc="TCC request", interface="Message") {
@@ -51,6 +57,8 @@ structure(ResponseMsg, desc="TCC response", interface="Message") {
   DataBlock DataBlk,           desc="Clean cache-line data";
   bool Dirty, default="false", desc="Always false in basic TCC";
   MessageSizeType MessageSize, desc="Network size category";
+  uint64_t Data,               desc="TCC source context";
+  uint64_t DataOffset,         desc="TCC global commit order";
 
   bool functionalRead(Packet *pkt) {
     return testAndRead(addr, DataBlk, pkt);
