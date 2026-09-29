@@ -435,6 +435,24 @@ tmabort(ThreadContext *tc)
 }
 
 void
+tmrestart(ThreadContext *tc)
+{
+    const ContextID id = tc->contextId();
+    cancelTmCommitWait(id);
+    auto *sequencer = ruby::TCCSequencer::forContext(id);
+    if (!sequencer || !sequencer->tmActive()) {
+        warn("TCC restart requested without an active transaction on "
+             "context %u\n", id);
+        return;
+    }
+
+    // Preserve the begin checkpoint.  The scheduled event restores the
+    // architectural state and restarts immediately after the begin marker.
+    sequencer->tmAbort(false, false, true);
+    scheduleTmConflictRestart(id, true);
+}
+
+void
 arm(ThreadContext *tc)
 {
     DPRINTF(PseudoInst, "pseudo_inst::arm()\n");

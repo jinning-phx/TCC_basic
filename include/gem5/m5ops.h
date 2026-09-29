@@ -99,10 +99,19 @@ m5_tm_abort(void)
     __asm__ __volatile__(".byte 0x0f, 0x04; .word 0x5e"
                          ::: "rax", "memory");
 }
+
+static __inline__ __attribute__((always_inline)) void
+m5_tm_restart(void)
+{
+    __asm__ __volatile__(".byte 0x0f, 0x04; .word 0x60"
+                         ::: "rax", "memory");
+}
+
 #else
 void m5_tm_begin(void);
 uint64_t m5_tm_commit(void);
 void m5_tm_abort(void);
+void m5_tm_restart(void);
 void m5_tm_begin_ordered(uint64_t sequence, uint64_t phase);
 #endif
 void m5_hypercall(uint64_t hypercall_id);

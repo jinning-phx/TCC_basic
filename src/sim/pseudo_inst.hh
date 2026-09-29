@@ -113,6 +113,7 @@ void workend(ThreadContext *tc, uint64_t workid, uint64_t threadid);
 void tmbegin(ThreadContext *tc);
 uint64_t tmcommit(ThreadContext *tc);
 void tmabort(ThreadContext *tc);
+void tmrestart(ThreadContext *tc);
 void tmbeginordered(ThreadContext *tc, uint64_t sequence, uint64_t phase);
 void scheduleTmConflictRestart(ContextID id, bool suspend_now = false);
 bool notifyTmCommitReady(ContextID id);
@@ -249,6 +250,10 @@ pseudoInstWork(ThreadContext *tc, uint8_t func, uint64_t &result)
 
       case M5OP_TM_ABORT:
         invokeSimcall<ABI>(tc, tmabort);
+        return true;
+
+      case M5OP_TM_RESTART:
+        invokeSimcall<ABI>(tc, tmrestart);
         return true;
 
       case M5OP_TM_BEGIN_ORDERED:

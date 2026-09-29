@@ -41,7 +41,8 @@ class TCCSequencer : public Sequencer
     bool tmBegin();
     bool tmBeginOrdered(uint64_t sequence, uint64_t phase);
     bool tmCommit();
-    void tmAbort(bool conflict = false, bool outstanding = false);
+    void tmAbort(bool conflict = false, bool outstanding = false,
+                 bool restart = false);
     bool tmActive() const { return m_tm_active; }
     bool tmConsumeRestartPending();
     bool tmRestart();
@@ -192,6 +193,7 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tm_aborts;
     statistics::Scalar m_tm_conflict_aborts;
     statistics::Scalar m_tm_explicit_aborts;
+    statistics::Scalar m_tm_restart_requests;
     statistics::Scalar m_tm_remote_conflicts;
     statistics::Scalar m_tm_read_lines;
     statistics::Scalar m_tm_write_bytes;

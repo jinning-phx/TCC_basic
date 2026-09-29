@@ -39,7 +39,7 @@
 +#  define TM_END()                      do { \
 +                                            while (!m5_tm_commit()) {} \
 +                                        } while (0)
-+#  define TM_RESTART()                  m5_tm_abort()
++#  define TM_RESTART()                  m5_tm_restart()
 +
 +/* The current gem5 TCC model has no safe read-set early-release operation. */
 +#  define TM_EARLY_RELEASE(var)         /* unsupported */

@@ -59,6 +59,7 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tm_aborts, "aborted TCC transactions"),
       ADD_STAT(m_tm_conflict_aborts, "TCC aborts caused by conflicts"),
       ADD_STAT(m_tm_explicit_aborts, "explicit TCC aborts"),
+      ADD_STAT(m_tm_restart_requests, "explicit TCC restart requests"),
       ADD_STAT(m_tm_remote_conflicts, "remote commit/read-set conflicts"),
       ADD_STAT(m_tm_read_lines, "read-set lines accumulated at commit"),
       ADD_STAT(m_tm_write_bytes, "transactional bytes written"),
@@ -839,7 +840,7 @@ TCCSequencer::clearTransaction()
 }
 
 void
-TCCSequencer::tmAbort(bool conflict, bool outstanding)
+TCCSequencer::tmAbort(bool conflict, bool outstanding, bool restart)
 {
     if (!m_tm_active)
         return;
@@ -850,13 +851,19 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding)
             "TCC_TRACE {\"event\":\"ABORT\",\"core\":%u,\"tx\":%llu,"
             "\"reason\":\"%s\"}\n", m_version,
             static_cast<unsigned long long>(m_transaction_serial),
-            conflict ? "conflict" : "explicit");
+            conflict ? "conflict" : (restart ? "restart" : "explicit"));
     recordTerminalEvent();
     finishCommitWait();
     ++m_tm_aborts;
-    if (conflict) {
+    if (conflict || restart) {
         m_restart_timestamp = m_transaction_timestamp;
         m_restart_timestamp_valid = true;
+        m_restart_pending = true;
+        m_restart_ordered = m_ordered;
+        m_restart_sequence = m_sequence;
+        m_restart_phase = m_phase;
+    }
+    if (conflict) {
         recordConflictProgress();
         ++m_tm_conflict_aborts;
         ++m_consecutive_conflict_aborts;
@@ -890,19 +897,20 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding)
             m_tcc_conflict_backoff_cycles += delay;
         }
         m_restart_backoff_cycles = Cycles(delay);
-        m_restart_pending = true;
-        m_restart_ordered = m_ordered;
-        m_restart_sequence = m_sequence;
-        m_restart_phase = m_phase;
     } else {
         if (m_conflict_progress_pending) {
             ++m_tcc_conflict_progress_censored_samples;
             m_conflict_progress_pending = false;
         }
-        m_restart_timestamp_valid = false;
         ++m_tm_explicit_aborts;
         m_consecutive_conflict_aborts = 0;
         m_restart_backoff_cycles = Cycles(1);
+        if (restart) {
+            ++m_tm_restart_requests;
+        } else {
+            m_restart_timestamp_valid = false;
+            m_restart_pending = false;
+        }
     }
     clearTransaction();
 }

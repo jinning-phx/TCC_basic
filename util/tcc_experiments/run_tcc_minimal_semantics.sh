@@ -11,7 +11,7 @@ CFLAGS="-O0 -g -std=gnu11 -static -nostdlib -nostartfiles -nodefaultlibs -I${GEM
 M5LIB=${GEM5_ROOT}/util/m5/build/x86/out/libm5.a
 
 mkdir -p "${RESULT_ROOT}"
-printf 'test\trepetition\tcores\texit\tpass\tsim_ticks\tcommits\taborts\n' > "${RESULT_ROOT}/summary.tsv"
+printf 'test\trepetition\tcores\texit\tpass\tsim_ticks\tcommits\taborts\trestarts\n' > "${RESULT_ROOT}/summary.tsv"
 
 build()
 {
@@ -26,6 +26,7 @@ build tcc_waw_war_ordered_v25 tcc_waw_war_ordered.c
 build tcc_multiwrite_restore_v25 tcc_multiwrite_restore.c
 build tcc_visibility_v25 tcc_visibility.c
 build tcc_checkpoint_restore_v25 tcc_checkpoint_restore.c
+build tcc_explicit_restart_v25 tcc_explicit_restart.c
 build tcc_buffered_store_packet_v25 tcc_buffered_store_packet.c
 build tcc_atomic_snapshot_v25 tcc_atomic_snapshot.c
 build tcc_cross_dirty_line_v25 tcc_cross_dirty_line.c
@@ -53,9 +54,10 @@ run_one()
     ticks=$(awk '$1 == "simTicks" {print $2; exit}' "${out}/stats.txt" 2>/dev/null)
     commits=$(awk '$1 ~ /m_tm_commits$/ {x += $2} END {print x + 0}' "${out}/stats.txt" 2>/dev/null)
     aborts=$(awk '$1 ~ /m_tm_aborts$/ {x += $2} END {print x + 0}' "${out}/stats.txt" 2>/dev/null)
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    restarts=$(awk '$1 ~ /m_tm_restart_requests$/ {x += $2} END {print x + 0}' "${out}/stats.txt" 2>/dev/null)
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "${name}" "${repetition}" "${cores}" "${status}" "${pass}" \
-        "${ticks}" "${commits}" "${aborts}" >> "${RESULT_ROOT}/summary.tsv"
+        "${ticks}" "${commits}" "${aborts}" "${restarts}" >> "${RESULT_ROOT}/summary.tsv"
 }
 
 for repetition in $(seq 1 "${REPETITIONS}"); do
@@ -63,6 +65,7 @@ for repetition in $(seq 1 "${REPETITIONS}"); do
     run_one multiwrite_restore "${repetition}" 2 tcc_multiwrite_restore_v25
     run_one visibility "${repetition}" 2 tcc_visibility_v25
     run_one checkpoint_restore "${repetition}" 2 tcc_checkpoint_restore_v25
+    run_one explicit_restart "${repetition}" 1 tcc_explicit_restart_v25
     run_one buffered_multiwrite "${repetition}" 1 tcc_buffered_store_packet_v25
     run_one atomic_snapshot "${repetition}" 2 tcc_atomic_snapshot_v25
     run_one cross_dirty_line "${repetition}" 2 tcc_cross_dirty_line_v25
