@@ -30,7 +30,8 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
 
   enumeration(Event, desc="TCC directory events") {
     Read,       desc="Read or instruction fetch";
-    Write,      desc="Write-through compatibility update";
+    Write,      desc="Write-through compatibility update",
+                in_trans="yes";
     CommitData, desc="Collect one complete private TCC line";
     Publish,    desc="Install a collected TCC line";
     Release,    desc="Make an installed TCC line readable";
@@ -72,6 +73,8 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   void wakeUpAllBuffers(Addr a);
   Tick clockEdge();
   Cycles ticksToCycles(Tick t);
+  void incomingTransactionStart(Addr, Event, State, bool);
+  void incomingTransactionEnd(Addr, State);
 
   State getState(TBE tbe, Addr addr) {
     if (is_valid(tbe)) {
@@ -184,6 +187,16 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
       tbe.DataSize := in_msg.DataSize;
       tbe.WritePending := false;
     }
+  }
+
+  action(beginWriteResidency, "bwr",
+         desc="Start profiling compatibility-line W residency") {
+    incomingTransactionStart(address, Event:Write, State:I, false);
+  }
+
+  action(endWriteResidency, "ewr",
+         desc="Finish profiling compatibility-line W residency") {
+    incomingTransactionEnd(address, State:I);
   }
 
   action(allocateCommitTBE, "ac", desc="Privately collect commit data") {
@@ -379,12 +392,14 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   }
 
   transition(I, Write, W) {
+    beginWriteResidency;
     allocateWriteTBE;
     queueWrite;
     popRequest;
   }
 
   transition(W, MemoryAck, I) {
+    endWriteResidency;
     popMemory;
     deallocateTBE;
     wakeAddress;
