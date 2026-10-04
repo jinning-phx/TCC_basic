@@ -36,6 +36,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     Release,    desc="Make an installed TCC line readable";
     MemoryData, desc="Memory read completed";
     MemoryAck,  desc="Memory write completed";
+    MemoryAckMore, desc="Memory write completed with a newer buffered update";
   }
 
   structure(Entry, desc="Ownerless TCC directory entry",
@@ -50,6 +51,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     DataBlock DataBlk,         desc="Write-through data";
     int DataOffset,            desc="First modified byte in the line";
     int DataSize,              desc="Number of modified bytes";
+    bool WritePending,         desc="A newer compatibility write is buffered";
     uint64_t CommitSource,     desc="TCC committing context";
     uint64_t CommitOrder,      desc="TCC global commit order";
   }
@@ -146,8 +148,15 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
         if (in_msg.Type == MemoryRequestType:MEMORY_READ) {
           trigger(Event:MemoryData, in_msg.addr, TBEs[in_msg.addr]);
         } else if (in_msg.Type == MemoryRequestType:MEMORY_WB) {
-          trigger(Event:MemoryAck, makeLineAddress(in_msg.addr),
-                  TBEs[makeLineAddress(in_msg.addr)]);
+          Addr line_addr := makeLineAddress(in_msg.addr);
+          TBE tbe := TBEs[line_addr];
+          if (is_valid(tbe) &&
+              getState(tbe, line_addr) == State:W &&
+              tbe.WritePending) {
+            trigger(Event:MemoryAckMore, line_addr, tbe);
+          } else {
+            trigger(Event:MemoryAck, line_addr, tbe);
+          }
         } else {
           error("Unexpected memory response in TCC");
         }
@@ -173,6 +182,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
       tbe.DataBlk := in_msg.DataBlk;
       tbe.DataOffset := in_msg.WriteOffset;
       tbe.DataSize := in_msg.DataSize;
+      tbe.WritePending := false;
     }
   }
 
@@ -221,6 +231,53 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
         out_msg.MessageSize := MessageSizeType:Writeback_Data;
         out_msg.DataBlk := tbe.DataBlk;
         out_msg.Len := tbe.DataSize;
+      }
+    }
+  }
+
+  // Compatibility stores complete at the L1 before their memory write
+  // returns. Coalesce newer same-line updates in the active line TBE.
+  action(mergeBufferedWrite, "mbw",
+         desc="Merge a newer same-line compatibility write") {
+    peek(requestNetwork_in, RequestMsg) {
+      assert(in_msg.DataSize > 0);
+      assert(in_msg.WriteOffset >= 0);
+      tbe.DataBlk.copyPartial(in_msg.DataBlk,
+                              in_msg.WriteOffset,
+                              in_msg.DataSize);
+      tbe.WritePending := true;
+    }
+  }
+
+  action(queueBufferedWrite, "qbw",
+         desc="Flush the latest coalesced compatibility line") {
+    enqueue(memQueue_out, MemoryMsg, to_mem_ctrl_latency) {
+      out_msg.addr := address;
+      out_msg.Type := MemoryRequestType:MEMORY_WB;
+      out_msg.Sender := machineID;
+      out_msg.MessageSize := MessageSizeType:Writeback_Data;
+      out_msg.DataBlk := tbe.DataBlk;
+      // A complete line preserves disjoint byte ranges merged above.
+      out_msg.Len := 0;
+    }
+  }
+
+  action(clearBufferedWrite, "cbw",
+         desc="Mark the coalesced line write as in flight") {
+    tbe.WritePending := false;
+  }
+
+  action(sendBufferedData, "sbd",
+         desc="Serve a read from the newest buffered compatibility line") {
+    peek(requestNetwork_in, RequestMsg) {
+      enqueue(responseNetwork_out, ResponseMsg, directory_latency) {
+        out_msg.addr := address;
+        out_msg.Type := CoherenceResponseType:DATA;
+        out_msg.Sender := machineID;
+        out_msg.Destination.add(in_msg.Requestor);
+        out_msg.DataBlk := tbe.DataBlk;
+        out_msg.Dirty := false;
+        out_msg.MessageSize := MessageSizeType:Response_Data;
       }
     }
   }
@@ -333,6 +390,23 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     wakeAddress;
   }
 
+  transition(W, Write) {
+    mergeBufferedWrite;
+    popRequest;
+  }
+
+  transition(W, Read) {
+    sendBufferedData;
+    popRequest;
+  }
+
+  transition(W, MemoryAckMore) {
+    popMemory;
+    queueBufferedWrite;
+    clearBufferedWrite;
+    wakeAddress;
+  }
+
   transition(I, CommitData, C) {
     allocateCommitTBE;
     sendCollectAck;
@@ -358,7 +432,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     wakeAllAddress;
   }
 
-  transition({R, W, C, P, A}, {Read, Write, CommitData}) {
+  transition({R, C, P, A}, {Read, Write, CommitData}) {
     stallRequest;
   }
 
