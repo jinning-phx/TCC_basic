@@ -77,6 +77,8 @@ def extract(path, label):
             stats, ".m_tcc_commit_release_wait_cycles"),
         "network_waits": total_suffix(
             stats, ".m_tcc_network_waits"),
+        "commit_data_source_waits": total_suffix(
+            stats, ".m_tcc_commit_data_source_waits"),
         "commit_packet_bytes": total_suffix(
             stats, ".m_tcc_commit_packet_bytes"),
         "dir_initial_writes": initial_writes,

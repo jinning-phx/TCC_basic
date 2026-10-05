@@ -22,7 +22,8 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     I, AccessPermission:Read_Write,
        desc="Memory is authoritative; no cache owner exists";
     R, AccessPermission:Busy, desc="Waiting for a memory read";
-    W, AccessPermission:Busy, desc="Waiting for a write-through ack";
+    W, AccessPermission:Maybe_Stale,
+       desc="Write-through data is buffered while memory catches up";
     C, AccessPermission:Busy, desc="Complete TCC line collected privately";
     P, AccessPermission:Busy, desc="Published TCC line installing to memory";
     A, AccessPermission:Busy, desc="Installed TCC line awaiting release";
@@ -101,6 +102,12 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     } else {
       functionalMemoryRead(pkt);
     }
+  }
+
+  int functionalReadPriority() {
+    // Match Ruby's transient-data convention: network/message copies are
+    // searched first, then the directory W TBE supplies the newest line.
+    return 30;
   }
 
   int functionalWrite(Addr addr, Packet *pkt) {
@@ -420,6 +427,10 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     queueBufferedWrite;
     clearBufferedWrite;
     wakeAddress;
+  }
+
+  transition(W, CommitData) {
+    stallRequest;
   }
 
   transition(I, CommitData, C) {

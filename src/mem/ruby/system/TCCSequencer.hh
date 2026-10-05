@@ -108,7 +108,7 @@ class TCCSequencer : public Sequencer
     void validateTransactionState(const char *where) const;
     void recordTerminalEvent();
     void clearTransaction();
-    DataBlock buildCommitLine(Addr line) const;
+    bool buildCommitLine(Addr line, DataBlock &data) const;
     void injectCommitData(Addr line, uint64_t order, const DataBlock &data);
     void injectCommitLine(
         Addr line, uint64_t order, const NetDest &destinations);
@@ -226,6 +226,7 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_timestamp_wait_transactions;
     statistics::Scalar m_tcc_timestamp_max_wait_cycles;
     statistics::Scalar m_tcc_network_waits;
+    statistics::Scalar m_tcc_commit_data_source_waits;
     statistics::Scalar m_tcc_continuous_begins;
     statistics::Scalar m_tcc_conflict_backoff_events;
     statistics::Scalar m_tcc_conflict_backoff_cycles;

@@ -109,6 +109,8 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_timestamp_max_wait_cycles,
                "maximum cycles blocked by an older transaction timestamp"),
       ADD_STAT(m_tcc_network_waits, "commit packet transmission waits"),
+      ADD_STAT(m_tcc_commit_data_source_waits,
+               "commit attempts waiting for a readable Ruby baseline line"),
       ADD_STAT(m_tcc_continuous_begins,
                "automatic begins after continuous commits"),
       ADD_STAT(m_tcc_conflict_backoff_events,
@@ -967,8 +969,8 @@ TCCSequencer::tccNotifyCommitReady()
     }
 }
 
-DataBlock
-TCCSequencer::buildCommitLine(Addr line) const
+bool
+TCCSequencer::buildCommitLine(Addr line, DataBlock &data) const
 {
     const unsigned block_size = m_ruby_system->getBlockSizeBytes();
     std::vector<uint8_t> bytes(block_size);
@@ -976,8 +978,8 @@ TCCSequencer::buildCommitLine(Addr line) const
         line, block_size, 0, m_controller->getRequestorId());
     Packet pkt(req, MemCmd::ReadReq);
     pkt.dataStatic(bytes.data());
-    fatal_if(!m_ruby_system->functionalRead(&pkt),
-             "Unable to obtain committed TCC line %#x", line);
+    if (!m_ruby_system->functionalRead(&pkt))
+        return false;
 
     auto it = m_write_buffer.lower_bound(line);
     while (it != m_write_buffer.end() && it->first < line + block_size) {
@@ -985,9 +987,8 @@ TCCSequencer::buildCommitLine(Addr line) const
         ++it;
     }
 
-    DataBlock data(block_size);
     data.setData(bytes.data(), 0, block_size);
-    return data;
+    return true;
 }
 
 void
@@ -1178,13 +1179,23 @@ TCCSequencer::tmCommit()
             }
         }
 
+        std::vector<std::pair<Addr, DataBlock>> commit_lines;
+        commit_lines.reserve(m_write_lines.size());
+        for (Addr line : m_write_lines) {
+            DataBlock data(block_size);
+            if (!buildCommitLine(line, data)) {
+                ++m_tcc_commit_data_source_waits;
+                return false;
+            }
+            commit_lines.emplace_back(line, data);
+        }
+
         m_commit_data_order = m_ruby_system->tccCommitSequence() + 1;
         m_commit_data_acks_pending = m_write_lines.size();
         m_commit_data_sent = true;
         if (m_commit_data_acks_pending)
             m_commit_data_wait_start_tick = curTick();
-        for (Addr line : m_write_lines) {
-            const DataBlock data = buildCommitLine(line);
+        for (const auto &[line, data] : commit_lines) {
             injectCommitData(line, m_commit_data_order, data);
             ++m_tcc_commit_data_messages;
             m_tcc_commit_data_bytes += block_size;
