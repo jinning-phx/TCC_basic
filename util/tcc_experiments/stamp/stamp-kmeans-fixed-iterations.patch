@@ -1,0 +1,113 @@
+--- a/kmeans/kmeans.c
++++ b/kmeans/kmeans.c
+@@ -129,6 +129,7 @@
+         "       -n min_clusters: minimum number of clusters allowed\n"
+         "       -z             : don't zscore transform data\n"
+         "       -t threshold   : threshold value\n"
++        "       -r iterations  : fixed iterations (0 uses convergence)\n"
+         "       -p nproc       : number of threads\n";
+     fprintf(stderr, help, argv0);
+     exit(-1);
+@@ -159,6 +160,7 @@
+     int     nloops;
+     int     len;
+     int     nthreads;
++    int     fixed_iterations = 0;
+     float   threshold = 0.001;
+     int     opt;
+
+@@ -167,7 +169,7 @@
+     line = (char*)malloc(MAX_LINE_LENGTH); /* reserve memory line */
+
+     nthreads = 1;
+-    while ((opt = getopt(argc,(char**)argv,"p:i:m:n:t:bz")) != EOF) {
++    while ((opt = getopt(argc,(char**)argv,"p:i:m:n:t:r:bz")) != EOF) {
+         switch (opt) {
+             case 'i': filename = optarg;
+                       break;
+@@ -175,6 +177,8 @@
+                       break;
+             case 't': threshold = atof(optarg);
+                       break;
++            case 'r': fixed_iterations = atoi(optarg);
++                      break;
+             case 'm': max_nclusters = atoi(optarg);
+                       break;
+             case 'n': min_nclusters = atoi(optarg);
+@@ -194,6 +198,10 @@
+         usage((char*)argv[0]);
+     }
+
++    if (fixed_iterations < 0) {
++        usage((char*)argv[0]);
++    }
++
+     if (max_nclusters < min_nclusters) {
+         fprintf(stderr, "Error: max_clusters must be >= min_clusters\n");
+         usage((char*)argv[0]);
+@@ -302,6 +310,7 @@
+                      min_nclusters,        /* pre-define range from min to max */
+                      max_nclusters,
+                      threshold,
++                     fixed_iterations,
+                      &best_nclusters,      /* return: number between min and max */
+                      &cluster_centres,     /* return: [best_nclusters][numAttributes] */
+                      cluster_assign);      /* return: [numObjects] cluster id for each object */
+--- a/kmeans/cluster.h
++++ b/kmeans/cluster.h
+@@ -82,6 +82,7 @@
+     int      min_nclusters,        /* testing k range from min to max */
+     int      max_nclusters,
+     float    threshold,            /* in:   */
++    int      fixed_iterations,     /* 0: convergence; >0: fixed work */
+     int*     best_nclusters,       /* out: number between min and max */
+     float*** cluster_centres,      /* out: [best_nclusters][numAttributes] */
+     int*     cluster_assign       /* out: [numObjects] */
+--- a/kmeans/cluster.c
++++ b/kmeans/cluster.c
+@@ -177,6 +177,7 @@
+     int      min_nclusters,        /* testing k range from min to max */
+     int      max_nclusters,
+     float    threshold,            /* in:   */
++    int      fixed_iterations,     /* 0: convergence; >0: fixed work */
+     int*     best_nclusters,       /* out: number between min and max */
+     float*** cluster_centres,      /* out: [best_nclusters][numAttributes] */
+     int*     cluster_assign        /* out: [numObjects] */
+@@ -213,6 +214,7 @@
+                                           numObjects,
+                                           nclusters,
+                                           threshold,
++                                          fixed_iterations,
+                                           membership,
+                                           randomPtr);
+
+--- a/kmeans/normal.h
++++ b/kmeans/normal.h
+@@ -86,6 +86,7 @@
+              int       npoints,
+              int       nclusters,
+              float     threshold,
++             int       fixed_iterations,
+              int*      membership,
+              random_t* randomPtr); /* out: [npoints] */
+
+--- a/kmeans/normal.c
++++ b/kmeans/normal.c
+@@ -207,6 +207,7 @@
+              int       npoints,
+              int       nclusters,
+              float     threshold,
++             int       fixed_iterations,
+              int*      membership,
+              random_t* randomPtr) /* out: [npoints] */
+ {
+@@ -306,6 +307,8 @@
+
+         delta /= npoints;
+
+-    } while ((delta > threshold) && (loop++ < 500));
++    } while ((fixed_iterations > 0)
++             ? (iterations < fixed_iterations)
++             : ((delta > threshold) && (loop++ < 500)));
+
+     GOTO_REAL();

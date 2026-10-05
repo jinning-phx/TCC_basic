@@ -14,6 +14,8 @@ Apply the port from the extracted STAMP root:
 git apply /path/to/gem5/util/tcc_experiments/stamp/stamp-gold-gem5-tcc.patch
 git apply \
   /path/to/gem5/util/tcc_experiments/stamp/stamp-kmeans-iteration-reporting.patch
+git apply \
+  /path/to/gem5/util/tcc_experiments/stamp/stamp-kmeans-fixed-iterations.patch
 make -C kmeans -f Makefile.tcc -j
 make -C ssca2 -f Makefile.tcc -j
 ```
@@ -38,6 +40,18 @@ The summarizer records it as `kmeans_iterations`. Do not attribute a simTicks
 difference to the arbiter when the compared runs completed different numbers
 of Kmeans iterations; use a fixed-work experiment or compare equal-iteration
 runs.
+
+For an arbiter comparison with identical algorithmic work, set a positive
+iteration count and use a new result directory:
+
+```sh
+FIXED_ITERATIONS=3 \
+STAMP_ROOT=/path/to/stamp-gold-master \
+OUT_ROOT=/path/to/fixed-results \
+util/tcc_experiments/stamp/run_kmeans_matrix.sh
+```
+
+`FIXED_ITERATIONS=0` keeps the original convergence-controlled behavior.
 
 The STAMP kmeans output is floating-point and scheduling dependent. Exact output
 hashes are diagnostic only; correctness requires normal completion and, for
