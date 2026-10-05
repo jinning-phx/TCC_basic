@@ -60,13 +60,38 @@ reference.
 
 ## SSCA2 port status
 
-`ssca2/Makefile.tcc` is included in the patch. The following Basic TCC smoke
-configuration was reproduced with 1 and 2 cores:
+`ssca2/Makefile.tcc` is included in the patch. Build it before running the
+matrix:
+
+```sh
+make -C /path/to/stamp-gold-master/ssca2 -f Makefile.tcc -B -j
+```
+
+Run the Basic/FIFO/Timestamp matrix with:
+
+```sh
+STAMP_ROOT=/path/to/stamp-gold-master \
+OUT_ROOT=/path/to/ssca2-results \
+util/tcc_experiments/stamp/run_ssca2_matrix.sh
+```
+
+The default input is the simulated-run configuration recommended by STAMP:
 
 ```sh
 --options="-s13 -i1.0 -u1.0 -l3 -p3 -t<cores>"
 ```
 
-Both runs completed Kernel 1. The 1-core run recorded 47,257 commits and zero
-aborts; the 2-core run recorded 47,259 commits and 14 aborts. This establishes
-initial executable integration, not yet the full 4/8/16-core arbiter matrix.
+Do not reduce the scale below 13 for this source tree: `-s10` reproducibly
+corrupts the allocator in both the native sequential build and gem5, so it is
+not a valid TCC smoke test.
+
+The runner writes both `simulator.exit.status` and `validation.status`. A point
+passes only when gem5 exits normally, Kernel 1 and the whole application print
+their completion markers, the log contains no assertion/fatal/panic marker,
+and at least one transaction commits. This avoids treating gem5's normal exit
+after an application abort as a successful benchmark run.
+
+An initial Basic TCC smoke run with 2 cores and scale 13 completed Kernel 1,
+recorded 47,259 commits, 8 aborts, and an abort rate of 0.0169%. Abort counts
+are scheduling-sensitive, so correctness is based on application completion
+and graph/output invariants rather than an exact abort count.
