@@ -12,6 +12,8 @@ Apply the port from the extracted STAMP root:
 
 ```sh
 git apply /path/to/gem5/util/tcc_experiments/stamp/stamp-gold-gem5-tcc.patch
+git apply \
+  /path/to/gem5/util/tcc_experiments/stamp/stamp-kmeans-iteration-reporting.patch
 make -C kmeans -f Makefile.tcc -j
 make -C ssca2 -f Makefile.tcc -j
 ```
@@ -29,6 +31,13 @@ util/tcc_experiments/stamp/run_kmeans_matrix.sh
 The matrix is low/high input x 4/8/16 cores x Basic/FIFO/Timestamp. Runs are
 sequential to avoid host contention. Existing successful points are skipped.
 Use `TIMEOUT=12m` to change the per-point limit.
+
+The iteration-reporting patch adds a post-simulation
+`KMEANS_ITERATIONS: <count>` line without changing transaction boundaries.
+The summarizer records it as `kmeans_iterations`. Do not attribute a simTicks
+difference to the arbiter when the compared runs completed different numbers
+of Kmeans iterations; use a fixed-work experiment or compare equal-iteration
+runs.
 
 The STAMP kmeans output is floating-point and scheduling dependent. Exact output
 hashes are diagnostic only; correctness requires normal completion and, for
