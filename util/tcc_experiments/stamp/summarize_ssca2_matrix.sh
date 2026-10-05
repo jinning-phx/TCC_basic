@@ -22,7 +22,7 @@ for scale in ${SCALES:-13}; do
           $1~/m_tm_aborts$/{a+=$2}
           $1~/m_tm_commit_wait_cycles$/{w+=$2}
           $1~/m_tm_max_commit_wait_cycles$/{if($2>wm)wm=$2}
-          $1~/m_tm_commit_retries$/{r+=$2}
+          $1~/m_tcc_commit_retries$/{r+=$2}
           $1~/m_tcc_timestamp_wait_cycles$/{tw+=$2}
           $1~/m_tcc_timestamp_wait_transactions$/{tt+=$2}
           $1~/m_tcc_timestamp_max_wait_cycles$/{if($2>twm)twm=$2}
