@@ -1,243 +1,341 @@
 # TCC Conformance Specification
 
-Status: project verification contract
-Scope: gem5 v25 Ruby TCC implementation
-Normative words: MUST, MUST NOT, SHOULD, MAY follow RFC-style meanings.
+Implementation baseline audited: `c190f9d` (`tcc-v25-migration`). Exact
+release-barrier linearization trace and executable checks: `a5a6664`.
 
-## 1. Purpose and claim boundary
+Status: project verification contract. Normative words MUST, MUST NOT, SHOULD,
+and MAY follow RFC-style meanings.
 
-This document defines what this project means by "conforms to basic TCC".
-Conformance is semantic, not source-code or cycle-for-cycle identity with one
-illustrative implementation in the TCC papers.
+## 1. Claim and scope
 
-A commit-arbitration policy (Basic, FIFO, Timestamp, or a later bounded policy)
-is a permitted refinement only if it preserves every mandatory invariant below.
-Performance, fairness, and timing predictability are separate claims and require
-separate evidence.
+The implementation claim is semantic refinement, not cycle-for-cycle identity
+with the authors' unpublished simulator or a unique hardware implementation.
+The TCC papers specify observable transaction semantics and explicitly leave
+several hardware choices open.
 
-The following are not implied by basic functional conformance:
+Within the supported scope, the current model claims:
 
-- a finite worst-case transaction response time;
-- fairness or starvation freedom;
-- cycle accuracy relative to an RTL implementation;
-- support for nested transactions, arbitrary interrupts, I/O, or atomic/locked
-  operations inside a transaction;
-- equality with a conventional MESI/PMSI protocol.
+> Explicit transactions executed by `TimingSimpleCPU` in gem5 SE mode use
+> private speculative writes, a unique global publication order, remote
+> read-after-write conflict detection, rollback, and retry. Every successful
+> execution must be explainable by a legal transaction commit order.
 
-## 2. Abstract machine
+Supported proof scope:
 
-Global state:
+- explicit flat transactions delimited by gem5 TCC pseudo-instructions;
+- `TimingSimpleCPU`, syscall-emulation mode, CPU memory accesses;
+- the independent Ruby `TCC`/`TCC_OPT` protocols;
+- Basic, FIFO, and single-age-timestamp commit selection;
+- finite read/write-set serialization policy used by this implementation.
+
+Excluded from the conformance claim:
+
+- nested transactions;
+- transaction-contained locked/atomic accesses;
+- rollback of exceptions, interrupts, syscalls, I/O, DMA, or device effects;
+- `MiscRegClass` state and Full-System execution;
+- arbitrary mixing of nontransactional observers with an active transaction;
+- a machine-checked unbounded refinement proof for the C++ and SLICC source;
+- a formal finite worst-case latency bound.
+
+## 2. Primary sources and locator convention
+
+`PDF p.N` is the one-based page in the archived PDF, so the evidence can be
+located even when publisher page numbering is absent from a scan.
+
+1. L. Hammond et al., "Transactional Memory Coherence and Consistency," in
+   *Proceedings of the 31st Annual International Symposium on Computer
+   Architecture (ISCA)*, 2004. Cited below as **ISCA'04**.
+2. L. Hammond et al., "Programming with Transactional Coherence and
+   Consistency (TCC)," in *Proceedings of the 11th International Conference on
+   Architectural Support for Programming Languages and Operating Systems
+   (ASPLOS XI)*, 2004. Cited below as **ASPLOS'04**.
+3. L. Hammond et al., "Transactional Coherence and Consistency: Simplifying
+   Parallel Hardware and Software," *IEEE Micro*, vol. 24, no. 6, 2004. Cited
+   below as **MICRO'04**.
+
+The ISCA paper defines the hardware model. The ASPLOS paper defines the
+programming interface and ordered/partially ordered/unordered transactions.
+The MICRO article is corroborating exposition, not a separate normative model.
+
+## 3. Abstract machine and refinement boundary
+
+Global abstract state:
 
 - committed memory `M`;
-- a total order of successful commits `CO`;
-- at most one commit-publication owner `owner`.
+- a total order `CO` of successful transaction publications;
+- at most one publication owner `owner`.
 
-Per logical core `i`:
+Per-core abstract state:
 
-- state `S_i in {Idle, Executing, CommitWait, Publishing, Aborting}`;
-- read set `RS_i`, including the committed version observed for each line;
-- byte-addressed speculative write map `WS_i`;
-- transaction identifier/timestamp;
-- architectural checkpoint and restart location;
-- optional arbitration metadata.
+- `Idle`, `Executing`, `CommitWait`, `Collecting`, `Installing`, `Releasing`,
+  or `Aborting`;
+- read set and observed committed version for each tracked line;
+- private byte-addressed write set;
+- transaction identity/age and optional scheduling metadata;
+- checkpoint and restart location.
 
-Abstract events are `BEGIN`, `LOAD`, `STORE`, `COMMIT_REQUEST`,
-`COMMIT_PUBLISH`, `COMMIT_END`, `ABORT`, and `RETRY`.
+The required abstract events are `BEGIN`, `LOAD`, `STORE`, `COMMIT_REQUEST`,
+`COLLECT`, `PUBLISH`, `COMMIT_LINEARIZE`, `COMMIT_END`, `ABORT`, and `RETRY`.
+Transport ACKs refine the three commit phases but do not independently modify
+the abstract commit order. The concrete trace emits `COMMIT_LINEARIZE` exactly
+when the release barrier opens; Section 7.5 defines that refinement point.
 
-## 3. Mandatory functional invariants
+## 4. Mandatory observable semantics
 
-### INV-01: private speculative writes
+| ID | Semantic obligation | Paper evidence | Current refinement anchor |
+|---|---|---|---|
+| SEM-01 | Program execution is divided into transactions that execute speculatively and complete as atomic units. | ISCA'04 Sec. 2, PDF pp. 2-3; ASPLOS'04 Sec. 2, PDF p. 2. | `TCCSequencer::tmBegin`, `TCCSequencer::tmCommit`, and the pseudo-instruction CPU callbacks. |
+| SEM-02 | Transaction stores remain local/private until commit. | ISCA'04 Sec. 2 and abstract, PDF pp. 1-2; ASPLOS'04 abstract and Sec. 2, PDF pp. 1-2. | Byte-addressed `m_write_buffer`, `m_write_lines`, and transactional store completion without an ordinary shared write. |
+| SEM-03 | Commit permission is arbitrated system-wide; only the permitted transaction publishes. | ISCA'04 Sec. 2 and Sec. 2.2, PDF pp. 2 and 4; ASPLOS'04 Sec. 2, PDF p. 2. | `RubySystem::tccAcquireCommit`, `m_tcc_commit_owner`, and `tccReleaseCommit`. |
+| SEM-04 | All final writes of one transaction become visible with one atomic transaction-level effect. | ISCA'04 abstract and Sec. 2, PDF pp. 1-2; ASPLOS'04 Sec. 2, PDF p. 2. | Token-held `collect -> publish/install -> release` protocol; Directory states `C/P/A` keep data busy/private until atomic release. |
+| SEM-05 | Successful commits define the global memory order at transaction granularity. A transaction that commits earlier appears before the memory references of a transaction that commits later. | ISCA'04 "Consistency," Sec. 2, PDF p. 2; ASPLOS'04 "Consistency," Sec. 2, PDF p. 2. | Monotonic commit sequence in `RubySystem`; `m_commit_data_order` labels every line and acknowledgement of one commit. |
+| SEM-06 | A transaction that read data subsequently written by an earlier committer must not commit with the stale read; it rolls back/restarts. | ISCA'04 Sec. 2, PDF pp. 2-3; ASPLOS'04 Sec. 2, PDF pp. 2-3. | `rememberReadVersion`, commit-time version validation, remote commit/read-set intersection, doomed transaction abort, and restart callback. |
+| SEM-07 | Rollback discards speculative writes and restores enough processor state to re-execute the transaction. | ISCA'04 Sec. 2.2, PDF p. 4; MICRO'04 hardware overview, PDF pp. 2-3. | `TCCSequencer::tmAbort`, transaction cleanup, and `TmRegisterCheckpoint` PC/general-register restore. |
+| SEM-08 | A commit informs other processors of the complete write set so that they can maintain coherence and detect stale reads. | ISCA'04 Sec. 2, PDF pp. 2-3; ASPLOS'04 Sec. 2, PDF pp. 2-3. | `TCC_COMMIT_DATA`, `TCC_COMMIT`, L1 publish acknowledgement, line invalidation, and conflict observation. |
+| SEM-09 | WAW order follows commit order; WAR does not require rollback of the earlier reader merely because a later transaction writes the line. | ISCA'04 Sec. 2, PDF p. 3; ASPLOS'04 Sec. 2, PDF p. 3. | Unique publication order plus read-version validation; later published data overwrites earlier committed bytes. |
+| SEM-10 | Finite speculative state must have a correct overflow policy even when performance degrades. | ISCA'04 Secs. 2.2 and 4.2, PDF pp. 4 and 6; ASPLOS'04 Sec. 3, PDF p. 3. | `readWouldOverflow`, `writeWouldOverflow`, token acquisition, and serialized overflow execution. |
 
-Until `COMMIT_PUBLISH`, a transaction's stores MUST NOT alter committed memory
-or become readable by another core.
+### 4.1 Project invariant identifiers
 
-### INV-02: read-own-write
+The existing traceability and test reports use the following stable invariant
+IDs. They are concrete verification obligations derived from SEM-01--SEM-10.
 
-A transactional load MUST return the newest overlapping bytes from its own
-write set and committed values for bytes not covered by that write set.
+| ID | Required invariant |
+|---|---|
+| INV-01 | Until publication, speculative stores MUST NOT alter committed memory or become readable by another core. |
+| INV-02 | A transactional load MUST overlay the newest bytes from its own write set on the committed baseline. |
+| INV-03 | Repeated stores to one byte MUST expose only the last program-order value. |
+| INV-04 | No successful observer may use a state containing only a strict subset of one transaction's published write set. |
+| INV-05 | At most one transaction owns publication; successful publications form one total order. |
+| INV-06 | A transaction with a stale read MUST NOT commit using that value. |
+| INV-07 | Abort MUST leave committed memory unchanged and remove private transaction state. |
+| INV-08 | Retry MUST resume at the defined restart point with every checkpointed architectural value restored. |
+| INV-09 | Successful transactions and their reads MUST admit an atomic replay in commit order. |
+| INV-10 | One dynamic transaction MUST have exactly one terminal result: commit or abort. |
 
-### INV-03: final-value coalescing
+## 5. Conflict contract
 
-Multiple stores by one transaction to the same byte MUST expose only the last
-program-order value when that transaction commits.
-
-### INV-04: atomic transaction publication
-
-No observer may commit based on a state containing only a strict subset of one
-transaction's published write set. A multi-line transaction has one logical
-serialization point even if its transport uses multiple messages.
-
-### INV-05: single global commit serialization
-
-Successful publications MUST admit one total order. At most one transaction may
-own the global publication resource at a time.
-
-### INV-06: stale-reader rejection
-
-If committed transaction `Tj` writes a line whose version was read by active
-transaction `Ti`, `Ti` MUST NOT subsequently commit using that stale read.
-It may be marked doomed eagerly or rejected by version validation at commit.
-
-### INV-07: abort isolation
-
-An aborted transaction MUST NOT change committed memory. Its speculative read,
-write, ownership, ordering, and waiting state MUST be removed.
-
-### INV-08: restart correctness
-
-After an abort, retry MUST begin at the defined transaction restart point with
-the required architectural state restored. This includes PC and all
-architectural registers promised by the CPU/checkpoint interface.
-
-### INV-09: serial-history equivalence
-
-Replaying successful transactions atomically in `CO` order from the initial
-memory MUST produce the same committed-memory result and explain every
-non-speculative value used by a committed transaction.
-
-### INV-10: terminal uniqueness
-
-One dynamic transaction instance MUST have no more than one terminal result:
-commit or abort, never both and never the same result twice.
-
-## 4. Conflict contract
-
-| Local active access | Remote committed access | Mandatory result |
+| Local active access | Earlier remote committed access | Mandatory result |
 |---|---|---|
-| R(A) | W(A) | local transaction cannot commit stale state; abort/doom |
-| R/W(A) | W(A) | same as RAW because A is in the local read set |
-| W(A), no prior read | W(A) | commit order determines the final value |
-| W(A) | R(A) | no rollback required solely by this pair |
-| R/W(A) | access to B | no conflict when cache lines are distinct |
+| `R(A)` | `W(A)` | Local transaction MUST NOT commit stale state; abort/doom. |
+| `R/W(A)` | `W(A)` | Same as RAW because `A` is in the local read set. |
+| `W(A)` with no prior read | `W(A)` | Commit order determines the final value; no rollback solely for WAW. |
+| `W(A)` | `R(A)` | No rollback required solely for WAR. |
+| Access to `A` | Access to distinct line `B` | No conflict is required. |
 
-Conflict granularity is the implementation's tracked line granularity. False
-conflicts are permitted for a conservative implementation; missed conflicts
-are not.
+The implementation may conservatively detect false conflicts at its tracking
+granularity. It MUST NOT miss a true conflict within that granularity.
 
-## 5. Permitted implementation refinements
+## 6. Paper-permitted implementation choices
 
-The following may vary without changing functional TCC conformance:
+These choices are not part of Basic-TCC semantic equivalence. They may affect
+performance, fairness, and predictability, but a choice is conforming if it
+preserves every obligation in Section 4.
 
-- Basic, FIFO, round-robin, Timestamp, or bounded-bypass arbitration;
-- centralized token versus an equivalent distributed owner protocol;
-- write-buffer organization and read-set representation;
-- eager conflict notification versus lazy commit-time validation;
-- commit-packet encoding, segmentation, and network topology;
-- cache capacity, associativity, and line size;
-- deterministic backoff and selective broadcast.
+| CHOICE ID | Paper-permitted choice | Paper evidence | Project choice |
+|---|---|---|---|
+| CH-01 | Centralized arbiter or distributed commit-permission algorithm. | ISCA'04 Sec. 2.2, PDF p. 4. | Central state in `RubySystem`. |
+| CH-02 | Arbitration tie-break/order, provided publication remains exclusive and program-required order is respected. | ISCA'04 Secs. 2 and 2.1, PDF pp. 2-3; ASPLOS'04 Secs. 2-3, PDF pp. 2-4. | Basic arrival/event order, FIFO queue, or oldest age timestamp. |
+| CH-03 | Broadcast bus or network and an unordered fabric, provided stores from different commits are not reordered or overlapped. | ISCA'04 Sec. 2, PDF p. 2 and Fig. 1. | Ruby message buffers/network plus a global token across all phases. |
+| CH-04 | Address-only commit invalidation or address+data update. | ISCA'04 Sec. 2, PDF p. 3; MICRO'04 hardware overview, PDF pp. 2-3. | Full-line collection at Directory, publication/invalidation at L1, installation through Ruby memory. |
+| CH-05 | One read bit per line or finer word/byte read tracking. | ISCA'04 Sec. 2.2, PDF p. 4. | Read versions tracked at cache-line granularity. |
+| CH-06 | Modified state inside cache or in a separate write/address buffer. | ISCA'04 Sec. 2.2, PDF pp. 4-5. | Separate byte-addressed private write buffer outside Ruby cache-line replacement. |
+| CH-07 | Hardware shadow-register checkpoint or a software-assisted checkpoint. | ISCA'04 Sec. 2.2, PDF p. 4. | gem5 CPU callback saves PC and supported architectural register classes. |
+| CH-08 | Ordered, partially ordered, or unordered transaction commit constraints. | ISCA'04 Sec. 2.1, PDF pp. 3-4; ASPLOS'04 Sec. 3, PDF pp. 3-5. | Flat transactions by default; limited ordered interface exists. General phase/sequence graphs are not claimed. |
+| CH-09 | Overflow may split at legal boundaries or serialize while holding commit permission through an indivisible region. | ISCA'04 Sec. 4.2, PDF p. 6; ASPLOS'04 Sec. 3, PDF p. 3. | Serialize on capacity overflow; do not silently split the explicit transaction. |
 
-Each refinement must still satisfy INV-01 through INV-10. Fairness and bounded
-latency must be stated and tested separately.
+### 6.1 Arbitration-specific obligations
 
-## 6. Arbitration-specific obligations
+Basic, FIFO, and Timestamp are legal scheduling refinements only if they
+preserve all mandatory safety obligations.
 
-### Basic
+- **Basic** MUST preserve exclusive publication. No fairness or finite
+  starvation-free WCL is claimed from safety alone.
+- **FIFO** MUST enqueue a requester at most once, grant only the queue head,
+  remove canceled requests, and wake the next eligible head. Under the explicit
+  assumptions that every core has at most one outstanding request, publication
+  ownership is bounded by `H`, and inter-service delay is bounded by `P`, its
+  candidate bound is `WCL <= (N - 1) * (H + P) + H`.
+- **Timestamp** MUST define allocation, ties, retry age, and which older states
+  block a younger ready transaction. If a non-ready older transaction can block
+  indefinitely, no readiness-independent finite WCL follows.
 
-Basic must preserve exclusive publication. Unless its selection and wake-up
-rules provide fairness, no finite starvation-free WCL is claimed.
+These are timing/scheduling obligations, not alternative definitions of TCC
+transaction correctness.
 
-### FIFO
+### 6.2 Capacity, replacement, and exceptional behavior
 
-FIFO must enqueue each outstanding requester at most once, grant only the queue
-head, remove canceled requests, and eventually wake the next eligible head.
-Under the stated assumptions, its bound may be checked against
+Below-capacity, exactly-capacity, and overflow behavior MUST be defined for
+every finite resource. Replacement MUST NOT discard the only speculative value
+or conflict metadata. The project's private write map is outside cache
+replacement; read versions remain in sequencer state. The current overflow
+policy serializes rather than silently splitting an explicit transaction.
 
-```
-WCL <= (N - 1) * (H + P) + H
-```
+Locked/atomic operations inside a transaction are rejected. Nested
+transactions and rollback of interrupt, exception, syscall, I/O, DMA, device,
+or `MiscRegClass` effects are outside the current claim and MUST NOT be implied
+by passing user-mode tests.
 
-where each core has at most one outstanding request, `H` bounds publication
-ownership, and `P` bounds the gap between services.
+## 7. Concrete transaction refinement
 
-### Timestamp
+### 7.1 Begin and execute
 
-Timestamp must define timestamp allocation, tie-breaking, retry behavior, and
-which states block younger transactions. If an older non-ready transaction can
-block a ready younger transaction, no readiness-independent finite WCL is
-claimed. Timestamp order is a scheduling property, not a basic TCC correctness
-requirement.
+`tmBegin` creates the private transaction state and CPU checkpoint. Loads read
+committed Ruby state with byte overlays from the local write buffer. Stores only
+update the private byte map and written-line set. Therefore a transactional
+store has no shared-memory linearization point.
 
-## 7. Capacity, replacement, and exceptional behavior
+### 7.2 Commit admission and validation
 
-Every finite resource must define behavior at below-capacity, exactly-capacity,
-and overflow points. Legal choices include abort or serialized overflow
-handling, but speculative data must never leak.
+`tmCommit` marks the transaction commit-ready and requests the unique global
+token. Basic, FIFO, and Timestamp select among requesters differently, but only
+the selected owner can continue. The owner validates captured read versions
+before any commit data enters the collection phase. Validation failure aborts
+and releases the token.
 
-Cache replacement must not silently lose the only speculative copy or its
-conflict metadata.
+### 7.3 Collect
 
-Current project restrictions that require explicit validation or documentation:
+For each written line the owner constructs the final complete line from the
+committed baseline plus speculative byte overlays and sends `TCC_COMMIT_DATA`.
+The Directory stores it in private state `C` and returns a collect ACK. Reads,
+writes, and competing commit-data requests to the busy line stall. Collection
+is not a visibility point.
 
-- locked/atomic operations inside a basic TCC transaction are rejected;
-- nested transactions are not claimed;
-- interrupt, exception, syscall, and I/O semantics are not yet claimed as fully
-  conformant;
-- register/PC checkpoint restoration requires CPU-side evidence in addition to
-  Ruby-side cleanup.
+### 7.4 Publish/install
 
-## 8. Timing decomposition
+After every collect ACK, the owner sends `TCC_COMMIT`. L1 controllers observe
+the written line, invalidate committed copies, check active read sets, and ACK.
+The Directory installs the collected line through Ruby memory and enters state
+`A`. Requests to `A` remain stalled. The token remains owned across every line,
+so two transaction publications cannot overlap.
 
-Functional conformance and predictability are distinct. Commit delay should be
-measured with mutually exclusive residence states:
+### 7.5 Release and linearization
 
-```
-L_commit =
-    L_arbiter +
-    L_timestamp +
-    L_publish +
-    L_network +
-    L_remote_check +
-    L_completion
-```
+Only after all L1 publish ACKs and all Directory install ACKs does the owner
+open the release barrier and send `TCC_RELEASE` for every line. Release changes
+each Directory line from the installed-but-busy state to the ordinary state and
+wakes stalled requests. The transaction completes and the token is released
+only after all release ACKs.
 
-For each component record count, total cycles, and maximum cycles. Validate that
-the decomposition equals total commit delay within an explicitly documented
-measurement tolerance.
+The abstract linearization point is **opening the release barrier**:
+all new line values are installed and all affected L1s have acknowledged the
+publication before any blocked request can return a new value. Individual
+release messages may arrive at different ticks, but a not-yet-released line
+remains busy rather than returning an old value. `COMMIT_END` occurs later and
+is a completion marker, not the visibility point. `TCCSequencer` now emits a
+monotonically ordered `COMMIT_LINEARIZE` record immediately before injecting
+the release messages. The projector preserves this event, and the independent
+checker updates abstract committed memory at this event rather than at
+`COMMIT_END`. The individual data messages are concrete refinement steps, not
+independent abstract commits.
 
-## 9. Verification obligations
+### 7.6 Conflict and rollback
 
-TCC conformance requires converging evidence:
+An active non-owner transaction whose read set intersects a published remote
+write set becomes doomed and must abort/retry before successful commit. Once an
+owner begins private collection, the implementation forbids aborting that owner.
+This is safe only under the invariant that validation precedes collection and
+no second committer can publish while the owner holds the token.
 
-1. online invariants and legal-state assertions;
-2. directed microbenchmarks covering every mandatory state/transition;
-3. an independent, small transaction-history checker;
-4. randomized transactional stress with reproducible seeds;
-5. application completion plus reference-output validation;
-6. timing-bound tests for any predictability claim;
-7. negative/fault-injection tests demonstrating that the checkers detect
-   dirty reads, partial publication, missed aborts, and stale commits.
-
-Passing applications alone is insufficient. Source code alone is also
-insufficient.
-
-## 10. Evidence status
+## 8. Proof obligations and current evidence
 
 Status meanings:
 
-- **Implemented**: code path is present and connected.
-- **Directed PASS**: a focused current test has passed.
-- **Historical result**: result files/reports exist but were not rerun for this
-  document.
-- **Partial**: some paths or assertions exist; full obligation is unmet.
-- **Unverified**: no sufficient current evidence.
+- **Enforced**: executable assertion/state guard exists in current code.
+- **Bounded evidence**: directed/random executions exercise the property.
+- **Bounded proof**: exhaustive abstract finite-state exploration exists.
+- **Open**: the stated proof obligation is not closed.
 
-The authoritative status table is
-[`TCC_TRACEABILITY.md`](TCC_TRACEABILITY.md). A row may only be upgraded when
-its command, output path, and expected result are recorded.
+| PO | Property | Enforcement/evidence | Status |
+|---|---|---|---|
+| PO-01 | Private writes do not modify committed state before publication. | Separate write buffer; visibility and buffered-store tests. | Enforced + bounded evidence. |
+| PO-02 | At most one global publisher exists. | Global owner assertion and contention tests. | Enforced + bounded evidence. |
+| PO-03 | Commit phases occur only in `collect -> publish -> release` order. | `validateTransactionState` rejects publish-before-collect and release-before-publish; ACK identity/order checks. | Enforced + bounded evidence. |
+| PO-04 | A stale reader cannot reach `COMMIT_END`. | Version validation, remote doom path, abstract trace checker. | Enforced + bounded evidence. |
+| PO-05 | Abort leaks no speculative bytes and produces exactly one terminal event. | Cleanup/terminal assertions and rollback tests. | Enforced + bounded evidence. |
+| PO-06 | Multi-line publication has one abstract effect for transactional observers. | `atomic_snapshot`, token-held phase barriers, and exact release-barrier `COMMIT_LINEARIZE` event. | Bounded evidence; exhaustive phase-aware two-line proof remains open. |
+| PO-07 | Every emitted concrete execution projects to a legal abstract serial history. | gem5 trace projector plus independent history checker; randomized Basic/FIFO/Timestamp matrix. | Bounded evidence using the exact release-barrier linearization point. |
+| PO-08 | Basic two-core single-address conflicts preserve invariants and terminate. | `model_check_basic_tcc.py`: 52 states, 70 transitions, 4 terminal states. | Bounded proof for that finite domain only. |
+| PO-09 | Finite capacity boundary preserves semantics. | 127/128/129-line directed tests and serialized overflow policy. | Bounded evidence. |
+| PO-10 | Checkpoint restores every architecturally relevant effect. | PC/general-register tests on TimingSimpleCPU. | Partial; exceptions, Misc registers, I/O, and other CPU models are open. |
+| PO-11 | Every reachable C++/SLICC transition refines an allowed abstract step. | Directory 8/8 observed; L1 transition classification exists. | Open: L1 dynamic coverage and phase-aware mapping are incomplete. |
+| PO-12 | FIFO/Timestamp preserve safety independently of their scheduling order. | Random trace matrix checks legal histories. | Bounded evidence; scheduler-inclusive bounded proof is open. |
 
-## 11. Normative source basis
+## 9. Timing decomposition
 
-The semantic contract is distilled from the project's TCC paper set:
+Functional conformance and predictability are distinct. The measured commit
+delay is decomposed into mutually interpretable residence costs:
 
-- Hammond et al., *Transactional Memory Coherence and Consistency*, ISCA 2004;
-- Hammond et al., *Programming with Transactional Coherence and Consistency*,
-  ASPLOS 2004;
-- Hammond et al., *Transactional Coherence and Consistency: Simplifying
-  Parallel Hardware and Software*, IEEE Micro 2004.
+```
+L_commit =
+    L_admission_and_arbiter +
+    L_mode_ordering +
+    L_modeled_packet_transfer +
+    L_collect +
+    L_publish_install +
+    L_release
+```
 
-The verification methodology follows the layered pattern used by Hassan et al.,
-*Predictable Cache Coherence for Multi-Core Real-Time Systems* (2017):
-protocol-focused random stress, crafted transition/state microbenchmarks,
-application completion/output checks, and validation of observed latency against
-the stated bound. This project adds transaction-history checking because TCC
-correctness is defined over transaction-level serialization and rollback.
+Current statistics include total and maximum commit wait, fixed-bin per-core
+wait distributions, timestamp HOL wait, collect wait, publish/install wait,
+release wait, packet bytes, retries, and network-wait events. Counts and cycles
+must not be added unless their intervals are verified mutually exclusive.
+Observed P95/P99/P99.9 and maxima are finite-trace results, not formal WCL.
+
+## 10. Verification methodology
+
+Conformance requires converging evidence:
+
+1. source-level traceability from every paper obligation to stable functions,
+   protocol actions, and states;
+2. online assertions for ownership, phase ordering, cleanup, and terminal-event
+   uniqueness;
+3. directed microbenchmarks covering allowed and forbidden outcomes;
+4. an independent finite abstract model and negative checker tests;
+5. concrete gem5 trace projection into the abstract event contract;
+6. randomized, reproducibly seeded transactional histories;
+7. transition coverage plus reachability classification;
+8. application completion and output oracles;
+9. separate timing-bound tests for every predictability claim.
+
+Passing applications alone is insufficient. Source inspection alone is also
+insufficient. A dynamic test proves only the observed executions; a bounded
+model check proves only its declared finite domain.
+
+## 11. What can and cannot be claimed now
+
+Defensible current statement:
+
+> Within the stated SE/TimingSimpleCPU scope, the current gem5 model has code
+> paths for the mandatory Basic-TCC safety semantics and the observed executions
+> conform to the executable semantic contract. The evidence consists of code
+> guards, directed tests, a finite one-address abstract model, exact
+> release-barrier concrete-to-abstract trace checking, and real applications.
+
+Not yet defensible:
+
+- all C++/SLICC executions have been machine-proved equivalent to the paper;
+- every Ruby transition has been observed or proved unreachable;
+- multi-line collect/publish/release has an exhaustive phase-aware proof;
+- interrupts, exceptions, syscalls, I/O, DMA, nesting, and every CPU model obey
+  the same rollback contract;
+- any current observed maximum is a formal WCL bound.
+
+## 12. Closure plan before further performance claims
+
+1. **Completed:** emit an explicit release-barrier/linearization event, consume
+   it in the concrete trace projector/checker, and cross-check terminal counts
+   against gem5 statistics.
+2. Extend the abstract model from one address to two lines and explicit
+   collect/publish/release states.
+3. Parameterize the phase-aware model with Basic, FIFO, and oldest-timestamp
+   arbitration; verify that all three preserve the same safety invariants.
+4. Extend the concrete trace with phase and ACK events and cross-check those
+   phase counts against gem5 statistics.
+5. Exercise or prove unreachable every L1 transition currently classified as
+   reachable-but-uncovered or defensive/unknown.
+6. Rerun directed semantics, randomized histories, transition coverage, and
+   STAMP output oracles at one repository commit.
+7. Freeze a conformance report containing commands, commit, configurations,
+   result paths, and explicit claim boundaries before resuming WCL experiments.

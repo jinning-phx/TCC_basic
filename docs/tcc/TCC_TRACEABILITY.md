@@ -9,18 +9,18 @@ names are the stable anchors.
 | INV-01 | Uncommitted writes remain private | `TCCSequencer::makeRequest`, `bufferStore`, `m_write_buffer` | `tcc_visibility.c`, `tcc_buffered_store_packet.c` | Directed PASS x3 2026-09-20 | overflow/replacement-path visibility tests |
 | INV-02 | Read-own-write and partial-byte overlay | `loadFullyBuffered`, `overlayBufferedBytes`, `tccPostDataAccess` | `tcc_partial_line.c`, `tcc_successive_partial_line.c` | Directed tests exist | current reproducible PASS record |
 | INV-03 | Repeated writes expose final bytes only | byte-keyed overwrite in `bufferStore` | `tcc_multiwrite_restore.c` | Directed test exists | explicit committed final-value assertion |
-| INV-04 | Multi-line publication is atomic | `tmCommit`, global commit token, write publication and commit-line injection | `tcc_atomic_snapshot.c`, `tcc_cross_dirty_line.c` | Partial | adversarial observer plus trace-level serialization check |
+| INV-04 | Multi-line publication is atomic at the architectural commit point | collect/publish ACK barrier in `TCCSequencer::tmCommit`; `COMMIT_LINEARIZE` emitted before release injection | `tcc_atomic_snapshot.c`, `tcc_cross_dirty_line.c`; randomized concrete trace projection/check | Partial: exact linearization point is now observable and checked (2026-10-06) | phase-aware adversarial observer proving no mixed snapshot across all line interleavings |
 | INV-05 | At most one publisher | `RubySystem::tccAcquireCommit`, `tccReleaseCommit`, `m_tcc_commit_owner` | `tcc_arbiter_contention.c`, `tcc_arbiter_pthread_v25.c` | Directed PASS 2026-09-19 | negative fault-injection test |
 | INV-06 | Stale readers cannot commit | versions captured by `rememberReadVersion`; validation in `TCCSequencer::tmCommit`; remote path dooms conflicts | `tcc_pthread_conflict.c`, `tcc_commit_ready_conflict.c` | Directed tests and application aborts | explicit stale-commit negative test |
 | INV-07 | Abort discards speculative state | `tmAbort`, `clearTransaction` | `tcc_multiwrite_restore.c`, overflow rollback tests | State cleanup assertion + directed PASS 2026-09-19 | unchanged-memory oracle and negative test |
 | INV-08 | Retry restores architectural state | `tmAbort`, `tmRestart`, pseudo-instruction CPU integration | restart phase tests | TimingSimpleCPU directed PASS x3 2026-09-20 | O3, exception, and interrupt coverage |
-| INV-09 | Successful history has a legal serial replay | commit sequence and line versions | final-value checks in selected microbenchmarks/apps | Offline checker unit PASS 2026-09-20 | connect gem5 trace emitter and validate real histories |
-| INV-10 | Exactly one terminal event per dynamic transaction | active-state guards in `tmCommit`/`tmAbort` | implicit in tests | Online assertion + directed PASS 2026-09-19 | negative duplicate-terminal test |
+| INV-09 | Successful history has a legal serial replay | monotonically ordered `COMMIT_LINEARIZE`; line versions | randomized transactional stress projected from gem5 `RubySequencer` logs and checked by `check_tcc_trace.py` | PASS for Basic seeds 1/7 and Basic/FIFO/Timestamp seed 1, 16 iterations/core (2026-10-06) | larger seeds/addresses/cores and a phase-aware two-line reference model |
+| INV-10 | Exactly one terminal event per dynamic transaction | active-state guards in `tmCommit`/`tmAbort`; checker rejects abort after linearization or duplicate terminal events | randomized concrete trace projection/check | PASS for the same short randomized matrix (2026-10-06) | negative duplicate-terminal fault injection |
 | CAP-01 | Capacity boundary is defined | `readWouldOverflow`, `writeWouldOverflow`, `acquireForOverflow` | capacity 127/128/129 and read-overflow tests | Directed tests exist | rerun and document exact policy |
 | REP-01 | Replacement cannot lose speculative state | private write map is outside cache; read versions retained | no complete focused evidence | Partial | forced eviction during active transaction |
-| ARB-B | Basic exclusive commit | `RubySystem::tccAcquireCommit` default branch | arbiter contention tests | Implemented | fairness is not claimed |
-| ARB-F | FIFO queue order | fair branch of `tccAcquireCommit` | Basic/FIFO application matrix | Functional runs pass | same-cycle request order oracle and cancellation test |
-| ARB-T | Oldest timestamp order | `tccAllocateTimestamp`, `tccTimestampCanCommit` | `tcc_timestamp_order.c` | Directed test plus Kmeans data | formal blocker-state contract and bounded-policy work |
+| ARB-B | Basic exclusive commit | `RubySystem::tccAcquireCommit` default branch | arbiter contention tests; short randomized trace | Implemented; semantic checker PASS | fairness is not claimed |
+| ARB-F | FIFO queue order | fair branch of `tccAcquireCommit` | Basic/FIFO application matrix; short randomized trace | Functional and semantic checker PASS | same-cycle request order oracle and cancellation test |
+| ARB-T | Oldest timestamp order | `tccAllocateTimestamp`, `tccTimestampCanCommit` | `tcc_timestamp_order.c`; short randomized trace | Directed and semantic checker PASS | formal blocker-state contract and bounded-policy work |
 | TIME-01 | Total/max commit wait | `finishCommitWait` statistics | Kmeans 18-point matrix | Measured | mutually exclusive child-state accounting |
 | TIME-02 | Timestamp head-of-line delay | `finishTimestampOrderWait` statistics | Kmeans high/16: max 3992 cycles | Measured | distinguish ready/non-ready blocker |
 | EXC-01 | Interrupt/exception/syscall behavior | not fully specified | none sufficient | Unverified | define policy then test |
@@ -47,5 +47,7 @@ Every PASS promoted into this table must include:
 1. COMPLETED 2026-09-19: online ownership, cleanup, and terminal-event assertions.
 2. COMPLETED 2026-09-19: current-binary minimum directed suite.
 3. COMPLETED 2026-09-20: dirty-read and TimingSimpleCPU register/PC oracles.
-4. COMPLETED 2026-09-20: six-event schema and unit-tested offline checker; gem5 emitter remains.
-5. Add reproducible randomized transactional stress.
+4. COMPLETED 2026-10-06: seven-event trace schema, including the exact release-barrier `COMMIT_LINEARIZE` point, plus unit-tested gem5 projection and offline serial-history checker.
+5. COMPLETED 2026-10-06: short randomized semantic stress for Basic, FIFO, and Timestamp arbitration.
+6. NEXT: add a phase-aware two-line reference model and forced interleavings for collect, publish ACK, linearize, and release.
+7. NEXT: close replacement/capacity and exception/interrupt policies, then expand random core/seed coverage.
