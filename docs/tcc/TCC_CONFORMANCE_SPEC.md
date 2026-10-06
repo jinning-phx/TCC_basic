@@ -2,6 +2,7 @@
 
 Implementation baseline audited: `c190f9d` (`tcc-v25-migration`). Exact
 release-barrier linearization trace and executable checks: `a5a6664`.
+Bounded two-line phased refinement model: `ac68149`.
 
 Status: project verification contract. Normative words MUST, MUST NOT, SHOULD,
 and MAY follow RFC-style meanings.
@@ -254,13 +255,13 @@ Status meanings:
 | PO-03 | Commit phases occur only in `collect -> publish -> release` order. | `validateTransactionState` rejects publish-before-collect and release-before-publish; ACK identity/order checks. | Enforced + bounded evidence. |
 | PO-04 | A stale reader cannot reach `COMMIT_END`. | Version validation, remote doom path, abstract trace checker. | Enforced + bounded evidence. |
 | PO-05 | Abort leaks no speculative bytes and produces exactly one terminal event. | Cleanup/terminal assertions and rollback tests. | Enforced + bounded evidence. |
-| PO-06 | Multi-line publication has one abstract effect for transactional observers. | `atomic_snapshot`, token-held phase barriers, and exact release-barrier `COMMIT_LINEARIZE` event. | Bounded evidence; exhaustive phase-aware two-line proof remains open. |
+| PO-06 | Multi-line publication has one abstract effect for transactional observers. | `atomic_snapshot`, token-held phase barriers, exact release-barrier `COMMIT_LINEARIZE`, and `model_check_tcc_phases.py`. | Bounded proof for two cores/two lines plus concrete bounded evidence; arbitrary-size proof remains open. |
 | PO-07 | Every emitted concrete execution projects to a legal abstract serial history. | gem5 trace projector plus independent history checker; randomized Basic/FIFO/Timestamp matrix. | Bounded evidence using the exact release-barrier linearization point. |
 | PO-08 | Basic two-core single-address conflicts preserve invariants and terminate. | `model_check_basic_tcc.py`: 52 states, 70 transitions, 4 terminal states. | Bounded proof for that finite domain only. |
 | PO-09 | Finite capacity boundary preserves semantics. | 127/128/129-line directed tests and serialized overflow policy. | Bounded evidence. |
 | PO-10 | Checkpoint restores every architecturally relevant effect. | PC/general-register tests on TimingSimpleCPU. | Partial; exceptions, Misc registers, I/O, and other CPU models are open. |
 | PO-11 | Every reachable C++/SLICC transition refines an allowed abstract step. | Directory 8/8 observed; L1 transition classification exists. | Open: L1 dynamic coverage and phase-aware mapping are incomplete. |
-| PO-12 | FIFO/Timestamp preserve safety independently of their scheduling order. | Random trace matrix checks legal histories. | Bounded evidence; scheduler-inclusive bounded proof is open. |
+| PO-12 | FIFO/Timestamp preserve safety independently of their scheduling order. | Random trace matrix plus the Basic/FIFO/Timestamp variants in `model_check_tcc_phases.py`. | Bounded proof for the declared two-core/two-line domain. |
 
 ## 9. Timing decomposition
 
@@ -317,7 +318,8 @@ Not yet defensible:
 
 - all C++/SLICC executions have been machine-proved equivalent to the paper;
 - every Ruby transition has been observed or proved unreachable;
-- multi-line collect/publish/release has an exhaustive phase-aware proof;
+- multi-line collect/publish/release is proved for arbitrary cores, lines, and
+  transactions rather than only the declared finite two-core/two-line domain;
 - interrupts, exceptions, syscalls, I/O, DMA, nesting, and every CPU model obey
   the same rollback contract;
 - any current observed maximum is a formal WCL bound.
@@ -327,10 +329,12 @@ Not yet defensible:
 1. **Completed:** emit an explicit release-barrier/linearization event, consume
    it in the concrete trace projector/checker, and cross-check terminal counts
    against gem5 statistics.
-2. Extend the abstract model from one address to two lines and explicit
-   collect/publish/release states.
-3. Parameterize the phase-aware model with Basic, FIFO, and oldest-timestamp
-   arbitration; verify that all three preserve the same safety invariants.
+2. **Completed:** extend the abstract model from one address to two lines and
+   explicit collect/publish/release states, including both per-line access and
+   message orders.
+3. **Completed:** parameterize the phase-aware model with Basic, FIFO, and
+   oldest-timestamp arbitration; all preserve the checked safety invariants in
+   the bounded domain.
 4. Extend the concrete trace with phase and ACK events and cross-check those
    phase counts against gem5 statistics.
 5. Exercise or prove unreachable every L1 transition currently classified as
