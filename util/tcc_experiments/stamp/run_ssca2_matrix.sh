@@ -8,9 +8,14 @@ TIMEOUT=${TIMEOUT:-20m}
 CORES=${CORES:-"4 8 16"}
 MODES=${MODES:-"basic fifo timestamp"}
 SCALE=${SCALE:-13}
+SEED=${SEED:-0}
 
 if [[ ! $SCALE =~ ^[0-9]+$ ]] || (( SCALE < 13 )); then
   echo "SCALE must be an integer >= 13; smaller inputs are not valid for this STAMP tree" >&2
+  exit 2
+fi
+if [[ ! $SEED =~ ^[0-9]+$ ]]; then
+  echo "SEED must be a non-negative integer" >&2
   exit 2
 fi
 
@@ -21,7 +26,11 @@ mkdir -p "$OUT_ROOT"
 failed=0
 for cores in $CORES; do
   for mode in $MODES; do
-    out="$OUT_ROOT/${mode}_p${cores}_s${SCALE}"
+    suffix="${mode}_p${cores}_s${SCALE}"
+    if (( SEED != 0 )); then
+      suffix="${suffix}_seed${SEED}"
+    fi
+    out="$OUT_ROOT/$suffix"
     if [[ -f $out/exit.status ]] && [[ $(<"$out/exit.status") == 0 ]] &&
        [[ -f $out/validation.status ]] && [[ $(<"$out/validation.status") == PASS ]]; then
       continue
@@ -39,8 +48,8 @@ for cores in $CORES; do
       *) echo "unsupported mode: $mode" >&2; exit 2 ;;
     esac
 
-    params="-s${SCALE} -i1.0 -u1.0 -l3 -p3 -t${cores}"
-    echo "START benchmark=ssca2 mode=$mode cores=$cores scale=$SCALE"
+    params="-s${SCALE} -r${SEED} -i1.0 -u1.0 -l3 -p3 -t${cores}"
+    echo "START benchmark=ssca2 mode=$mode cores=$cores scale=$SCALE seed=$SEED"
     printf '%q ' "$bin" -d "$out" "$CONFIG" --ruby \
       --cpu-type=TimingSimpleCPU --num-cpus="$cores" --cmd="$APP" \
       --options="$params" "${extra[@]}" >"$out/command.txt"
@@ -73,9 +82,11 @@ for cores in $CORES; do
       echo 1 >"$out/exit.status"
       failed=1
     fi
-    echo "END benchmark=ssca2 mode=$mode cores=$cores simulator_status=$simulator_status validation=$validation commits=$commits"
+    echo "END benchmark=ssca2 mode=$mode cores=$cores seed=$SEED simulator_status=$simulator_status validation=$validation commits=$commits"
   done
 done
 
-"$GEM5_ROOT/util/tcc_experiments/stamp/summarize_ssca2_matrix.sh" "$OUT_ROOT" || true
+SCALES=$SCALE SEEDS=$SEED CORES=$CORES MODES=$MODES \
+  "$GEM5_ROOT/util/tcc_experiments/stamp/summarize_ssca2_matrix.sh" \
+  "$OUT_ROOT" || true
 exit "$failed"

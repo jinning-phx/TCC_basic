@@ -1,0 +1,88 @@
+diff --git a/ssca2/genScalData.c b/ssca2/genScalData.c
+--- a/ssca2/genScalData.c
++++ b/ssca2/genScalData.c
+@@ -105,7 +105,7 @@ genScalData_seq (graphSDG* SDGdataPtr)
+ 
+     random_t* stream = random_alloc();
+     assert(stream);
+-    random_seed(stream, 0);
++    random_seed(stream, RANDOM_SEED);
+ 
+     ULONGINT_T* permV; /* the vars associated with the graph tuple */
+     permV = (ULONGINT_T*)malloc(TOT_VERTICES * sizeof(ULONGINT_T));
+@@ -778,7 +778,7 @@ genScalData (void* argPtr)
+ 
+     random_t* stream = PRANDOM_ALLOC();
+     assert(stream);
+-    PRANDOM_SEED(stream, myId);
++    PRANDOM_SEED(stream, RANDOM_SEED + (unsigned long)myId);
+ 
+     ULONGINT_T* permV; /* the vars associated with the graph tuple */
+ 
+diff --git a/ssca2/getUserParameters.c b/ssca2/getUserParameters.c
+--- a/ssca2/getUserParameters.c
++++ b/ssca2/getUserParameters.c
+@@ -79,5 +79,6 @@ displayUsage (const char* appName)
+     printf("    l <UINT>   Max path [l]ength               (%li)\n", SUBGR_EDGE_LENGTH);
+     printf("    p <UINT>   Max [p]arallel edges            (%li)\n", MAX_PARAL_EDGES);
++    printf("    r <UINT>   Graph random seed               (%lu)\n", RANDOM_SEED);
+     printf("    s <UINT>   Problem [s]cale                 (%li)\n", SCALE);
+     printf("    t <UINT>   Number of [t]hreads             (%li)\n", THREADS);
+     printf("    u <FLT>    Probability [u]nidirectional    (%f)\n",  PROB_UNIDIRECTIONAL);
+@@ -99,7 +100,7 @@ parseArgs (long argc, char* const argv[])
+ 
+     opterr = 0;
+ 
+-    while ((opt = getopt(argc, argv, "i:k:l:p:s:t:u:w:")) != -1) {
++    while ((opt = getopt(argc, argv, "i:k:l:p:r:s:t:u:w:")) != -1) {
+         switch (opt) {
+             case 'i':
+                 PROB_INTERCL_EDGES = atof(optarg);
+@@ -116,6 +117,9 @@ parseArgs (long argc, char* const argv[])
+             case 'p':
+                 MAX_PARAL_EDGES = atol(optarg);
+                 break;
++            case 'r':
++                RANDOM_SEED = strtoul(optarg, NULL, 0);
++                break;
+             case 's':
+                 SCALE = atol(optarg);
+                 break;
+@@ -160,4 +164,5 @@ getUserParameters (long argc, char* const argv[])
+     PROB_UNIDIRECTIONAL = 0.1;
+     PROB_INTERCL_EDGES  = 0.5;             /* Init probability link between cliques */
++    RANDOM_SEED         = 0;
+ 
+     SUBGR_EDGE_LENGTH   = 3;               /* Kernel 3: max. path length,       */
+diff --git a/ssca2/globals.c b/ssca2/globals.c
+--- a/ssca2/globals.c
++++ b/ssca2/globals.c
+@@ -78,5 +78,6 @@ float      PERC_INT_WEIGHTS;
+ float      PROB_UNIDIRECTIONAL;
+ float      PROB_INTERCL_EDGES;
++unsigned long RANDOM_SEED;
+ long       SUBGR_EDGE_LENGTH;
+ long       MAX_CLUSTER_SIZE;
+ long       MAX_STRLEN;
+diff --git a/ssca2/globals.h b/ssca2/globals.h
+--- a/ssca2/globals.h
++++ b/ssca2/globals.h
+@@ -72,6 +72,7 @@ extern float      PERC_INT_WEIGHTS;
+ 
+ extern ULONGINT_T MAX_INT_WEIGHT;
+ extern char*      SOUGHT_STRING;
++extern unsigned long RANDOM_SEED;
+ 
+ extern long       MAX_STRLEN;
+ 
+diff --git a/ssca2/ssca2.c b/ssca2/ssca2.c
+--- a/ssca2/ssca2.c
++++ b/ssca2/ssca2.c
+@@ -144,6 +144,7 @@ MAIN(argc, argv)
+     printf("Probability inter-clique:   %f\n",  PROB_INTERCL_EDGES);
+     printf("Subgraph edge length:       %ld\n", SUBGR_EDGE_LENGTH);
+     printf("Kernel 3 data structure:    %ld\n", K3_DS);
++    printf("Random seed:                %lu\n", RANDOM_SEED);
+     puts("");
+ 
+     /*

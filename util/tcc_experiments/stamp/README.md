@@ -16,6 +16,8 @@ git apply \
   /path/to/gem5/util/tcc_experiments/stamp/stamp-kmeans-iteration-reporting.patch
 git apply \
   /path/to/gem5/util/tcc_experiments/stamp/stamp-kmeans-fixed-iterations.patch
+patch -p1 -i \
+  /path/to/gem5/util/tcc_experiments/stamp/stamp-ssca2-seed.patch
 make -C kmeans -f Makefile.tcc -j
 make -C ssca2 -f Makefile.tcc -j
 ```
@@ -79,6 +81,18 @@ The default input is the simulated-run configuration recommended by STAMP:
 
 ```sh
 --options="-s13 -i1.0 -u1.0 -l3 -p3 -t<cores>"
+```
+
+The SSCA2 seed patch adds `-r <seed>` while preserving the upstream default
+seed of zero. Set `SEED=1` (or another non-negative integer) to generate a
+different deterministic graph. Non-zero seeds are included in the result
+directory name and the CSV `seed` column:
+
+```sh
+SEED=1 CORES=16 MODES="basic fifo" \
+STAMP_ROOT=/path/to/stamp-gold-master \
+OUT_ROOT=/path/to/ssca2-results \
+util/tcc_experiments/stamp/run_ssca2_matrix.sh
 ```
 
 Do not reduce the scale below 13 for this source tree: `-s10` reproducibly
