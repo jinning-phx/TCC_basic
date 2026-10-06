@@ -26,6 +26,7 @@
       {"state":"V","event":"Load","next_state":"V","classification":"observed_reachable","rationale":"Data load hit observed."},
       {"state":"V","event":"OtherWrite","next_state":"I","classification":"observed_reachable","rationale":"Remote compatibility write invalidated a valid copy."},
       {"state":"V","event":"OwnWrite","next_state":"V","classification":"observed_reachable","rationale":"Local compatibility write broadcast returned to its valid line."},
+      {"state":"V","event":"Replacement","next_state":"I","classification":"observed_reachable","rationale":"Three same-set accesses in the directed two-way L1D test evicted a valid line."},
       {"state":"V","event":"Store","next_state":"V","classification":"observed_reachable","rationale":"Compatibility store hit observed."},
 
       {"state":"V","event":"CommitDataAck","next_state":"V","classification":"observed_reachable","rationale":"Collect acknowledgement reached the committing core before its written line was deallocated."},
@@ -35,7 +36,6 @@
 
       {"state":"I","event":"OwnWrite","next_state":"I","classification":"reachable_uncovered","rationale":"A local write broadcast can be delayed until the line has been invalidated."},
       {"state":"V","event":"OwnCommit","next_state":"V","classification":"reachable_uncovered","rationale":"The core can refill a committed line before its delayed local notification arrives."},
-      {"state":"V","event":"Replacement","next_state":"I","classification":"reachable_uncovered","rationale":"A full-set victim must evict a valid clean line; current tests do not force this."},
       {"state":"II","event":"Commit","next_state":"II","classification":"reachable_uncovered","rationale":"A remote commit can target an outstanding instruction miss."},
       {"state":"IW","event":"Commit","next_state":"IW","classification":"reachable_uncovered","rationale":"A remote commit can target an outstanding store fill."},
       {"state":"II","event":"OtherWrite","next_state":"II","classification":"reachable_uncovered","rationale":"A remote compatibility write can target an outstanding instruction miss."},

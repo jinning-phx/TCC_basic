@@ -6,7 +6,7 @@ collect/publish/release 协议加入后，SLICC 声明已经从旧版的 L1 43 �
 
 合并历史定向 ProtocolTrace 与当前分阶段随机事务 trace 后，已取得动态证据的转换为：
 
-- L1Cache：**22/63**；
+- L1Cache：**23/63**；
 - Directory：**14/32**；
 - 新提交主路径：`I --CommitData--> C --Publish--> P --MemoryAck--> A --Release--> I` 全部观察到；
 - 新 L1 ACK 路径：`V + CommitDataAck` 以及 `I + CommitInstallAck/CommitPublishAck/CommitReleaseAck` 全部观察到。
@@ -58,4 +58,14 @@ PASS: randomized transactions preserved serial final state
 
 ## 下一步
 
-优先补 `V + Replacement -> I` 的容量驱逐定向测试；它不依赖极窄消息竞争，最适合作为下一条可重复的 L1 动态覆盖。随后再针对 `R/W + CommitData` 与 `C/P/A + Read/Write` 构造受控并发碰撞。
+已增加 `tests/tm/tcc_l1_replacement.c` 与
+`util/tcc_verify/run_protocol_transition_directed.sh`。默认 L1D 为 64 KiB、
+2 路、64 B 行，因此相隔 32 KiB 的地址落入同一 set。测试读取三个此类地址，
+稳定观察到：
+
+```text
+396500  0  L1Cache  Replacement  V>I  [0x3000, line 0x3000]
+```
+
+下一步针对 `R/W + CommitData` 与 `C/P/A + Read/Write` 构造受控并发碰撞，
+并继续为剩余 9 条 `reachable_uncovered` L1 转换补动态证据或不可达论证。
