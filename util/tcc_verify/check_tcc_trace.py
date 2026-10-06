@@ -20,6 +20,14 @@ class Transaction:
     reads: dict[int, int] = field(default_factory=dict)
     writes: dict[int, int] = field(default_factory=dict)
     must_abort: bool = False
+    order: int | None = None
+    collect_sent: set[int] = field(default_factory=set)
+    collect_acked: set[int] = field(default_factory=set)
+    publish_recipients: dict[int, int] = field(default_factory=dict)
+    install_acked: set[int] = field(default_factory=set)
+    publish_acked: dict[int, int] = field(default_factory=dict)
+    release_sent: set[int] = field(default_factory=set)
+    release_acked: set[int] = field(default_factory=set)
 
 
 class Checker:
@@ -56,6 +64,20 @@ class Checker:
         if current is None or current.tx != tx:
             raise TraceError(f"core {core} tx {tx}: no matching active transaction")
         return current
+
+    def _phase_identity(self, event, tx):
+        order = self._integer(event, "order")
+        line = self._integer(event, "line")
+        if order <= 0 or line < 0:
+            raise TraceError("commit phase has invalid order/line")
+        if tx.order is None:
+            tx.order = order
+        elif tx.order != order:
+            raise TraceError(
+                f"core {tx.core} tx {tx.tx}: phase order {order} "
+                f"does not match {tx.order}"
+            )
+        return line
 
     def consume(self, event):
         self.events += 1
@@ -113,9 +135,72 @@ class Checker:
             tx.state = "commit_wait"
             return
 
+        if kind == "COMMIT_COLLECT":
+            if tx.state != "commit_wait" or tx.publish_recipients:
+                raise TraceError(f"{key}: collect outside collect phase")
+            line = self._phase_identity(event, tx)
+            if line in tx.collect_sent:
+                raise TraceError(f"{key}: duplicate collect for line {line:#x}")
+            tx.collect_sent.add(line)
+            return
+
+        if kind == "COMMIT_COLLECT_ACK":
+            if tx.state != "commit_wait":
+                raise TraceError(f"{key}: collect ACK outside commit wait")
+            line = self._phase_identity(event, tx)
+            if line not in tx.collect_sent:
+                raise TraceError(f"{key}: collect ACK before send for {line:#x}")
+            if line in tx.collect_acked:
+                raise TraceError(f"{key}: duplicate collect ACK for {line:#x}")
+            tx.collect_acked.add(line)
+            return
+
+        if kind == "COMMIT_PUBLISH":
+            if tx.state != "commit_wait":
+                raise TraceError(f"{key}: publish outside commit wait")
+            line = self._phase_identity(event, tx)
+            if tx.collect_sent != tx.collect_acked:
+                raise TraceError(f"{key}: publish before collect barrier")
+            if line not in tx.collect_sent:
+                raise TraceError(f"{key}: publish without collect for {line:#x}")
+            if line in tx.publish_recipients:
+                raise TraceError(f"{key}: duplicate publish for {line:#x}")
+            recipients = self._integer(event, "recipients")
+            if recipients < 0:
+                raise TraceError(f"{key}: negative publish recipient count")
+            tx.publish_recipients[line] = recipients
+            tx.publish_acked[line] = 0
+            return
+
+        if kind == "COMMIT_INSTALL_ACK":
+            if tx.state != "commit_wait":
+                raise TraceError(f"{key}: install ACK outside commit wait")
+            line = self._phase_identity(event, tx)
+            if line not in tx.publish_recipients:
+                raise TraceError(f"{key}: install ACK before publish for {line:#x}")
+            if line in tx.install_acked:
+                raise TraceError(f"{key}: duplicate install ACK for {line:#x}")
+            tx.install_acked.add(line)
+            return
+
+        if kind == "COMMIT_PUBLISH_ACK":
+            if tx.state != "commit_wait":
+                raise TraceError(f"{key}: publish ACK outside commit wait")
+            line = self._phase_identity(event, tx)
+            if line not in tx.publish_recipients:
+                raise TraceError(f"{key}: publish ACK before send for {line:#x}")
+            received = tx.publish_acked[line]
+            expected = tx.publish_recipients[line]
+            if received >= expected:
+                raise TraceError(f"{key}: excess publish ACK for {line:#x}")
+            tx.publish_acked[line] = received + 1
+            return
+
         if kind == "ABORT":
             if tx.state == "linearized":
                 raise TraceError(f"{key}: abort after commit linearization")
+            if tx.collect_sent:
+                raise TraceError(f"{key}: abort after collect began")
             if key in self.terminal:
                 raise TraceError(f"{key}: duplicate terminal event")
             self.terminal.add(key)
@@ -130,6 +215,28 @@ class Checker:
             if tx.must_abort:
                 raise TraceError(f"{key}: stale/conflicting transaction committed")
             order = self._integer(event, "order")
+            if tx.order is not None and tx.order != order:
+                raise TraceError(
+                    f"{key}: linearization order {order} does not match "
+                    f"phase order {tx.order}"
+                )
+            tx.order = order
+            if tx.writes and not tx.collect_sent:
+                raise TraceError(f"{key}: writes linearized without collect")
+            if tx.collect_sent:
+                lines = tx.collect_sent
+                if tx.collect_acked != lines:
+                    raise TraceError(f"{key}: linearize before collect barrier")
+                if set(tx.publish_recipients) != lines:
+                    raise TraceError(f"{key}: linearize before all publishes")
+                if tx.install_acked != lines:
+                    raise TraceError(f"{key}: linearize before all install ACKs")
+                for line, expected in tx.publish_recipients.items():
+                    if tx.publish_acked[line] != expected:
+                        raise TraceError(
+                            f"{key}: linearize before publish ACKs for "
+                            f"{line:#x}"
+                        )
             if order <= self.last_commit_order:
                 raise TraceError(
                     f"{key}: commit order {order} does not follow "
@@ -149,11 +256,36 @@ class Checker:
             tx.state = "linearized"
             return
 
+        if kind == "COMMIT_RELEASE":
+            if tx.state != "linearized":
+                raise TraceError(f"{key}: release before linearization")
+            line = self._phase_identity(event, tx)
+            if line not in tx.publish_recipients:
+                raise TraceError(f"{key}: release without publish for {line:#x}")
+            if line in tx.release_sent:
+                raise TraceError(f"{key}: duplicate release for {line:#x}")
+            tx.release_sent.add(line)
+            return
+
+        if kind == "COMMIT_RELEASE_ACK":
+            if tx.state != "linearized":
+                raise TraceError(f"{key}: release ACK before linearization")
+            line = self._phase_identity(event, tx)
+            if line not in tx.release_sent:
+                raise TraceError(f"{key}: release ACK before send for {line:#x}")
+            if line in tx.release_acked:
+                raise TraceError(f"{key}: duplicate release ACK for {line:#x}")
+            tx.release_acked.add(line)
+            return
+
         if kind == "COMMIT_END":
             if tx.state != "linearized":
                 raise TraceError(f"{key}: COMMIT_END before linearization")
             if key in self.terminal:
                 raise TraceError(f"{key}: duplicate terminal event")
+            lines = set(tx.publish_recipients)
+            if tx.release_sent != lines or tx.release_acked != lines:
+                raise TraceError(f"{key}: COMMIT_END before release barrier")
             self.terminal.add(key)
             del self.active[core]
             return

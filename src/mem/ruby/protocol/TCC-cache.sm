@@ -370,25 +370,29 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
 
   action(observeCommitDataAck, "tcda", desc="Complete collect acknowledgement") {
     peek(responseNetwork_in, ResponseMsg) {
-      sequencer.tccObserveCommitDataAck(in_msg.DataOffset);
+      sequencer.tccObserveCommitDataAck(
+          in_msg.addr, in_msg.DataOffset);
     }
   }
 
   action(observeCommitInstallAck, "tcia", desc="Complete install acknowledgement") {
     peek(responseNetwork_in, ResponseMsg) {
-      sequencer.tccObserveCommitInstallAck(in_msg.DataOffset);
+      sequencer.tccObserveCommitInstallAck(
+          in_msg.addr, in_msg.DataOffset);
     }
   }
 
   action(observeCommitReleaseAck, "tcra", desc="Complete release acknowledgement") {
     peek(responseNetwork_in, ResponseMsg) {
-      sequencer.tccObserveCommitReleaseAck(in_msg.DataOffset);
+      sequencer.tccObserveCommitReleaseAck(
+          in_msg.addr, in_msg.DataOffset);
     }
   }
 
   action(observeCommitPublishAck, "tcpa", desc="Complete L1 publish acknowledgement") {
     peek(requestNetwork_in, RequestMsg) {
-      sequencer.tccObserveCommitPublishAck(in_msg.DataOffset);
+      sequencer.tccObserveCommitPublishAck(
+          in_msg.addr, in_msg.DataOffset);
     }
   }
 

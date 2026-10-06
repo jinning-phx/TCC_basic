@@ -74,6 +74,17 @@ class ProjectTraceTest(unittest.TestCase):
         self.assertEqual(events[-1]["reason"], "conflict")
         self.assertEqual(summary["event_counts"]["ABORT"], 1)
 
+    def test_phase_fields_are_projected(self):
+        events, summary = project([
+            record(10, 0, '{"event":"COMMIT_PUBLISH","core":0,"tx":1,'
+                   '"order":3,"line":4096,"recipients":2}'),
+            record(11, 0, '{"event":"COMMIT_PUBLISH_ACK","core":0,'
+                   '"tx":1,"order":3,"line":4096}'),
+        ])
+        self.assertEqual(events[0]["line"], 4096)
+        self.assertEqual(events[0]["recipients"], 2)
+        self.assertEqual(summary["event_counts"]["COMMIT_PUBLISH_ACK"], 1)
+
 
     def test_stats_cross_check(self):
         summary = {
@@ -95,6 +106,46 @@ class ProjectTraceTest(unittest.TestCase):
                 "system.x.m_tm_begins 4\n",
                 "system.x.m_tm_commits 2\n",
                 "system.x.m_tm_aborts 1\n",
+            ], summary)
+
+    def test_phase_stats_cross_check(self):
+        summary = {
+            "event_counts": {
+                "BEGIN": 1,
+                "COMMIT_COLLECT": 2,
+                "COMMIT_COLLECT_ACK": 2,
+                "COMMIT_PUBLISH": 2,
+                "COMMIT_INSTALL_ACK": 2,
+                "COMMIT_PUBLISH_ACK": 3,
+                "COMMIT_LINEARIZE": 1,
+                "COMMIT_RELEASE": 2,
+                "COMMIT_RELEASE_ACK": 2,
+                "COMMIT_END": 1,
+            }
+        }
+        verify_stats([
+            "system.x.m_tm_begins 1\n",
+            "system.x.m_tm_commits 1\n",
+            "system.x.m_tm_aborts 0\n",
+            "system.x.m_tcc_commit_data_messages 2\n",
+            "system.x.m_tcc_commit_data_acks 2\n",
+            "system.x.m_tcc_commit_install_acks 2\n",
+            "system.x.m_tcc_commit_publish_acks 3\n",
+            "system.x.m_tcc_commit_release_acks 2\n",
+        ], summary)
+        self.assertTrue(summary["stats_verified"])
+
+        summary["event_counts"]["COMMIT_RELEASE_ACK"] = 1
+        with self.assertRaises(ProjectionError):
+            verify_stats([
+                "system.x.m_tm_begins 1\n",
+                "system.x.m_tm_commits 1\n",
+                "system.x.m_tm_aborts 0\n",
+                "system.x.m_tcc_commit_data_messages 2\n",
+                "system.x.m_tcc_commit_data_acks 2\n",
+                "system.x.m_tcc_commit_install_acks 2\n",
+                "system.x.m_tcc_commit_publish_acks 3\n",
+                "system.x.m_tcc_commit_release_acks 2\n",
             ], summary)
 
 

@@ -19,7 +19,14 @@ EVENT_FIELDS = {
     "LOAD": ("addr", "value"),
     "STORE": ("addr", "value"),
     "COMMIT_START": (),
+    "COMMIT_COLLECT": ("order", "line"),
+    "COMMIT_COLLECT_ACK": ("order", "line"),
+    "COMMIT_PUBLISH": ("order", "line", "recipients"),
+    "COMMIT_INSTALL_ACK": ("order", "line"),
+    "COMMIT_PUBLISH_ACK": ("order", "line"),
     "COMMIT_LINEARIZE": ("order",),
+    "COMMIT_RELEASE": ("order", "line"),
+    "COMMIT_RELEASE_ACK": ("order", "line"),
     "COMMIT_END": (),
     "ABORT": ("reason",),
 }
@@ -160,6 +167,13 @@ def verify_stats(lines, summary):
         "m_tm_begins": ("BEGIN",),
         "m_tm_commits": ("COMMIT_LINEARIZE", "COMMIT_END"),
         "m_tm_aborts": ("ABORT",),
+        "m_tcc_commit_data_messages": (
+            "COMMIT_COLLECT", "COMMIT_PUBLISH", "COMMIT_RELEASE"
+        ),
+        "m_tcc_commit_data_acks": ("COMMIT_COLLECT_ACK",),
+        "m_tcc_commit_install_acks": ("COMMIT_INSTALL_ACK",),
+        "m_tcc_commit_publish_acks": ("COMMIT_PUBLISH_ACK",),
+        "m_tcc_commit_release_acks": ("COMMIT_RELEASE_ACK",),
     }
     stats = {suffix: 0 for suffix in suffixes}
     for line in lines:
@@ -198,7 +212,7 @@ def main():
                         help="retain LOAD/STORE bytes in START:END (repeatable)")
     parser.add_argument("--summary-json", type=Path)
     parser.add_argument("--stats", type=Path,
-                        help="cross-check BEGIN/COMMIT_END/ABORT counters")
+                        help="cross-check transaction and commit-phase counters")
     parser.add_argument("--no-component-check", action="store_true")
     args = parser.parse_args()
 

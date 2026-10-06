@@ -1020,12 +1020,19 @@ TCCSequencer::injectCommitRelease(Addr line, uint64_t order)
 }
 
 void
-TCCSequencer::tccObserveCommitDataAck(uint64_t order)
+TCCSequencer::tccObserveCommitDataAck(Addr line, uint64_t order)
 {
     fatal_if(!m_tm_active || !m_commit_token_acquired ||
              !m_commit_data_sent || !m_commit_data_acks_pending ||
              order != m_commit_data_order,
              "Invalid TCC collect acknowledgement on context %u", m_version);
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"COMMIT_COLLECT_ACK\",\"core\":%u,"
+            "\"tx\":%llu,\"order\":%llu,\"line\":%llu}\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(order),
+            static_cast<unsigned long long>(line));
     --m_commit_data_acks_pending;
     ++m_tcc_commit_data_acks;
     if (!m_commit_data_acks_pending) {
@@ -1037,11 +1044,18 @@ TCCSequencer::tccObserveCommitDataAck(uint64_t order)
 }
 
 void
-TCCSequencer::tccObserveCommitInstallAck(uint64_t order)
+TCCSequencer::tccObserveCommitInstallAck(Addr line, uint64_t order)
 {
     fatal_if(!m_tm_active || !m_commit_publish_sent ||
              !m_commit_install_acks_pending || order != m_commit_data_order,
              "Invalid TCC install acknowledgement on context %u", m_version);
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"COMMIT_INSTALL_ACK\",\"core\":%u,"
+            "\"tx\":%llu,\"order\":%llu,\"line\":%llu}\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(order),
+            static_cast<unsigned long long>(line));
     --m_commit_install_acks_pending;
     ++m_tcc_commit_install_acks;
     if (!m_commit_install_acks_pending && !m_commit_publish_acks_pending) {
@@ -1053,11 +1067,18 @@ TCCSequencer::tccObserveCommitInstallAck(uint64_t order)
 }
 
 void
-TCCSequencer::tccObserveCommitPublishAck(uint64_t order)
+TCCSequencer::tccObserveCommitPublishAck(Addr line, uint64_t order)
 {
     fatal_if(!m_tm_active || !m_commit_publish_sent ||
              !m_commit_publish_acks_pending || order != m_commit_data_order,
              "Invalid TCC publish acknowledgement on context %u", m_version);
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"COMMIT_PUBLISH_ACK\",\"core\":%u,"
+            "\"tx\":%llu,\"order\":%llu,\"line\":%llu}\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(order),
+            static_cast<unsigned long long>(line));
     --m_commit_publish_acks_pending;
     ++m_tcc_commit_publish_acks;
     if (!m_commit_install_acks_pending && !m_commit_publish_acks_pending) {
@@ -1069,11 +1090,18 @@ TCCSequencer::tccObserveCommitPublishAck(uint64_t order)
 }
 
 void
-TCCSequencer::tccObserveCommitReleaseAck(uint64_t order)
+TCCSequencer::tccObserveCommitReleaseAck(Addr line, uint64_t order)
 {
     fatal_if(!m_tm_active || !m_commit_release_sent ||
              !m_commit_release_acks_pending || order != m_commit_data_order,
              "Invalid TCC release acknowledgement on context %u", m_version);
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"COMMIT_RELEASE_ACK\",\"core\":%u,"
+            "\"tx\":%llu,\"order\":%llu,\"line\":%llu}\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(order),
+            static_cast<unsigned long long>(line));
     --m_commit_release_acks_pending;
     ++m_tcc_commit_release_acks;
     if (!m_commit_release_acks_pending) {
@@ -1201,6 +1229,14 @@ TCCSequencer::tmCommit()
         if (m_commit_data_acks_pending)
             m_commit_data_wait_start_tick = curTick();
         for (const auto &[line, data] : commit_lines) {
+            DPRINTF(RubySequencer,
+                    "TCC_TRACE {\"event\":\"COMMIT_COLLECT\","
+                    "\"core\":%u,\"tx\":%llu,\"order\":%llu,"
+                    "\"line\":%llu}\n",
+                    m_version,
+                    static_cast<unsigned long long>(m_transaction_serial),
+                    static_cast<unsigned long long>(m_commit_data_order),
+                    static_cast<unsigned long long>(line));
             injectCommitData(line, m_commit_data_order, data);
             ++m_tcc_commit_data_messages;
             m_tcc_commit_data_bytes += block_size;
@@ -1252,6 +1288,15 @@ TCCSequencer::tmCommit()
             }
             if (destinations.isEmpty())
                 ++m_tcc_commit_lines_without_recipients;
+            DPRINTF(RubySequencer,
+                    "TCC_TRACE {\"event\":\"COMMIT_PUBLISH\","
+                    "\"core\":%u,\"tx\":%llu,\"order\":%llu,"
+                    "\"line\":%llu,\"recipients\":%llu}\n",
+                    m_version,
+                    static_cast<unsigned long long>(m_transaction_serial),
+                    static_cast<unsigned long long>(m_commit_data_order),
+                    static_cast<unsigned long long>(line),
+                    static_cast<unsigned long long>(recipients));
             injectCommitLine(line, m_commit_data_order, destinations);
         }
         DPRINTF(RubySequencer,
@@ -1281,8 +1326,17 @@ TCCSequencer::tmCommit()
         m_commit_release_acks_pending = m_write_lines.size();
         m_commit_release_wait_start_tick =
             m_write_lines.empty() ? 0 : curTick();
-        for (Addr line : m_write_lines)
+        for (Addr line : m_write_lines) {
+            DPRINTF(RubySequencer,
+                    "TCC_TRACE {\"event\":\"COMMIT_RELEASE\","
+                    "\"core\":%u,\"tx\":%llu,\"order\":%llu,"
+                    "\"line\":%llu}\n",
+                    m_version,
+                    static_cast<unsigned long long>(m_transaction_serial),
+                    static_cast<unsigned long long>(m_commit_data_order),
+                    static_cast<unsigned long long>(line));
             injectCommitRelease(line, m_commit_data_order);
+        }
         DPRINTF(RubySequencer,
                 "TCC_COMMIT_PHASE core=%u tx=%llu phase=release lines=%zu "
                 "order=%llu\n", m_version,

@@ -154,10 +154,10 @@ class Sequencer : public RubyPort
      * TCCSequencer overrides this method to perform version/conflict checks.
      */
     virtual void tccObserveCommitLine(Addr, uint64_t, uint64_t) {}
-    virtual void tccObserveCommitDataAck(uint64_t) {}
-    virtual void tccObserveCommitInstallAck(uint64_t) {}
-    virtual void tccObserveCommitPublishAck(uint64_t) {}
-    virtual void tccObserveCommitReleaseAck(uint64_t) {}
+    virtual void tccObserveCommitDataAck(Addr, uint64_t) {}
+    virtual void tccObserveCommitInstallAck(Addr, uint64_t) {}
+    virtual void tccObserveCommitPublishAck(Addr, uint64_t) {}
+    virtual void tccObserveCommitReleaseAck(Addr, uint64_t) {}
 
     bool isDeadlockEventScheduled() const override
     { return deadlockCheckEvent.scheduled(); }

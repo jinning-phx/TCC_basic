@@ -74,10 +74,14 @@ class TCCSequencer : public Sequencer
 
     void tccObserveCommitLine(
         Addr line, uint64_t source, uint64_t commit_order) override;
-    void tccObserveCommitDataAck(uint64_t commit_order) override;
-    void tccObserveCommitInstallAck(uint64_t commit_order) override;
-    void tccObserveCommitPublishAck(uint64_t commit_order) override;
-    void tccObserveCommitReleaseAck(uint64_t commit_order) override;
+    void tccObserveCommitDataAck(
+        Addr line, uint64_t commit_order) override;
+    void tccObserveCommitInstallAck(
+        Addr line, uint64_t commit_order) override;
+    void tccObserveCommitPublishAck(
+        Addr line, uint64_t commit_order) override;
+    void tccObserveCommitReleaseAck(
+        Addr line, uint64_t commit_order) override;
 
   protected:
     void tccPostDataAccess(

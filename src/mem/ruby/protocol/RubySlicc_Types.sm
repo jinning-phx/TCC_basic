@@ -163,10 +163,10 @@ structure (Sequencer, external = "yes") {
   void recordRequestType(SequencerRequestType);
   bool checkResourceAvailable(CacheResourceType, Addr);
   void tccObserveCommitLine(Addr, uint64_t, uint64_t);
-  void tccObserveCommitDataAck(uint64_t);
-  void tccObserveCommitInstallAck(uint64_t);
-  void tccObserveCommitPublishAck(uint64_t);
-  void tccObserveCommitReleaseAck(uint64_t);
+  void tccObserveCommitDataAck(Addr, uint64_t);
+  void tccObserveCommitInstallAck(Addr, uint64_t);
+  void tccObserveCommitPublishAck(Addr, uint64_t);
+  void tccObserveCommitReleaseAck(Addr, uint64_t);
 }
 
 structure (HTMSequencer, interface="Sequencer", external = "yes") {
