@@ -129,5 +129,7 @@ not sufficient for a performance conclusion.
 - Replacement, capacity-overflow, exception, interrupt, syscall, I/O, DMA, and
   non-`TimingSimpleCPU` policies outside the current claim.
 
-The next semantic task is therefore the phase-aware two-line reference model,
-not a large performance experiment.
+Follow-up completed: `ac68149` adds the phase-aware two-line reference model and
+`9c89cf9` adds concrete per-line phase/ACK projection. The next semantic task is
+closing reachable-but-uncovered L1 transitions, not a large performance
+experiment.

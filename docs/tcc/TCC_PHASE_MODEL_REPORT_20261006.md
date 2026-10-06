@@ -82,9 +82,9 @@ replacement, capacity overflow, exception/I/O effects, message loss, or every
 Ruby controller transition. Concrete phase/ACK trace projection is still needed
 to show that every observed gem5 run follows the abstract phase transitions.
 
-## 6. Next closure task
+## 6. Concrete refinement follow-up
 
-Emit collect, publish/install, and release request/acknowledgement events from
-gem5, project them into this phase contract, and cross-check their counts and
-ordering against existing Ruby statistics. After that, close every
-reachable-but-uncovered L1 state transition.
+Completed by `9c89cf9`: gem5 now emits collect, publish/install, and release
+request/acknowledgement events per line. The projector/checker verifies their
+counts and ordering against Ruby statistics and this phase contract. The next
+closure task is every reachable-but-uncovered L1 state transition.

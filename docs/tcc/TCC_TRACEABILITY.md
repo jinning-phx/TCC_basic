@@ -9,7 +9,7 @@ names are the stable anchors.
 | INV-01 | Uncommitted writes remain private | `TCCSequencer::makeRequest`, `bufferStore`, `m_write_buffer` | `tcc_visibility.c`, `tcc_buffered_store_packet.c` | Directed PASS x3 2026-09-20 | overflow/replacement-path visibility tests |
 | INV-02 | Read-own-write and partial-byte overlay | `loadFullyBuffered`, `overlayBufferedBytes`, `tccPostDataAccess` | `tcc_partial_line.c`, `tcc_successive_partial_line.c` | Directed tests exist | current reproducible PASS record |
 | INV-03 | Repeated writes expose final bytes only | byte-keyed overwrite in `bufferStore` | `tcc_multiwrite_restore.c` | Directed test exists | explicit committed final-value assertion |
-| INV-04 | Multi-line publication is atomic at the architectural commit point | collect/publish ACK barrier in `TCCSequencer::tmCommit`; `COMMIT_LINEARIZE` emitted before release injection | `tcc_atomic_snapshot.c`, `tcc_cross_dirty_line.c`; randomized concrete trace projection/check; `model_check_tcc_phases.py` | Bounded proof for two cores/two lines and all modeled line orders (2026-10-06) | concrete phase/ACK trace projection and larger finite domains |
+| INV-04 | Multi-line publication is atomic at the architectural commit point | collect/publish ACK barrier in `TCCSequencer::tmCommit`; `COMMIT_LINEARIZE` emitted before release injection | `tcc_atomic_snapshot.c`, `tcc_cross_dirty_line.c`; `model_check_tcc_phases.py`; concrete per-line phase/ACK projection | Bounded two-line proof plus Basic seeds 1/7 and Basic/FIFO/Timestamp seed 1 phase-trace PASS (2026-10-06) | larger core/line/seed domains |
 | INV-05 | At most one publisher | `RubySystem::tccAcquireCommit`, `tccReleaseCommit`, `m_tcc_commit_owner` | `tcc_arbiter_contention.c`, `tcc_arbiter_pthread_v25.c` | Directed PASS 2026-09-19 | negative fault-injection test |
 | INV-06 | Stale readers cannot commit | versions captured by `rememberReadVersion`; validation in `TCCSequencer::tmCommit`; remote path dooms conflicts | `tcc_pthread_conflict.c`, `tcc_commit_ready_conflict.c` | Directed tests and application aborts | explicit stale-commit negative test |
 | INV-07 | Abort discards speculative state | `tmAbort`, `clearTransaction` | `tcc_multiwrite_restore.c`, overflow rollback tests | State cleanup assertion + directed PASS 2026-09-19 | unchanged-memory oracle and negative test |
@@ -50,5 +50,6 @@ Every PASS promoted into this table must include:
 4. COMPLETED 2026-10-06: seven-event trace schema, including the exact release-barrier `COMMIT_LINEARIZE` point, plus unit-tested gem5 projection and offline serial-history checker.
 5. COMPLETED 2026-10-06: short randomized semantic stress for Basic, FIFO, and Timestamp arbitration.
 6. COMPLETED 2026-10-06: phase-aware two-line model exhaustively checks both line orders under Basic, FIFO, and Timestamp arbitration.
-7. NEXT: project concrete collect/publish/release request and ACK events into the phase model.
-8. NEXT: close replacement/capacity and exception/interrupt policies, then expand random core/seed coverage.
+7. COMPLETED 2026-10-06: concrete collect/publish/release sends and all ACK types project into the phase contract and match Ruby statistics.
+8. NEXT: close reachable-but-uncovered L1 transitions.
+9. NEXT: close replacement/capacity and exception/interrupt policies, then expand random core/seed coverage.
