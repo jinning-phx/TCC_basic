@@ -31,6 +31,7 @@ class Checker:
         self.active: dict[int, Transaction] = {}
         self.terminal: set[tuple[int, int]] = set()
         self.commit_order: list[tuple[int, int]] = []
+        self.last_commit_order = 0
         self.events = 0
 
     def _tracked(self, address):
@@ -113,19 +114,27 @@ class Checker:
             return
 
         if kind == "ABORT":
+            if tx.state == "linearized":
+                raise TraceError(f"{key}: abort after commit linearization")
             if key in self.terminal:
                 raise TraceError(f"{key}: duplicate terminal event")
             self.terminal.add(key)
             del self.active[core]
             return
 
-        if kind == "COMMIT_END":
+        if kind == "COMMIT_LINEARIZE":
             if tx.state != "commit_wait":
-                raise TraceError(f"{key}: COMMIT_END without COMMIT_START")
+                raise TraceError(
+                    f"{key}: COMMIT_LINEARIZE without COMMIT_START"
+                )
             if tx.must_abort:
                 raise TraceError(f"{key}: stale/conflicting transaction committed")
-            if key in self.terminal:
-                raise TraceError(f"{key}: duplicate terminal event")
+            order = self._integer(event, "order")
+            if order <= self.last_commit_order:
+                raise TraceError(
+                    f"{key}: commit order {order} does not follow "
+                    f"{self.last_commit_order}"
+                )
 
             written = set(tx.writes)
             for other in self.active.values():
@@ -136,6 +145,15 @@ class Checker:
 
             self.memory.update(tx.writes)
             self.commit_order.append(key)
+            self.last_commit_order = order
+            tx.state = "linearized"
+            return
+
+        if kind == "COMMIT_END":
+            if tx.state != "linearized":
+                raise TraceError(f"{key}: COMMIT_END before linearization")
+            if key in self.terminal:
+                raise TraceError(f"{key}: duplicate terminal event")
             self.terminal.add(key)
             del self.active[core]
             return

@@ -25,14 +25,18 @@ class ProjectTraceTest(unittest.TestCase):
             record(13, 0,
                    '{"event":"COMMIT_START","core":0,"tx":1}'),
             record(14, 0,
+                   '{"event":"COMMIT_LINEARIZE","core":0,"tx":1,'
+                   '"order":1}'),
+            record(15, 0,
                    '{"event":"COMMIT_END","core":0,"tx":1}'),
         ]
         events, summary = project(lines, [(0x1000, 0x1100)])
         self.assertEqual([event["event"] for event in events], [
-            "BEGIN", "LOAD", "COMMIT_START", "COMMIT_END"
+            "BEGIN", "LOAD", "COMMIT_START", "COMMIT_LINEARIZE",
+            "COMMIT_END"
         ])
-        self.assertEqual(summary["concrete_events"], 5)
-        self.assertEqual(summary["projected_events"], 4)
+        self.assertEqual(summary["concrete_events"], 6)
+        self.assertEqual(summary["projected_events"], 5)
         self.assertEqual(summary["dropped_data_events"], 1)
         self.assertEqual(summary["cores"], [0])
 
@@ -73,7 +77,12 @@ class ProjectTraceTest(unittest.TestCase):
 
     def test_stats_cross_check(self):
         summary = {
-            "event_counts": {"BEGIN": 3, "COMMIT_END": 2, "ABORT": 1}
+            "event_counts": {
+                "BEGIN": 3,
+                "COMMIT_LINEARIZE": 2,
+                "COMMIT_END": 2,
+                "ABORT": 1,
+            }
         }
         verify_stats([
             "system.x.m_tm_begins 3 # begin\n",

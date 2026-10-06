@@ -19,6 +19,7 @@ EVENT_FIELDS = {
     "LOAD": ("addr", "value"),
     "STORE": ("addr", "value"),
     "COMMIT_START": (),
+    "COMMIT_LINEARIZE": ("order",),
     "COMMIT_END": (),
     "ABORT": ("reason",),
 }
@@ -156,9 +157,9 @@ def project(lines, tracked_ranges=None, check_component=True):
 
 def verify_stats(lines, summary):
     suffixes = {
-        "m_tm_begins": "BEGIN",
-        "m_tm_commits": "COMMIT_END",
-        "m_tm_aborts": "ABORT",
+        "m_tm_begins": ("BEGIN",),
+        "m_tm_commits": ("COMMIT_LINEARIZE", "COMMIT_END"),
+        "m_tm_aborts": ("ABORT",),
     }
     stats = {suffix: 0 for suffix in suffixes}
     for line in lines:
@@ -176,10 +177,13 @@ def verify_stats(lines, summary):
     if not any(stats.values()):
         raise ProjectionError("no TCC transaction counters found in stats")
     mismatches = []
-    for suffix, event in suffixes.items():
-        observed = summary["event_counts"].get(event, 0)
-        if observed != stats[suffix]:
-            mismatches.append(f"{event}: trace={observed} stats={stats[suffix]}")
+    for suffix, events in suffixes.items():
+        for event in events:
+            observed = summary["event_counts"].get(event, 0)
+            if observed != stats[suffix]:
+                mismatches.append(
+                    f"{event}: trace={observed} stats={stats[suffix]}"
+                )
     if mismatches:
         raise ProjectionError("trace/stats mismatch: " + "; ".join(mismatches))
     summary["stats_counts"] = stats

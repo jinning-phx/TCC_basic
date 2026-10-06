@@ -1272,6 +1272,12 @@ TCCSequencer::tmCommit()
 
     if (!m_commit_release_sent) {
         m_commit_release_sent = true;
+        DPRINTF(RubySequencer,
+                "TCC_TRACE {\"event\":\"COMMIT_LINEARIZE\",\"core\":%u,"
+                "\"tx\":%llu,\"order\":%llu}\n",
+                m_version,
+                static_cast<unsigned long long>(m_transaction_serial),
+                static_cast<unsigned long long>(m_commit_data_order));
         m_commit_release_acks_pending = m_write_lines.size();
         m_commit_release_wait_start_tick =
             m_write_lines.empty() ? 0 : curTick();
