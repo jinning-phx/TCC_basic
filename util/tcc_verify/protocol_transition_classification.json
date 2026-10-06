@@ -1,7 +1,7 @@
 {
-  "schema": 1,
+  "schema": 2,
   "classes": {
-    "observed_reachable": "Observed in the committed ProtocolTrace suite.",
+    "observed_reachable": "Observed in the reproducible ProtocolTrace suite.",
     "reachable_uncovered": "A concrete producer and legal ordering exist, but the suite has not observed it.",
     "defensive_unproven": "A defensive handler for a collision or replacement; reachability is not yet established.",
     "topology_unreachable": "No message producer or predecessor state exists in the current connected topology.",
@@ -13,11 +13,12 @@
       {"state":"I","event":"Ifetch","next_state":"II","classification":"observed_reachable","rationale":"Instruction miss observed."},
       {"state":"I","event":"Load","next_state":"IL","classification":"observed_reachable","rationale":"Data load miss observed."},
       {"state":"I","event":"OtherWrite","next_state":"I","classification":"observed_reachable","rationale":"Remote compatibility write to an invalid line observed."},
-      {"state":"I","event":"OwnCommit","next_state":"I","classification":"observed_reachable","rationale":"Local committed line is deallocated before its notification is injected."},
+      {"state":"I","event":"OwnCommit","next_state":"I","classification":"observed_reachable","rationale":"Local committed line is deallocated before its publish notification is injected."},
       {"state":"I","event":"Store","next_state":"IW","classification":"observed_reachable","rationale":"Compatibility store miss observed."},
       {"state":"II","event":"Data","next_state":"V","classification":"observed_reachable","rationale":"Instruction fill completion observed."},
-      {"state":"IL","event":"Commit","next_state":"IL","classification":"observed_reachable","rationale":"Remote commit collided with a data miss and stalled."},
+      {"state":"IL","event":"Commit","next_state":"IL","classification":"observed_reachable","rationale":"Remote commit collided with a data miss and was handled without exposing data."},
       {"state":"IL","event":"Data","next_state":"V","classification":"observed_reachable","rationale":"Data load fill completion observed."},
+      {"state":"IL","event":"OtherWrite","next_state":"IL","classification":"observed_reachable","rationale":"Compatibility-write invalidation collided with an outstanding load miss."},
       {"state":"IW","event":"Data","next_state":"V","classification":"observed_reachable","rationale":"Store fill completion observed."},
       {"state":"IW","event":"OwnCommit","next_state":"IW","classification":"observed_reachable","rationale":"Delayed local commit notification collided with a store miss."},
       {"state":"V","event":"Commit","next_state":"I","classification":"observed_reachable","rationale":"Remote commit invalidated a valid copy."},
@@ -27,16 +28,21 @@
       {"state":"V","event":"OwnWrite","next_state":"V","classification":"observed_reachable","rationale":"Local compatibility write broadcast returned to its valid line."},
       {"state":"V","event":"Store","next_state":"V","classification":"observed_reachable","rationale":"Compatibility store hit observed."},
 
+      {"state":"V","event":"CommitDataAck","next_state":"V","classification":"observed_reachable","rationale":"Collect acknowledgement reached the committing core before its written line was deallocated."},
+      {"state":"I","event":"CommitInstallAck","next_state":"I","classification":"observed_reachable","rationale":"Install acknowledgement reached the owner after the publish phase deallocated its line."},
+      {"state":"I","event":"CommitPublishAck","next_state":"I","classification":"observed_reachable","rationale":"Remote-L1 publish acknowledgement reached the owner after local deallocation."},
+      {"state":"I","event":"CommitReleaseAck","next_state":"I","classification":"observed_reachable","rationale":"Release acknowledgement reached the owner while the committed line remained invalid."},
+
       {"state":"I","event":"OwnWrite","next_state":"I","classification":"reachable_uncovered","rationale":"A local write broadcast can be delayed until the line has been invalidated."},
       {"state":"V","event":"OwnCommit","next_state":"V","classification":"reachable_uncovered","rationale":"The core can refill a committed line before its delayed local notification arrives."},
       {"state":"V","event":"Replacement","next_state":"I","classification":"reachable_uncovered","rationale":"A full-set victim must evict a valid clean line; current tests do not force this."},
       {"state":"II","event":"Commit","next_state":"II","classification":"reachable_uncovered","rationale":"A remote commit can target an outstanding instruction miss."},
       {"state":"IW","event":"Commit","next_state":"IW","classification":"reachable_uncovered","rationale":"A remote commit can target an outstanding store fill."},
-      {"state":"IL","event":"OtherWrite","next_state":"IL","classification":"observed_reachable","rationale":"Compatibility-write invalidation collided with an outstanding load miss in the partial-write trace."},
       {"state":"II","event":"OtherWrite","next_state":"II","classification":"reachable_uncovered","rationale":"A remote compatibility write can target an outstanding instruction miss."},
       {"state":"IW","event":"OtherWrite","next_state":"IW","classification":"reachable_uncovered","rationale":"A remote compatibility write can target an outstanding store fill."},
       {"state":"IL","event":"OwnCommit","next_state":"IL","classification":"reachable_uncovered","rationale":"A delayed local commit notification can meet a later load miss to the same line."},
       {"state":"II","event":"OwnCommit","next_state":"II","classification":"reachable_uncovered","rationale":"A delayed local commit notification can meet a later instruction miss to the same line."},
+      {"state":"I","event":"CommitDataAck","next_state":"I","classification":"reachable_uncovered","rationale":"A written line may be evicted before its collect acknowledgement returns."},
 
       {"state":"IL","event":"Load","next_state":"IL","classification":"defensive_unproven","rationale":"Same-line processor request while a load miss is outstanding; Sequencer serialization may suppress it."},
       {"state":"IL","event":"Ifetch","next_state":"IL","classification":"defensive_unproven","rationale":"Cross-port same-line request while a load miss is outstanding."},
@@ -54,18 +60,60 @@
       {"state":"IW","event":"Replacement","next_state":"IW","classification":"defensive_unproven","rationale":"Replacement policy should avoid a Busy line; handler is defensive."},
       {"state":"IW","event":"OwnWrite","next_state":"IW","classification":"defensive_unproven","rationale":"Delayed self-write collision is possible only under a narrow ordering."},
 
-      {"state":"I","event":"Replacement","next_state":"I","classification":"redundant","rationale":"Replacement is triggered only after cacheAvail is false and cacheProbe selects an allocated victim; trigger and state lookup are synchronous."}
+      {"state":"IL","event":"CommitDataAck","next_state":"IL","classification":"defensive_unproven","rationale":"The committing CPU is stopped at TCOMMIT, so a same-line load miss before the collect ACK is not expected."},
+      {"state":"II","event":"CommitDataAck","next_state":"II","classification":"defensive_unproven","rationale":"The committing CPU is stopped at TCOMMIT; a same-line instruction miss would require a code/data alias."},
+      {"state":"IW","event":"CommitDataAck","next_state":"IW","classification":"defensive_unproven","rationale":"The committing CPU cannot issue a later same-line store miss while waiting for the collect ACK."},
+      {"state":"V","event":"CommitInstallAck","next_state":"V","classification":"defensive_unproven","rationale":"The publisher explicitly deallocates its written line before sending publish."},
+      {"state":"V","event":"CommitPublishAck","next_state":"V","classification":"defensive_unproven","rationale":"The publisher explicitly deallocates its written line before waiting for remote L1 ACKs."},
+      {"state":"V","event":"CommitReleaseAck","next_state":"V","classification":"defensive_unproven","rationale":"The committing CPU remains stopped and cannot refill the line before release completes."},
+      {"state":"IL","event":"CommitInstallAck","next_state":"IL","classification":"defensive_unproven","rationale":"No processor request should start while TCOMMIT waits for install completion."},
+      {"state":"II","event":"CommitInstallAck","next_state":"II","classification":"defensive_unproven","rationale":"No same-line instruction request should start while TCOMMIT waits for install completion."},
+      {"state":"IW","event":"CommitInstallAck","next_state":"IW","classification":"defensive_unproven","rationale":"No processor store should start while TCOMMIT waits for install completion."},
+      {"state":"IL","event":"CommitPublishAck","next_state":"IL","classification":"defensive_unproven","rationale":"No processor request should start while TCOMMIT waits for publish acknowledgements."},
+      {"state":"II","event":"CommitPublishAck","next_state":"II","classification":"defensive_unproven","rationale":"No same-line instruction request should start while TCOMMIT waits for publish acknowledgements."},
+      {"state":"IW","event":"CommitPublishAck","next_state":"IW","classification":"defensive_unproven","rationale":"No processor store should start while TCOMMIT waits for publish acknowledgements."},
+      {"state":"IL","event":"CommitReleaseAck","next_state":"IL","classification":"defensive_unproven","rationale":"No processor request should start while TCOMMIT waits for release completion."},
+      {"state":"II","event":"CommitReleaseAck","next_state":"II","classification":"defensive_unproven","rationale":"No same-line instruction request should start while TCOMMIT waits for release completion."},
+      {"state":"IW","event":"CommitReleaseAck","next_state":"IW","classification":"defensive_unproven","rationale":"No processor store should start while TCOMMIT waits for release completion."},
+
+      {"state":"I","event":"Replacement","next_state":"I","classification":"redundant","rationale":"Replacement is triggered only after cacheAvail is false and cacheProbe synchronously selects an allocated victim."}
     ],
     "Directory": [
       {"state":"I","event":"Read","next_state":"R","classification":"observed_reachable","rationale":"Clean memory read request observed."},
       {"state":"R","event":"MemoryData","next_state":"I","classification":"observed_reachable","rationale":"Memory read completion observed."},
       {"state":"R","event":"Read","next_state":"R","classification":"observed_reachable","rationale":"Same-line read serialization observed."},
-
       {"state":"I","event":"Write","next_state":"W","classification":"observed_reachable","rationale":"A compatibility write entered the Directory and issued a partial memory write."},
       {"state":"R","event":"Write","next_state":"R","classification":"observed_reachable","rationale":"A write was serialized behind an outstanding same-line memory read."},
       {"state":"W","event":"MemoryAck","next_state":"I","classification":"observed_reachable","rationale":"A partial memory write completed and released the Directory TBE."},
-      {"state":"W","event":"Read","next_state":"W","classification":"observed_reachable","rationale":"The directed compatibility-write test issued a same-line read while the partial memory write awaited acknowledgement."},
-      {"state":"W","event":"Write","next_state":"W","classification":"observed_reachable","rationale":"Concurrent same-line compatibility writes were serialized behind the active write TBE."}
+      {"state":"W","event":"Read","next_state":"W","classification":"observed_reachable","rationale":"A directed test issued a same-line read while a partial memory write awaited acknowledgement."},
+      {"state":"W","event":"Write","next_state":"W","classification":"observed_reachable","rationale":"Concurrent same-line compatibility writes were serialized behind the active write TBE."},
+      {"state":"W","event":"MemoryAckMore","next_state":"W","classification":"observed_reachable","rationale":"A coalesced same-line compatibility write caused another timing memory write."},
+
+      {"state":"I","event":"CommitData","next_state":"C","classification":"observed_reachable","rationale":"A commit line was privately collected into the Directory TBE."},
+      {"state":"C","event":"Publish","next_state":"P","classification":"observed_reachable","rationale":"The matching publish request started timing installation of a collected line."},
+      {"state":"P","event":"MemoryAck","next_state":"A","classification":"observed_reachable","rationale":"The timing memory write completed, but the line remained unavailable until release."},
+      {"state":"A","event":"Release","next_state":"I","classification":"observed_reachable","rationale":"Release made an installed line readable and freed the Directory TBE."},
+      {"state":"A","event":"Read","next_state":"A","classification":"observed_reachable","rationale":"A read was observed waiting behind an installed but not yet released commit line."},
+
+      {"state":"R","event":"CommitData","next_state":"R","classification":"reachable_uncovered","rationale":"Commit collection can arrive while a timing memory read owns the line TBE."},
+      {"state":"W","event":"CommitData","next_state":"W","classification":"reachable_uncovered","rationale":"Commit collection can arrive while a compatibility write owns the line TBE."},
+      {"state":"C","event":"Read","next_state":"C","classification":"reachable_uncovered","rationale":"A compatibility read can arrive while commit data is collected but not published."},
+      {"state":"C","event":"Write","next_state":"C","classification":"reachable_uncovered","rationale":"A compatibility write can arrive while commit data is collected but not published."},
+      {"state":"P","event":"Read","next_state":"P","classification":"reachable_uncovered","rationale":"A compatibility read can arrive while the commit line is installing to memory."},
+      {"state":"P","event":"Write","next_state":"P","classification":"reachable_uncovered","rationale":"A compatibility write can arrive while the commit line is installing to memory."},
+      {"state":"A","event":"Write","next_state":"A","classification":"reachable_uncovered","rationale":"A compatibility write can arrive after installation but before atomic release."},
+
+      {"state":"A","event":"CommitData","next_state":"A","classification":"defensive_unproven","rationale":"The global token prevents a second commit collect while the current line awaits release."},
+      {"state":"A","event":"Publish","next_state":"A","classification":"defensive_unproven","rationale":"A well-formed transaction publishes each collected line once before it reaches A."},
+      {"state":"C","event":"CommitData","next_state":"C","classification":"defensive_unproven","rationale":"The global token and one-shot phase emission prevent a second collect for this line."},
+      {"state":"C","event":"Release","next_state":"C","classification":"defensive_unproven","rationale":"Release is emitted only after every install acknowledgement, so it cannot precede C-to-P-to-A."},
+      {"state":"P","event":"CommitData","next_state":"P","classification":"defensive_unproven","rationale":"The global token prevents a second commit collect during installation."},
+      {"state":"P","event":"Publish","next_state":"P","classification":"defensive_unproven","rationale":"A well-formed transaction publishes each collected line once."},
+      {"state":"P","event":"Release","next_state":"P","classification":"defensive_unproven","rationale":"Release is emitted only after the P-to-A memory acknowledgement."},
+      {"state":"R","event":"Publish","next_state":"R","classification":"defensive_unproven","rationale":"Publish follows the collect ACK; a successful collect would hold the line in C, not R."},
+      {"state":"R","event":"Release","next_state":"R","classification":"defensive_unproven","rationale":"Release follows install ACK and therefore expects the line in A."},
+      {"state":"W","event":"Publish","next_state":"W","classification":"defensive_unproven","rationale":"Publish follows the collect ACK; collection stalls until W completes."},
+      {"state":"W","event":"Release","next_state":"W","classification":"defensive_unproven","rationale":"Release follows install ACK and therefore expects the line in A."}
     ]
   }
 }
