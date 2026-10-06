@@ -71,6 +71,8 @@ TCCSequencer::TCCSequencer(const Params &p)
                "maximum cycles one transaction waited to commit"),
       ADD_STAT(m_tm_commit_wait_transactions,
                "transactions that entered commit wait"),
+      ADD_STAT(m_tm_commit_wait_distribution,
+               "fixed-bin distribution of cycles waiting to commit"),
       ADD_STAT(m_tcc_commit_retries, "failed commit-token attempts"),
       ADD_STAT(m_tcc_commit_grants, "commit-token grants"),
       ADD_STAT(m_tcc_commit_packets, "transaction commit packets"),
@@ -213,6 +215,8 @@ TCCSequencer::TCCSequencer(const Params &p)
 
     const auto progress_flags = statistics::pdf | statistics::dist |
         statistics::nozero | statistics::nonan;
+    m_tm_commit_wait_distribution.init(0, 65536, 16).flags(
+        progress_flags);
     m_tcc_committed_transaction_cycles.init(20).flags(progress_flags);
     m_tcc_committed_transaction_instructions.init(20).flags(progress_flags);
     m_tcc_first_conflict_age_cycles.init(20).flags(progress_flags);
@@ -594,6 +598,7 @@ TCCSequencer::finishCommitWait()
     if (cycles > m_tm_max_commit_wait_cycles.value())
         m_tm_max_commit_wait_cycles = cycles;
     ++m_tm_commit_wait_transactions;
+    m_tm_commit_wait_distribution.sample(cycles);
     m_commit_waiting = false;
 }
 

@@ -50,3 +50,21 @@ MODES="basic fifo adaptive" CORES="2 4 8 16" \
 The script builds `tests/tm/tcc_arbiter_pthread_v25.c` as a static binary and
 writes a tab-separated summary.  See `ARBITER_SCALING_RESULTS.md` for the
 SPLASH-3 scaling results, timeout snapshots, and the current liveness finding.
+
+## Commit-wait tail latency
+
+`TCCSequencer` records a fixed-bin commit-wait distribution independently for
+every core.  Extract the per-core rows and the correctly merged `all` row with:
+
+```sh
+python3 extract_tcc_commit_tail.py /path/to/stats.txt
+```
+
+The P95, P99, and P99.9 columns are nearest-rank estimates.  Each value is the
+inclusive upper bound of the 16-cycle bucket containing that rank; the maximum
+column remains the exact observed maximum.  The fixed range is 0--65,536
+cycles.  If a percentile falls in the overflow bucket, the exact maximum is
+reported as a conservative upper bound.  `samples_match` must be `PASS`, which
+checks that distribution samples equal transactions entering commit wait.
+
+These finite-trace percentiles and maxima characterize observed tail latency;

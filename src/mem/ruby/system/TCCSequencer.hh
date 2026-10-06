@@ -202,6 +202,7 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tm_commit_wait_cycles;
     statistics::Scalar m_tm_max_commit_wait_cycles;
     statistics::Scalar m_tm_commit_wait_transactions;
+    statistics::Distribution m_tm_commit_wait_distribution;
     statistics::Scalar m_tcc_commit_retries;
     statistics::Scalar m_tcc_commit_grants;
     statistics::Scalar m_tcc_commit_packets;
