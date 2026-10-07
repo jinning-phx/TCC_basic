@@ -35,7 +35,7 @@
       {"state":"I","event":"CommitPublishAck","next_state":"I","classification":"observed_reachable","rationale":"Remote-L1 publish acknowledgement reached the owner after local deallocation."},
       {"state":"I","event":"CommitReleaseAck","next_state":"I","classification":"observed_reachable","rationale":"Release acknowledgement reached the owner while the committed line remained invalid."},
 
-      {"state":"I","event":"OwnWrite","next_state":"I","classification":"reachable_uncovered","rationale":"A local write broadcast can be delayed until the line has been invalidated."},
+      {"state":"I","event":"OwnWrite","next_state":"I","classification":"observed_reachable","rationale":"The write/publish race observed a local compatibility-write broadcast returning after the line had been invalidated."},
       {"state":"V","event":"OwnCommit","next_state":"V","classification":"reachable_uncovered","rationale":"The core can refill a committed line before its delayed local notification arrives."},
       {"state":"II","event":"Commit","next_state":"II","classification":"reachable_uncovered","rationale":"A remote commit can target an outstanding instruction miss."},
       {"state":"IW","event":"Commit","next_state":"IW","classification":"reachable_uncovered","rationale":"A remote commit can target an outstanding store fill."},
@@ -100,8 +100,8 @@
       {"state":"R","event":"CommitData","next_state":"R","classification":"observed_reachable","rationale":"A cold compatibility read held the timing-memory TBE while commit-data collection arrived."},
       {"state":"C","event":"Read","next_state":"C","classification":"observed_reachable","rationale":"Commit-data collection won the network race and a concurrent cold read waited in C."},
 
-      {"state":"P","event":"Write","next_state":"P","classification":"reachable_uncovered","rationale":"A compatibility write can arrive while the commit line is installing to memory."},
-      {"state":"A","event":"Write","next_state":"A","classification":"reachable_uncovered","rationale":"A compatibility write can arrive after installation but before atomic release."},
+      {"state":"P","event":"Write","next_state":"P","classification":"observed_reachable","rationale":"A primed compatibility-store hit was observed waiting while the committed line installed to memory."},
+      {"state":"A","event":"Write","next_state":"A","classification":"observed_reachable","rationale":"With legal 30-cycle network links, an in-flight compatibility write was observed after installation but before atomic release."},
 
       {"state":"A","event":"CommitData","next_state":"A","classification":"defensive_unproven","rationale":"The global token prevents a second commit collect while the current line awaits release."},
       {"state":"A","event":"Publish","next_state":"A","classification":"defensive_unproven","rationale":"A well-formed transaction publishes each collected line once before it reaches A."},

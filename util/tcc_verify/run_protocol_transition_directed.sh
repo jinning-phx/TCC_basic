@@ -9,12 +9,26 @@ REPLACEMENT_BINARY=${GEM5_ROOT}/tests/tm/tcc_l1_replacement_v25
 COLLISION_BINARY=${GEM5_ROOT}/tests/tm/tcc_phase_collision_v25
 READ_COLLISION_BINARY=${GEM5_ROOT}/tests/tm/tcc_phase_read_collision_v25
 READ_COLLECT_BINARY=${GEM5_ROOT}/tests/tm/tcc_read_collect_collision_v25
+PUBLISH_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_publish_write_collision_v25
+RELEASE_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_release_write_collision_v25
 RUN_TIMEOUT=${RUN_TIMEOUT:-90s}
 GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
+SLOW_NETWORK_ARGS=(
+    -P 'system.ruby.network.ext_links[0].latency=30'
+    -P 'system.ruby.network.ext_links[1].latency=30'
+    -P 'system.ruby.network.ext_links[2].latency=30'
+    -P 'system.ruby.network.int_links[0].latency=30'
+    -P 'system.ruby.network.int_links[1].latency=30'
+    -P 'system.ruby.network.int_links[2].latency=30'
+    -P 'system.ruby.network.int_links[3].latency=30'
+    -P 'system.ruby.network.int_links[4].latency=30'
+    -P 'system.ruby.network.int_links[5].latency=30'
+)
 
 make -C "${GEM5_ROOT}/tests/tm" \
     tcc_l1_replacement_v25 tcc_phase_collision_v25 \
-    tcc_phase_read_collision_v25 tcc_read_collect_collision_v25
+    tcc_phase_read_collision_v25 tcc_read_collect_collision_v25 \
+    tcc_publish_write_collision_v25 tcc_release_write_collision_v25
 mkdir -p "${RESULT_ROOT}"
 rm -f "${RESULT_ROOT}/console.log" "${RESULT_ROOT}/protocol.log"
 
@@ -98,3 +112,44 @@ grep -Eq 'Directory[[:space:]]+Read[[:space:]]+C>C' \
     "${read_collect_out}/protocol.log"
 
 echo "PASS: observed Directory R+CommitData and C+Read"
+
+publish_write_out=${RESULT_ROOT}/publish_write_collision
+mkdir -p "${publish_write_out}"
+rm -f "${publish_write_out}/console.log" \
+    "${publish_write_out}/protocol.log"
+
+LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+timeout "${RUN_TIMEOUT}" "${GEM5}" \
+    --debug-flags=ProtocolTrace --debug-file=protocol.log \
+    -d "${publish_write_out}" "${CONFIG}" --ruby \
+    --cpu-type=TimingSimpleCPU --num-cpus=2 \
+    --cmd="${PUBLISH_WRITE_BINARY}" \
+    > "${publish_write_out}/console.log" 2>&1
+
+grep -q '^PASS: delayed writes serialized with publish and release' \
+    "${publish_write_out}/console.log"
+grep -Eq 'Directory[[:space:]]+Write[[:space:]]+P>P' \
+    "${publish_write_out}/protocol.log"
+
+echo "PASS: observed Directory P+Write"
+
+release_write_out=${RESULT_ROOT}/release_write_collision
+mkdir -p "${release_write_out}"
+rm -f "${release_write_out}/console.log" \
+    "${release_write_out}/protocol.log"
+
+LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+timeout "${RUN_TIMEOUT}" "${GEM5}" \
+    --debug-flags=ProtocolTrace --debug-file=protocol.log \
+    -d "${release_write_out}" "${CONFIG}" \
+    "${SLOW_NETWORK_ARGS[@]}" --ruby \
+    --cpu-type=TimingSimpleCPU --num-cpus=2 \
+    --cmd="${RELEASE_WRITE_BINARY}" \
+    > "${release_write_out}/console.log" 2>&1
+
+grep -q '^PASS: delayed writes serialized with publish and release' \
+    "${release_write_out}/console.log"
+grep -Eq 'Directory[[:space:]]+Write[[:space:]]+A>A' \
+    "${release_write_out}/protocol.log"
+
+echo "PASS: observed Directory A+Write with 30-cycle network links"

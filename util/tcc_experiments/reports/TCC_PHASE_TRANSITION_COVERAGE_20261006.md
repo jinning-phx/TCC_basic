@@ -6,8 +6,8 @@ collect/publish/release 协议加入后，SLICC 声明已经从旧版的 L1 43 �
 
 合并历史定向 ProtocolTrace 与当前分阶段随机事务 trace 后，已取得动态证据的转换为：
 
-- L1Cache：**24/63**；
-- Directory：**19/32**；
+- L1Cache：**25/63**；
+- Directory：**21/32**；
 - 新提交主路径：`I --CommitData--> C --Publish--> P --MemoryAck--> A --Release--> I` 全部观察到；
 - 新 L1 ACK 路径：`V + CommitDataAck` 以及 `I + CommitInstallAck/CommitPublishAck/CommitReleaseAck` 全部观察到。
 
@@ -26,7 +26,7 @@ Directory 的提交线状态为：
 3. `A`：所有字节已安装，但读取仍被阻塞；
 4. `I`：release 后可被后续请求读取。
 
-`R/W + CommitData` 以及 `C/P/A + Read/Write` 存在合法并发生产者，列为可达未覆盖。相反，`C/P + Release`、`P/A + Publish` 等会违反 Sequencer 的 ACK 屏障和全局 token 顺序，目前列为防御路径，不冒充动态覆盖或形式不可达证明。
+`R/W + CommitData` 以及 `C/P/A + Read/Write` 的合法并发顺序均已由定向测试命中。相反，`C/P + Release`、`P/A + Publish` 等会违反 Sequencer 的 ACK 屏障和全局 token 顺序，目前列为防御路径，不冒充动态覆盖或形式不可达证明。
 
 ## 动态复现
 
@@ -102,6 +102,14 @@ collect/publish/release 的并发排序。
 检查每个读值只能是事务前的 0 或事务提交后的 phase 值，排除中间值和撕裂值。
 这证明无论读请求还是 collect 先到，另一方都会等待当前 Directory 阶段完成。
 
-Directory 尚未动态覆盖但具有外部请求生产者的转换只剩 `P + Write` 与
-`A + Write`；下一步需要用精确定时的首次普通写区分两者是否可达，还是会被
-更早的 C 状态和有序 request vnet 阻止。
+最后，`tests/tm/tcc_publish_write_collision.c` 先把目标行读入干扰核的 V 状态，
+确保随后 store 直接发出 Write，而不是走冷写的 Read+Write 路径。默认网络下，
+`STORE_DELAY=2, FINE_NOPS=4` 稳定观察到 `P + Write -> P`。在所有 SimpleNetwork
+外部和内部链路均设为合法的 30-cycle latency 后，`STORE_DELAY=10` 稳定观察到
+`A + Write -> A`。两种配置均正常结束，最终值只能是事务值或兼容写值，未出现
+中间值。因此 Directory 的 21 条可达主路径/并发路径现已全部动态覆盖；余下
+11 条均为 ACK 屏障、token 顺序或一次性阶段发送所保护的防御分支。
+
+该写/发布竞态还首次观察到 L1 的 `I + OwnWrite -> I`：提交传播先使本地副本
+失效，随后较早发出的本地兼容写广播返回。它证明这一分支确有合法生产者，
+并使 L1 的动态覆盖从 24/63 增至 25/63、`reachable_uncovered` 从 8 条降至 7 条。
