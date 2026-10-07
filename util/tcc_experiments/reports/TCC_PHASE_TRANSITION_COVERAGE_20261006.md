@@ -67,8 +67,8 @@ PASS: randomized transactions preserved serial final state
 396500  0  L1Cache  Replacement  V>I  [0x3000, line 0x3000]
 ```
 
-下一步针对 `R/W + CommitData` 与 `C/P/A + Read/Write` 构造受控并发碰撞，
-并继续为剩余 9 条 `reachable_uncovered` L1 转换补动态证据或不可达论证。
+容量驱逐验证完成后，继续用下述 Directory 分阶段碰撞测试检查普通访问与
+collect/publish/release 的并发排序。
 
 ## Directory 分阶段碰撞定向测试
 
