@@ -7,7 +7,7 @@ collect/publish/release 协议加入后，SLICC 声明已经从旧版的 L1 43 �
 合并历史定向 ProtocolTrace 与当前分阶段随机事务 trace 后，已取得动态证据的转换为：
 
 - L1Cache：**24/63**；
-- Directory：**16/32**；
+- Directory：**17/32**；
 - 新提交主路径：`I --CommitData--> C --Publish--> P --MemoryAck--> A --Release--> I` 全部观察到；
 - 新 L1 ACK 路径：`V + CommitDataAck` 以及 `I + CommitInstallAck/CommitPublishAck/CommitReleaseAck` 全部观察到。
 
@@ -89,3 +89,9 @@ collect/publish/release 的并发排序。
 失效了提交者的缓存副本，而 ACK 仍通过独立事务元数据完成。这说明 collect
 完成不依赖提交行继续驻留在 L1 中。L1 的 `reachable_uncovered` 因此从 9 条
 降为 8 条。
+
+把干扰核心改为只读后，连续三次运行均观察到 `P + Read -> P` 58 次和
+`A + Read -> A` 5 次。collect 不失效读者的有效副本，因此 collect 阶段的
+循环读保持 L1 hit；publish 发出失效后，下一次读 miss 到达正在安装的 P 状态，
+从而证明读请求不能越过未完成的 timing memory 安装。Directory 的
+`reachable_uncovered` 进一步降为 4 条。

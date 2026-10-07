@@ -96,10 +96,10 @@
       {"state":"A","event":"Read","next_state":"A","classification":"observed_reachable","rationale":"A read was observed waiting behind an installed but not yet released commit line."},
       {"state":"W","event":"CommitData","next_state":"W","classification":"observed_reachable","rationale":"The directed phase-collision test observed commit collection waiting behind an active compatibility write."},
       {"state":"C","event":"Write","next_state":"C","classification":"observed_reachable","rationale":"The directed phase-collision test observed a compatibility write waiting behind privately collected commit data."},
+      {"state":"P","event":"Read","next_state":"P","classification":"observed_reachable","rationale":"After publish invalidated the reader's cached copy, its next miss waited while the committed line was installing."},
 
       {"state":"R","event":"CommitData","next_state":"R","classification":"reachable_uncovered","rationale":"Commit collection can arrive while a timing memory read owns the line TBE."},
       {"state":"C","event":"Read","next_state":"C","classification":"reachable_uncovered","rationale":"A compatibility read can arrive while commit data is collected but not published."},
-      {"state":"P","event":"Read","next_state":"P","classification":"reachable_uncovered","rationale":"A compatibility read can arrive while the commit line is installing to memory."},
       {"state":"P","event":"Write","next_state":"P","classification":"reachable_uncovered","rationale":"A compatibility write can arrive while the commit line is installing to memory."},
       {"state":"A","event":"Write","next_state":"A","classification":"reachable_uncovered","rationale":"A compatibility write can arrive after installation but before atomic release."},
 

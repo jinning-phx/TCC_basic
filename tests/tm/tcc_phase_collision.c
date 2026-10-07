@@ -8,6 +8,9 @@
 #ifndef ITERATIONS
 #define ITERATIONS 64
 #endif
+#ifndef ACCESS_MODE
+#define ACCESS_MODE 1
+#endif
 
 struct Cell {
     volatile uint64_t value;
@@ -59,8 +62,14 @@ child_main(void)
 
     child_ready.value = 1;
     while (!parent_done.value) {
+#if ACCESS_MODE == 0
+        volatile uint64_t snapshot = target.value;
+        (void)snapshot;
+        ++operations;
+#else
         target.value = value++;
         operations += target.value != 0;
+#endif
     }
     child_operations.value = operations;
 

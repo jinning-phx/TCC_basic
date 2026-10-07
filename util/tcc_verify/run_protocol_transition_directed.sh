@@ -7,11 +7,13 @@ GEM5=${GEM5_ROOT}/build/X86_TCC/gem5.opt
 CONFIG=${GEM5_ROOT}/configs/deprecated/example/se.py
 REPLACEMENT_BINARY=${GEM5_ROOT}/tests/tm/tcc_l1_replacement_v25
 COLLISION_BINARY=${GEM5_ROOT}/tests/tm/tcc_phase_collision_v25
+READ_COLLISION_BINARY=${GEM5_ROOT}/tests/tm/tcc_phase_read_collision_v25
 RUN_TIMEOUT=${RUN_TIMEOUT:-90s}
 GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
 
 make -C "${GEM5_ROOT}/tests/tm" \
-    tcc_l1_replacement_v25 tcc_phase_collision_v25
+    tcc_l1_replacement_v25 tcc_phase_collision_v25 \
+    tcc_phase_read_collision_v25
 mkdir -p "${RESULT_ROOT}"
 rm -f "${RESULT_ROOT}/console.log" "${RESULT_ROOT}/protocol.log"
 
@@ -51,3 +53,25 @@ grep -Eq 'Directory[[:space:]]+Read[[:space:]]+A>A' \
     "${collision_out}/protocol.log"
 
 echo "PASS: observed Directory W+CommitData, C+Write, and A+Read"
+
+read_collision_out=${RESULT_ROOT}/phase_read_collision
+mkdir -p "${read_collision_out}"
+rm -f "${read_collision_out}/console.log" \
+    "${read_collision_out}/protocol.log"
+
+LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+timeout "${RUN_TIMEOUT}" "${GEM5}" \
+    --debug-flags=ProtocolTrace --debug-file=protocol.log \
+    -d "${read_collision_out}" "${CONFIG}" --ruby \
+    --cpu-type=TimingSimpleCPU --num-cpus=2 \
+    --cmd="${READ_COLLISION_BINARY}" \
+    > "${read_collision_out}/console.log" 2>&1
+
+grep -q '^PASS: compatibility accesses overlapped' \
+    "${read_collision_out}/console.log"
+grep -Eq 'Directory[[:space:]]+Read[[:space:]]+P>P' \
+    "${read_collision_out}/protocol.log"
+grep -Eq 'Directory[[:space:]]+Read[[:space:]]+A>A' \
+    "${read_collision_out}/protocol.log"
+
+echo "PASS: observed Directory P+Read and A+Read"
