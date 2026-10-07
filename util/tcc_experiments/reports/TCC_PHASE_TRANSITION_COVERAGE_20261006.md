@@ -6,7 +6,7 @@ collect/publish/release 协议加入后，SLICC 声明已经从旧版的 L1 43 �
 
 合并历史定向 ProtocolTrace 与当前分阶段随机事务 trace 后，已取得动态证据的转换为：
 
-- L1Cache：**27/63**；
+- L1Cache：**29/63**；
 - Directory：**21/32**；
 - 新提交主路径：`I --CommitData--> C --Publish--> P --MemoryAck--> A --Release--> I` 全部观察到；
 - 新 L1 ACK 路径：`V + CommitDataAck` 以及 `I + CommitInstallAck/CommitPublishAck/CommitReleaseAck` 全部观察到。
@@ -119,3 +119,10 @@ publish 竞争，稳定观察到 `IW + Commit -> IW`；`tcc_store_write_collisio
 则先把目标行保留在写核的 V 状态，再令其命中写与另一核心的冷 store 竞争，
 稳定观察到 `IW + OtherWrite -> IW`。两项测试均只接受两个串行顺序对应的最终值。
 因此 L1 动态覆盖进一步增至 27/63，`reachable_uncovered` 降至 5 条。
+
+`tests/tm/tcc_ifetch_collision.c` 在共享 RWX 页中按缓存行生成只执行
+`mov imm32, %eax; ret` 的独立函数，竞争写只修改同一行中不会执行的 NOP
+填充字节。子线程首次调用每个函数制造 instruction miss，父线程分别发送
+普通写和事务提交；30-cycle SimpleNetwork 链路稳定观察到
+`II + OtherWrite -> II` 与 `II + Commit -> II`，同时所有函数返回值保持正确。
+因此 L1 动态覆盖增至 29/63，`reachable_uncovered` 降至 3 条。

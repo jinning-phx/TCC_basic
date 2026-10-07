@@ -13,6 +13,8 @@ PUBLISH_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_publish_write_collision_v25
 RELEASE_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_release_write_collision_v25
 STORE_COMMIT_BINARY=${GEM5_ROOT}/tests/tm/tcc_store_commit_collision_v25
 STORE_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_store_write_collision_v25
+IFETCH_COMMIT_BINARY=${GEM5_ROOT}/tests/tm/tcc_ifetch_commit_collision_v25
+IFETCH_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_ifetch_write_collision_v25
 RUN_TIMEOUT=${RUN_TIMEOUT:-90s}
 GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
 SLOW_NETWORK_ARGS=(
@@ -31,7 +33,8 @@ make -C "${GEM5_ROOT}/tests/tm" \
     tcc_l1_replacement_v25 tcc_phase_collision_v25 \
     tcc_phase_read_collision_v25 tcc_read_collect_collision_v25 \
     tcc_publish_write_collision_v25 tcc_release_write_collision_v25 \
-    tcc_store_commit_collision_v25 tcc_store_write_collision_v25
+    tcc_store_commit_collision_v25 tcc_store_write_collision_v25 \
+    tcc_ifetch_commit_collision_v25 tcc_ifetch_write_collision_v25
 mkdir -p "${RESULT_ROOT}"
 rm -f "${RESULT_ROOT}/console.log" "${RESULT_ROOT}/protocol.log"
 
@@ -196,3 +199,45 @@ grep -Eq 'L1Cache[[:space:]]+OtherWrite[[:space:]]+IW>IW' \
     "${store_write_out}/protocol.log"
 
 echo "PASS: observed L1Cache IW+OtherWrite"
+
+ifetch_commit_out=${RESULT_ROOT}/ifetch_commit_collision
+mkdir -p "${ifetch_commit_out}"
+rm -f "${ifetch_commit_out}/console.log" \
+    "${ifetch_commit_out}/protocol.log"
+
+LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+timeout "${RUN_TIMEOUT}" "${GEM5}" \
+    --debug-flags=ProtocolTrace --debug-file=protocol.log \
+    -d "${ifetch_commit_out}" "${CONFIG}" \
+    "${SLOW_NETWORK_ARGS[@]}" --ruby \
+    --cpu-type=TimingSimpleCPU --num-cpus=2 \
+    --cmd="${IFETCH_COMMIT_BINARY}" \
+    > "${ifetch_commit_out}/console.log" 2>&1
+
+grep -q '^PASS: instruction misses serialized with remote transaction commits' \
+    "${ifetch_commit_out}/console.log"
+grep -Eq 'L1Cache[[:space:]]+Commit[[:space:]]+II>II' \
+    "${ifetch_commit_out}/protocol.log"
+
+echo "PASS: observed L1Cache II+Commit with 30-cycle network links"
+
+ifetch_write_out=${RESULT_ROOT}/ifetch_write_collision
+mkdir -p "${ifetch_write_out}"
+rm -f "${ifetch_write_out}/console.log" \
+    "${ifetch_write_out}/protocol.log"
+
+LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+timeout "${RUN_TIMEOUT}" "${GEM5}" \
+    --debug-flags=ProtocolTrace --debug-file=protocol.log \
+    -d "${ifetch_write_out}" "${CONFIG}" \
+    "${SLOW_NETWORK_ARGS[@]}" --ruby \
+    --cpu-type=TimingSimpleCPU --num-cpus=2 \
+    --cmd="${IFETCH_WRITE_BINARY}" \
+    > "${ifetch_write_out}/console.log" 2>&1
+
+grep -q '^PASS: instruction misses serialized with remote writes' \
+    "${ifetch_write_out}/console.log"
+grep -Eq 'L1Cache[[:space:]]+OtherWrite[[:space:]]+II>II' \
+    "${ifetch_write_out}/protocol.log"
+
+echo "PASS: observed L1Cache II+OtherWrite with 30-cycle network links"
