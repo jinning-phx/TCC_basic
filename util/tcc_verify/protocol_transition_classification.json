@@ -38,9 +38,9 @@
       {"state":"I","event":"OwnWrite","next_state":"I","classification":"observed_reachable","rationale":"The write/publish race observed a local compatibility-write broadcast returning after the line had been invalidated."},
       {"state":"V","event":"OwnCommit","next_state":"V","classification":"reachable_uncovered","rationale":"The core can refill a committed line before its delayed local notification arrives."},
       {"state":"II","event":"Commit","next_state":"II","classification":"reachable_uncovered","rationale":"A remote commit can target an outstanding instruction miss."},
-      {"state":"IW","event":"Commit","next_state":"IW","classification":"reachable_uncovered","rationale":"A remote commit can target an outstanding store fill."},
+      {"state":"IW","event":"Commit","next_state":"IW","classification":"observed_reachable","rationale":"A directed cold-store/transaction race observed remote publication while the store fill remained outstanding."},
       {"state":"II","event":"OtherWrite","next_state":"II","classification":"reachable_uncovered","rationale":"A remote compatibility write can target an outstanding instruction miss."},
-      {"state":"IW","event":"OtherWrite","next_state":"IW","classification":"reachable_uncovered","rationale":"A remote compatibility write can target an outstanding store fill."},
+      {"state":"IW","event":"OtherWrite","next_state":"IW","classification":"observed_reachable","rationale":"A directed two-store race observed a remote compatibility write while the local cold-store fill remained outstanding."},
       {"state":"IL","event":"OwnCommit","next_state":"IL","classification":"reachable_uncovered","rationale":"A delayed local commit notification can meet a later load miss to the same line."},
       {"state":"II","event":"OwnCommit","next_state":"II","classification":"reachable_uncovered","rationale":"A delayed local commit notification can meet a later instruction miss to the same line."},
 

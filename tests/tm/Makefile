@@ -11,7 +11,8 @@ V25_TESTS := tm_smoke_v25 tcc_visibility_v25 tcc_clone_conflict_v25 \
 		tcc_checkpoint_restore_v25 tcc_explicit_restart_v25 \
 		tcc_l1_replacement_v25 tcc_phase_collision_v25 \
 		tcc_phase_read_collision_v25 tcc_read_collect_collision_v25 \
-		tcc_publish_write_collision_v25 tcc_release_write_collision_v25
+		tcc_publish_write_collision_v25 tcc_release_write_collision_v25 \
+		tcc_store_commit_collision_v25 tcc_store_write_collision_v25
 
 .PHONY: all clean m5
 
@@ -58,6 +59,12 @@ tcc_publish_write_collision_v25: tcc_publish_write_collision.c m5op.h $(M5_LIB)
 
 tcc_release_write_collision_v25: tcc_publish_write_collision.c m5op.h $(M5_LIB)
 	$(CC) $(CFLAGS) -DITERATIONS=16 -DSTORE_DELAY=10 -o $@ $< $(M5_LIB)
+
+tcc_store_commit_collision_v25: tcc_store_commit_collision.c m5op.h $(M5_LIB)
+	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
+
+tcc_store_write_collision_v25: tcc_store_write_collision.c m5op.h $(M5_LIB)
+	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
 
 clean:
 	$(RM) $(V25_TESTS)

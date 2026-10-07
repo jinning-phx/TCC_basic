@@ -11,6 +11,8 @@ READ_COLLISION_BINARY=${GEM5_ROOT}/tests/tm/tcc_phase_read_collision_v25
 READ_COLLECT_BINARY=${GEM5_ROOT}/tests/tm/tcc_read_collect_collision_v25
 PUBLISH_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_publish_write_collision_v25
 RELEASE_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_release_write_collision_v25
+STORE_COMMIT_BINARY=${GEM5_ROOT}/tests/tm/tcc_store_commit_collision_v25
+STORE_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_store_write_collision_v25
 RUN_TIMEOUT=${RUN_TIMEOUT:-90s}
 GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
 SLOW_NETWORK_ARGS=(
@@ -28,7 +30,8 @@ SLOW_NETWORK_ARGS=(
 make -C "${GEM5_ROOT}/tests/tm" \
     tcc_l1_replacement_v25 tcc_phase_collision_v25 \
     tcc_phase_read_collision_v25 tcc_read_collect_collision_v25 \
-    tcc_publish_write_collision_v25 tcc_release_write_collision_v25
+    tcc_publish_write_collision_v25 tcc_release_write_collision_v25 \
+    tcc_store_commit_collision_v25 tcc_store_write_collision_v25
 mkdir -p "${RESULT_ROOT}"
 rm -f "${RESULT_ROOT}/console.log" "${RESULT_ROOT}/protocol.log"
 
@@ -153,3 +156,43 @@ grep -Eq 'Directory[[:space:]]+Write[[:space:]]+A>A' \
     "${release_write_out}/protocol.log"
 
 echo "PASS: observed Directory A+Write with 30-cycle network links"
+
+store_commit_out=${RESULT_ROOT}/store_commit_collision
+mkdir -p "${store_commit_out}"
+rm -f "${store_commit_out}/console.log" \
+    "${store_commit_out}/protocol.log"
+
+LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+timeout "${RUN_TIMEOUT}" "${GEM5}" \
+    --debug-flags=ProtocolTrace --debug-file=protocol.log \
+    -d "${store_commit_out}" "${CONFIG}" --ruby \
+    --cpu-type=TimingSimpleCPU --num-cpus=2 \
+    --cmd="${STORE_COMMIT_BINARY}" \
+    > "${store_commit_out}/console.log" 2>&1
+
+grep -q '^PASS: cold stores serialized with remote transaction commits' \
+    "${store_commit_out}/console.log"
+grep -Eq 'L1Cache[[:space:]]+Commit[[:space:]]+IW>IW' \
+    "${store_commit_out}/protocol.log"
+
+echo "PASS: observed L1Cache IW+Commit"
+
+store_write_out=${RESULT_ROOT}/store_write_collision
+mkdir -p "${store_write_out}"
+rm -f "${store_write_out}/console.log" \
+    "${store_write_out}/protocol.log"
+
+LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+timeout "${RUN_TIMEOUT}" "${GEM5}" \
+    --debug-flags=ProtocolTrace --debug-file=protocol.log \
+    -d "${store_write_out}" "${CONFIG}" --ruby \
+    --cpu-type=TimingSimpleCPU --num-cpus=2 \
+    --cmd="${STORE_WRITE_BINARY}" \
+    > "${store_write_out}/console.log" 2>&1
+
+grep -q '^PASS: hit writes serialized with remote cold stores' \
+    "${store_write_out}/console.log"
+grep -Eq 'L1Cache[[:space:]]+OtherWrite[[:space:]]+IW>IW' \
+    "${store_write_out}/protocol.log"
+
+echo "PASS: observed L1Cache IW+OtherWrite"

@@ -6,7 +6,7 @@ collect/publish/release 协议加入后，SLICC 声明已经从旧版的 L1 43 �
 
 合并历史定向 ProtocolTrace 与当前分阶段随机事务 trace 后，已取得动态证据的转换为：
 
-- L1Cache：**25/63**；
+- L1Cache：**27/63**；
 - Directory：**21/32**；
 - 新提交主路径：`I --CommitData--> C --Publish--> P --MemoryAck--> A --Release--> I` 全部观察到；
 - 新 L1 ACK 路径：`V + CommitDataAck` 以及 `I + CommitInstallAck/CommitPublishAck/CommitReleaseAck` 全部观察到。
@@ -113,3 +113,9 @@ collect/publish/release 的并发排序。
 该写/发布竞态还首次观察到 L1 的 `I + OwnWrite -> I`：提交传播先使本地副本
 失效，随后较早发出的本地兼容写广播返回。它证明这一分支确有合法生产者，
 并使 L1 的动态覆盖从 24/63 增至 25/63、`reachable_uncovered` 从 8 条降至 7 条。
+
+`tests/tm/tcc_store_commit_collision.c` 让冷 store 的取数阶段与另一核心的事务
+publish 竞争，稳定观察到 `IW + Commit -> IW`；`tcc_store_write_collision.c`
+则先把目标行保留在写核的 V 状态，再令其命中写与另一核心的冷 store 竞争，
+稳定观察到 `IW + OtherWrite -> IW`。两项测试均只接受两个串行顺序对应的最终值。
+因此 L1 动态覆盖进一步增至 27/63，`reachable_uncovered` 降至 5 条。
