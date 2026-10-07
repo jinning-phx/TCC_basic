@@ -8,12 +8,13 @@ CONFIG=${GEM5_ROOT}/configs/deprecated/example/se.py
 REPLACEMENT_BINARY=${GEM5_ROOT}/tests/tm/tcc_l1_replacement_v25
 COLLISION_BINARY=${GEM5_ROOT}/tests/tm/tcc_phase_collision_v25
 READ_COLLISION_BINARY=${GEM5_ROOT}/tests/tm/tcc_phase_read_collision_v25
+READ_COLLECT_BINARY=${GEM5_ROOT}/tests/tm/tcc_read_collect_collision_v25
 RUN_TIMEOUT=${RUN_TIMEOUT:-90s}
 GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
 
 make -C "${GEM5_ROOT}/tests/tm" \
     tcc_l1_replacement_v25 tcc_phase_collision_v25 \
-    tcc_phase_read_collision_v25
+    tcc_phase_read_collision_v25 tcc_read_collect_collision_v25
 mkdir -p "${RESULT_ROOT}"
 rm -f "${RESULT_ROOT}/console.log" "${RESULT_ROOT}/protocol.log"
 
@@ -75,3 +76,25 @@ grep -Eq 'Directory[[:space:]]+Read[[:space:]]+A>A' \
     "${read_collision_out}/protocol.log"
 
 echo "PASS: observed Directory P+Read and A+Read"
+
+read_collect_out=${RESULT_ROOT}/read_collect_collision
+mkdir -p "${read_collect_out}"
+rm -f "${read_collect_out}/console.log" \
+    "${read_collect_out}/protocol.log"
+
+LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+timeout "${RUN_TIMEOUT}" "${GEM5}" \
+    --debug-flags=ProtocolTrace --debug-file=protocol.log \
+    -d "${read_collect_out}" "${CONFIG}" --ruby \
+    --cpu-type=TimingSimpleCPU --num-cpus=2 \
+    --cmd="${READ_COLLECT_BINARY}" \
+    > "${read_collect_out}/console.log" 2>&1
+
+grep -q '^PASS: cold reads serialized with commit-data collection' \
+    "${read_collect_out}/console.log"
+grep -Eq 'Directory[[:space:]]+CommitData[[:space:]]+R>R' \
+    "${read_collect_out}/protocol.log"
+grep -Eq 'Directory[[:space:]]+Read[[:space:]]+C>C' \
+    "${read_collect_out}/protocol.log"
+
+echo "PASS: observed Directory R+CommitData and C+Read"

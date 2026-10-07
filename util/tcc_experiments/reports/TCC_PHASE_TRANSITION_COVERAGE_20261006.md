@@ -7,7 +7,7 @@ collect/publish/release 协议加入后，SLICC 声明已经从旧版的 L1 43 �
 合并历史定向 ProtocolTrace 与当前分阶段随机事务 trace 后，已取得动态证据的转换为：
 
 - L1Cache：**24/63**；
-- Directory：**17/32**；
+- Directory：**19/32**；
 - 新提交主路径：`I --CommitData--> C --Publish--> P --MemoryAck--> A --Release--> I` 全部观察到；
 - 新 L1 ACK 路径：`V + CommitDataAck` 以及 `I + CommitInstallAck/CommitPublishAck/CommitReleaseAck` 全部观察到。
 
@@ -95,3 +95,13 @@ collect/publish/release 的并发排序。
 循环读保持 L1 hit；publish 发出失效后，下一次读 miss 到达正在安装的 P 状态，
 从而证明读请求不能越过未完成的 timing memory 安装。Directory 的
 `reachable_uncovered` 进一步降为 4 条。
+
+最后，`tests/tm/tcc_read_collect_collision.c` 每轮使用一个新的冷缓存行，让普通
+读 miss 与同一行的 commit-data collect 直接竞争。三次运行均正常完成，并且
+每次都观察到 `R + CommitData -> R` 5 次和 `C + Read -> C` 10 次。测试同时
+检查每个读值只能是事务前的 0 或事务提交后的 phase 值，排除中间值和撕裂值。
+这证明无论读请求还是 collect 先到，另一方都会等待当前 Directory 阶段完成。
+
+Directory 尚未动态覆盖但具有外部请求生产者的转换只剩 `P + Write` 与
+`A + Write`；下一步需要用精确定时的首次普通写区分两者是否可达，还是会被
+更早的 C 状态和有序 request vnet 阻止。

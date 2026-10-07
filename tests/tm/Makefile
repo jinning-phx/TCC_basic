@@ -10,7 +10,7 @@ V25_TESTS := tm_smoke_v25 tcc_visibility_v25 tcc_clone_conflict_v25 \
 		tcc_successive_partial_line_v25 tcc_commit_ready_conflict_v25 \
 		tcc_checkpoint_restore_v25 tcc_explicit_restart_v25 \
 		tcc_l1_replacement_v25 tcc_phase_collision_v25 \
-		tcc_phase_read_collision_v25
+		tcc_phase_read_collision_v25 tcc_read_collect_collision_v25
 
 .PHONY: all clean m5
 
@@ -48,6 +48,9 @@ tcc_phase_collision_v25: tcc_phase_collision.c m5op.h $(M5_LIB)
 
 tcc_phase_read_collision_v25: tcc_phase_collision.c m5op.h $(M5_LIB)
 	$(CC) $(CFLAGS) -DACCESS_MODE=0 -o $@ $< $(M5_LIB)
+
+tcc_read_collect_collision_v25: tcc_read_collect_collision.c m5op.h $(M5_LIB)
+	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
 
 clean:
 	$(RM) $(V25_TESTS)
