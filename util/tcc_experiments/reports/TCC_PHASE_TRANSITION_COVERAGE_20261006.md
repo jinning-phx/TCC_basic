@@ -6,8 +6,8 @@ collect/publish/release 协议加入后，SLICC 声明已经从旧版的 L1 43 �
 
 合并历史定向 ProtocolTrace 与当前分阶段随机事务 trace 后，已取得动态证据的转换为：
 
-- L1Cache：**23/63**；
-- Directory：**14/32**；
+- L1Cache：**24/63**；
+- Directory：**16/32**；
 - 新提交主路径：`I --CommitData--> C --Publish--> P --MemoryAck--> A --Release--> I` 全部观察到；
 - 新 L1 ACK 路径：`V + CommitDataAck` 以及 `I + CommitInstallAck/CommitPublishAck/CommitReleaseAck` 全部观察到。
 
@@ -69,3 +69,23 @@ PASS: randomized transactions preserved serial final state
 
 下一步针对 `R/W + CommitData` 与 `C/P/A + Read/Write` 构造受控并发碰撞，
 并继续为剩余 9 条 `reachable_uncovered` L1 转换补动态证据或不可达论证。
+
+## Directory 分阶段碰撞定向测试
+
+`tests/tm/tcc_phase_collision.c` 让一个核心持续执行同一行的普通读写，另一个
+核心对该行反复执行事务提交。连续三次独立运行均正常结束，且每次得到相同的
+关键转换计数：
+
+| 转换 | 每次观察次数 | 含义 |
+|---|---:|---|
+| `W + CommitData -> W` | 4 | collect 等待在途普通写完成 |
+| `C + Write -> C` | 63 | 普通写等待私有 collect 阶段结束 |
+| `A + Read -> A` | 64 | 普通读等待已安装数据被统一 release |
+
+因此这三条转换现在具有可复现的动态证据。Directory 尚未动态覆盖的合法并发
+重点缩小为 `R + CommitData`、`C + Read`、`P + Read/Write` 和 `A + Write`。
+
+同一测试还观察到 `I + CommitDataAck -> I`：普通写在 collect ACK 返回前
+失效了提交者的缓存副本，而 ACK 仍通过独立事务元数据完成。这说明 collect
+完成不依赖提交行继续驻留在 L1 中。L1 的 `reachable_uncovered` 因此从 9 条
+降为 8 条。
