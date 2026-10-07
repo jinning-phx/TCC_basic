@@ -416,9 +416,13 @@ tmcommit(ThreadContext *tc)
     }
 
     scheduleTmConflictRestart(id, true);
+    // A TCOMMIT is an architectural boundary: once it starts waiting, the
+    // context must not execute instructions from beyond that boundary.  Keep
+    // the context asleep through collect, publish, and release as well as
+    // token arbitration.  Phase acknowledgements call tccNotifyCommitReady(),
+    // whose wake event advances the commit without guest-side polling.
     if (sequencer->tccEventDrivenCommit() &&
-        sequencer->tmCommitWaiting() &&
-        !sequencer->tmCommitTokenAcquired() && suspendTmCommitWait(tc)) {
+        sequencer->tmCommitWaiting() && suspendTmCommitWait(tc)) {
         sequencer->tccRecordCommitSuspend();
     }
     return 0;

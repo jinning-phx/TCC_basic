@@ -126,3 +126,22 @@ publish 竞争，稳定观察到 `IW + Commit -> IW`；`tcc_store_write_collisio
 普通写和事务提交；30-cycle SimpleNetwork 链路稳定观察到
 `II + OtherWrite -> II` 与 `II + Commit -> II`，同时所有函数返回值保持正确。
 因此 L1 动态覆盖增至 29/63，`reachable_uncovered` 降至 3 条。
+
+## OwnCommit 边界审计
+
+最后三条 `V/IL/II + OwnCommit` 不能仅靠扩大随机测试判断。定向原型证明，
+旧 hybrid event 模式在已经取得 token 后仍让 CPU 返回 guest polling loop；若
+循环对正在提交的同一代码/数据行发起请求，可分别进入 `II` 或 `IL`，随后形成
+CPU 等待读响应、Directory 等待 release、release 等待 CPU 再次执行 TCOMMIT
+的环路并触发 deadlock。
+
+修复后的 event-driven 模式把 TCOMMIT 作为完整的体系结构阻塞边界：上下文从
+仲裁等待开始，经过 collect、publish、release，一直由 phase ACK 事件推进，直到
+提交结束才恢复。`tcc_blocking_commit_boundary.c` 会在任何一次零返回后的循环体
+被执行时立即失败，用于防止该缺口回归。历史 polling 配置仍保留为显式性能对照，
+因此三条 polling-only 自别名分支暂不伪造为“正确通过”的动态覆盖证据。
+
+修复后的边界测试连续三次均为 `1 suspend / 4 wakeups / 1 event commit`，且
+transient `OwnCommit` 为零。交叉回归还通过 TM smoke、双核 RAW 冲突回滚，以及
+seed 19、每核 64 个事务的随机线性化检查；随机检查得到 128 commits、37 aborts、
+3695 个可验证事件，程序最终状态、trace 投影和独立 checker 三者一致。

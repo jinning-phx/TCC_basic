@@ -15,6 +15,7 @@ STORE_COMMIT_BINARY=${GEM5_ROOT}/tests/tm/tcc_store_commit_collision_v25
 STORE_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_store_write_collision_v25
 IFETCH_COMMIT_BINARY=${GEM5_ROOT}/tests/tm/tcc_ifetch_commit_collision_v25
 IFETCH_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_ifetch_write_collision_v25
+BLOCKING_COMMIT_BINARY=${GEM5_ROOT}/tests/tm/tcc_blocking_commit_boundary_v25
 RUN_TIMEOUT=${RUN_TIMEOUT:-90s}
 GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
 SLOW_NETWORK_ARGS=(
@@ -34,7 +35,8 @@ make -C "${GEM5_ROOT}/tests/tm" \
     tcc_phase_read_collision_v25 tcc_read_collect_collision_v25 \
     tcc_publish_write_collision_v25 tcc_release_write_collision_v25 \
     tcc_store_commit_collision_v25 tcc_store_write_collision_v25 \
-    tcc_ifetch_commit_collision_v25 tcc_ifetch_write_collision_v25
+    tcc_ifetch_commit_collision_v25 tcc_ifetch_write_collision_v25 \
+    tcc_blocking_commit_boundary_v25
 mkdir -p "${RESULT_ROOT}"
 rm -f "${RESULT_ROOT}/console.log" "${RESULT_ROOT}/protocol.log"
 
@@ -241,3 +243,26 @@ grep -Eq 'L1Cache[[:space:]]+OtherWrite[[:space:]]+II>II' \
     "${ifetch_write_out}/protocol.log"
 
 echo "PASS: observed L1Cache II+OtherWrite with 30-cycle network links"
+
+blocking_commit_out=${RESULT_ROOT}/blocking_commit_boundary
+mkdir -p "${blocking_commit_out}"
+rm -f "${blocking_commit_out}/console.log" \
+    "${blocking_commit_out}/protocol.log"
+
+LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+timeout "${RUN_TIMEOUT}" "${GEM5}" \
+    --debug-flags=ProtocolTrace --debug-file=protocol.log \
+    -d "${blocking_commit_out}" "${CONFIG}" --ruby \
+    --cpu-type=TimingSimpleCPU --num-cpus=1 \
+    --tcc-event-driven-commit --cmd="${BLOCKING_COMMIT_BINARY}" \
+    > "${blocking_commit_out}/console.log" 2>&1
+
+grep -q '^PASS: TCOMMIT blocked until collect/publish/release completed' \
+    "${blocking_commit_out}/console.log"
+if grep -Eq 'L1Cache[[:space:]]+OwnCommit[[:space:]]+(V|IL|II)>' \
+    "${blocking_commit_out}/protocol.log"; then
+    echo "FAIL: blocking TCOMMIT issued a same-core request during publish" >&2
+    exit 1
+fi
+
+echo "PASS: TCOMMIT remained blocked through every commit phase"

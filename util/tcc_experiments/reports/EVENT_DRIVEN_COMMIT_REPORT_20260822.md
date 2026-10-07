@@ -30,8 +30,10 @@ Two policies were tested:
 2. **hybrid event mode** suspends only transactions that do not yet own the
    commit token, while short packet waits retain the original guest polling.
 
-The final code implements the hybrid policy because all-wait mode paid one
-suspend/reactivate operation for every transaction.
+The code evaluated for the August performance study implemented the hybrid
+policy because all-wait mode paid one suspend/reactivate operation for every
+transaction.  See the October correctness revision below for the current
+behavior of the optional flag.
 
 ## Build and correctness
 
@@ -119,6 +121,24 @@ confirms no low-conflict regression and no measurable performance benefit.
   `/home/bxcui/gem5/benchmarks/results/water_event_commit_hybrid_n64_s3_20260822`
 - Hybrid low-conflict result:
   `/home/bxcui/gem5/benchmarks/results/water_event_commit_hybrid_n216_s1_20260822`
+
+## October correctness revision
+
+A later `OwnCommit` state audit found that hybrid mode is not a complete model
+of the architectural TCOMMIT boundary.  Once a core owns the token, hybrid mode
+returns zero to the guest between collect, publish, and release.  A code/data
+aliasing test could therefore issue a request to its own publishing line,
+enter `II` or `IL`, and deadlock while the Directory waited for release.
+
+The optional `--tcc-event-driven-commit` mode now keeps the context suspended
+through every commit phase.  Phase acknowledgements wake an internal event that
+advances the state machine; guest execution resumes only after release finishes
+and RAX contains success.  The new `tcc_blocking_commit_boundary.c` regression
+fails immediately if its polling-loop body executes.  Three repeats completed
+with one suspend, four wakeups, one event-side commit, and no transient
+`OwnCommit`.  TM smoke, RAW rollback, and a 128-commit randomized trace also
+passed.  Polling remains the default solely to preserve historical experiment
+reproduction; strict semantic validation must enable the event-driven option.
 
 ## Conclusion
 
