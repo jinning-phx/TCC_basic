@@ -254,7 +254,7 @@ timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
     -d "${blocking_commit_out}" "${CONFIG}" --ruby \
     --cpu-type=TimingSimpleCPU --num-cpus=1 \
-    --tcc-event-driven-commit --cmd="${BLOCKING_COMMIT_BINARY}" \
+    --tcc-strict-commit-boundary --cmd="${BLOCKING_COMMIT_BINARY}" \
     > "${blocking_commit_out}/console.log" 2>&1
 
 grep -q '^PASS: TCOMMIT blocked until collect/publish/release completed' \

@@ -50,7 +50,11 @@ def define_options(parser):
     )
     parser.add_argument(
         "--tcc-event-driven-commit", action="store_true",
-        help="suspend commit waiters until arbitration or packet state changes",
+        help="suspend commit waiters through collect, publish, and release",
+    )
+    parser.add_argument(
+        "--tcc-strict-commit-boundary", action="store_true",
+        help="make TCOMMIT an architectural blocking boundary through release",
     )
     parser.add_argument(
         "--tcc-conflict-aware-commit-deferral", action="store_true",
@@ -152,7 +156,10 @@ def create_system(
             tcc_selective_commit_min_lines=(
                 options.tcc_selective_commit_min_lines
             ),
-            tcc_event_driven_commit=options.tcc_event_driven_commit,
+            tcc_event_driven_commit=(
+                options.tcc_event_driven_commit
+                or options.tcc_strict_commit_boundary
+            ),
             tcc_conflict_aware_commit_deferral=(
                 options.tcc_conflict_aware_commit_deferral
             ),

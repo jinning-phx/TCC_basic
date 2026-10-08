@@ -145,3 +145,17 @@ CPU 等待读响应、Directory 等待 release、release 等待 CPU 再次执行
 transient `OwnCommit` 为零。交叉回归还通过 TM smoke、双核 RAW 冲突回滚，以及
 seed 19、每核 64 个事务的随机线性化检查；随机检查得到 128 commits、37 aborts、
 3695 个可验证事件，程序最终状态、trace 投影和独立 checker 三者一致。
+
+## 严格 TCC 提交边界配置
+
+`--tcc-strict-commit-boundary` 是语义配置名：从 TCOMMIT 开始，到 collect、
+publish、release 全部完成以前，提交核心不再发出后续取指、load 或 store。
+`--tcc-event-driven-commit` 保留为兼容的机制名，两者当前都启用同一条全阶段
+阻塞路径；不带这两个选项的历史 polling 模式只用于复现实验，不作为严格语义
+验证配置。
+
+在严格配置不变量下，原先的三条 `V/IL/II + OwnCommit` 已从
+`reachable_uncovered` 重分类为 `redundant`：状态机仍保留防御处理，但合法严格
+执行不应产生这些状态/事件组合。因此动态原始覆盖仍诚实报告 L1 29/63，语义
+闭合结果则为 `reachable_uncovered=0`；这表示已解释全部声明转换，并不表示 63
+条转换都被动态执行。

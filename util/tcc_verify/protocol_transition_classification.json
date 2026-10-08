@@ -1,5 +1,10 @@
 {
-  "schema": 2,
+  "schema": 3,
+  "profile": {
+    "name": "strict_tcc_commit_boundary",
+    "required_option": "--tcc-strict-commit-boundary",
+    "invariant": "After TCOMMIT starts, the core issues no later instruction or data request until collect, publish, and release complete."
+  },
   "classes": {
     "observed_reachable": "Observed in the reproducible ProtocolTrace suite.",
     "reachable_uncovered": "A concrete producer and legal ordering exist, but the suite has not observed it.",
@@ -36,13 +41,13 @@
       {"state":"I","event":"CommitReleaseAck","next_state":"I","classification":"observed_reachable","rationale":"Release acknowledgement reached the owner while the committed line remained invalid."},
 
       {"state":"I","event":"OwnWrite","next_state":"I","classification":"observed_reachable","rationale":"The write/publish race observed a local compatibility-write broadcast returning after the line had been invalidated."},
-      {"state":"V","event":"OwnCommit","next_state":"V","classification":"reachable_uncovered","rationale":"The core can refill a committed line before its delayed local notification arrives."},
+      {"state":"V","event":"OwnCommit","next_state":"V","classification":"redundant","rationale":"Strict TCOMMIT blocking prevents a same-core refill until collect, publish, and release have completed; this handler is retained for the historical polling/debug profile."},
       {"state":"II","event":"Commit","next_state":"II","classification":"observed_reachable","rationale":"An RWX code-line test observed remote transaction publication while another core's instruction fill remained outstanding."},
       {"state":"IW","event":"Commit","next_state":"IW","classification":"observed_reachable","rationale":"A directed cold-store/transaction race observed remote publication while the store fill remained outstanding."},
       {"state":"II","event":"OtherWrite","next_state":"II","classification":"observed_reachable","rationale":"An RWX code-line test observed a remote compatibility write while another core's instruction fill remained outstanding."},
       {"state":"IW","event":"OtherWrite","next_state":"IW","classification":"observed_reachable","rationale":"A directed two-store race observed a remote compatibility write while the local cold-store fill remained outstanding."},
-      {"state":"IL","event":"OwnCommit","next_state":"IL","classification":"reachable_uncovered","rationale":"A delayed local commit notification can meet a later load miss to the same line."},
-      {"state":"II","event":"OwnCommit","next_state":"II","classification":"reachable_uncovered","rationale":"A delayed local commit notification can meet a later instruction miss to the same line."},
+      {"state":"IL","event":"OwnCommit","next_state":"IL","classification":"redundant","rationale":"Strict TCOMMIT blocking prevents a later same-core load miss before release; this handler is retained for the historical polling/debug profile."},
+      {"state":"II","event":"OwnCommit","next_state":"II","classification":"redundant","rationale":"Strict TCOMMIT blocking prevents a later same-core instruction miss before release; this handler is retained for the historical polling/debug profile."},
 
       {"state":"IL","event":"Load","next_state":"IL","classification":"defensive_unproven","rationale":"Same-line processor request while a load miss is outstanding; Sequencer serialization may suppress it."},
       {"state":"IL","event":"Ifetch","next_state":"IL","classification":"defensive_unproven","rationale":"Cross-port same-line request while a load miss is outstanding."},
