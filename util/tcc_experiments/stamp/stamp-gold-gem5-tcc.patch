@@ -76,6 +76,17 @@
 +include ../common/Defines.common.mk
 +include ./Defines.common.mk
 +include ../common/Makefile.tcc
+--- a/genome/sequencer.c
++++ b/genome/sequencer.c
+@@ -273 +273 @@
+-#if defined(HTM) || defined(STM)
++#if defined(HTM) || defined(STM) || defined(GEM5_TCC)
+@@ -330 +330 @@
+-#if defined(HTM) || defined(STM)
++#if defined(HTM) || defined(STM) || defined(GEM5_TCC)
+@@ -432 +432 @@
+-#if defined(HTM) || defined(STM)
++#if defined(HTM) || defined(STM) || defined(GEM5_TCC)
 --- a/intruder/Makefile.tcc
 +++ b/intruder/Makefile.tcc
 @@ -0,0 +1,3 @@

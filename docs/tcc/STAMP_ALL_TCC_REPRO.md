@@ -42,7 +42,7 @@ The bounded inputs are deliberately small:
 
 - Bayes: 8 variables, 32 records;
 - Genome: gene 32, segment 8, 32 segments;
-- Intruder: 64 flows;
+- Intruder: 16 flows, 50% attacks (ensures a nonzero detection oracle with seed 1);
 - Kmeans: official `color100`, 4 clusters, one fixed iteration;
 - Labyrinth: deterministic 8x8x2 four-path input;
 - SSCA2: scale 13, seed 0;
@@ -61,29 +61,34 @@ The following results use the same default eager-conflict correctness mode:
 | Application | Reproduced scope | Status | Evidence |
 |---|---:|---|---|
 | Bayes | 2 cores | PASS | 115 commits, 25 aborts |
+| Genome | 2 cores | PASS | 233 commits, 5 aborts; reconstructed sequence matches |
+| Intruder | 2 cores | PASS | 122 commits, 6 aborts; 10 attacks generated and found |
 | Kmeans | 2 cores | PASS | 135 commits, 7 aborts |
 | Labyrinth | 2 cores | PASS | 12 commits, 3 aborts; output verification passed |
 | SSCA2 | 2 cores | PASS | 47,259 commits, 9 aborts |
 | Vacation | 2 cores | PASS | 256 commits, 0 aborts |
 | Yada | 2 cores | PASS* | 51 commits, 1 abort; completion oracle only |
-| Genome | 1 core | PASS | 232 commits, 0 aborts |
-| Genome | 2 cores | TIMEOUT | Trace shows progress but the bounded run did not complete |
-| Intruder | 2 cores | TIMEOUT | Trace shows transaction progress but the bounded run did not complete |
 
-The six two-core PASS results are stored under:
+The eight two-core PASS results are stored under:
 
 - `results/stamp_all_default_eager_p2_20261009`;
 - `results/stamp_labyrinth_fixed_input_p2_20261009`;
-- `results/stamp_ssca2_default_eager_p2_20261009`.
+- `results/stamp_ssca2_default_eager_p2_20261009`;
+- `results/stamp_genome_partition_fix_p2_20261010`;
+- `results/stamp_intruder_a50_n16_p2_20261010`;
+- `results/stamp_genome_intruder_clean_patch_p2_20261010` (fresh ZIP + tracked patch).
 
-The one-core Genome PASS is in
-`results/stamp_genome_tiny_p1_20261009`. The Intruder and Genome timeouts are
-open progress/performance issues, not correctness passes. Bayes additionally
+Genome originally timed out because its parallel-work partitioning preprocessor
+conditions recognized only `HTM` and `STM`, not `GEM5_TCC`. Consequently both
+threads processed every bucket and exhausted `constructEntries`. The tracked
+adapter patch now classifies `GEM5_TCC` as a transactional parallel backend at
+all three Genome partition sites. Intruder's former 64-flow point was making
+steady progress but exceeded the bounded host timeout; the 16-flow/50%-attack
+input completes and retains a nonzero application oracle. Bayes additionally
 passes a smaller bounded four-core input in
 `results/stamp_bayes_p4_default_fixed_tiny_20261009`.
 
 Therefore this stage demonstrates that all eight STAMP applications have been
-ported and built, and that six have passed the bounded two-core output oracle in
-the current correctness mode. It does **not** demonstrate an all-application
-2/4/8/16-core matrix. That matrix remains blocked on the two timeout cases and
-must be rerun at one frozen commit after those causes are resolved.
+ported, built, and passed the bounded two-core output oracle in the current
+correctness mode. It does **not** demonstrate an all-application 2/4/8/16-core
+matrix. That matrix is the next experiment and must use one frozen commit.

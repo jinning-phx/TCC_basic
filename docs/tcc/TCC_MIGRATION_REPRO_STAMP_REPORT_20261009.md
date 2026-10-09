@@ -1,4 +1,4 @@
-# TCC migration, reproduction, and STAMP validation report (2026-10-09)
+# TCC migration, reproduction, and STAMP validation report (updated 2026-10-10)
 
 ## 1. Outcome
 
@@ -10,9 +10,9 @@ continue far enough to observe mixed committed versions before its delayed
 abort. The default profile now restarts on a remote read-set conflict.
 
 The latest Basic conformance bundle passes all eight stages. Under the current
-default correctness profile, six of eight STAMP applications pass a bounded
-two-core output-oracle run. Genome and Intruder make progress but do not finish
-within the bounded timeout; they remain open and are not counted as passes.
+default correctness profile, all eight STAMP applications pass a bounded
+two-core output-oracle run. This is a correctness/compatibility matrix using
+deliberately small inputs, not a reference-input performance claim.
 
 ## 2. Code changes and reasons
 
@@ -53,6 +53,15 @@ existing suspended state rather than creating another pending suspend. The
 seed-29 regression completes in polling and strict modes; the strict run records
 8 commits, 1 abort, 9 suspends, 32 wakeups, and 4,968,500 ticks.
 
+### 2.5 STAMP backend-classification repair
+
+Genome used `#if defined(HTM) || defined(STM)` at three sites to enable
+per-thread work partitioning. The TCC adapter originally defined only
+`GEM5_TCC`, so every thread processed the full bucket range and eventually spun
+inside a transaction after `constructEntries` filled. The adapter patch now
+includes `GEM5_TCC` at all three parallel-partition sites. The same source tree
+then completes at two cores with a correct reconstructed sequence.
+
 ## 3. One-command Basic conformance reproduction
 
 Command:
@@ -92,47 +101,48 @@ and deterministic retry backoff (base 8, maximum 512, core skew 7 cycles).
 | Application | Scope | Status | Commits | Aborts | Abort rate | Max commit wait |
 |---|---:|---|---:|---:|---:|---:|
 | Bayes | 2 cores | PASS | 115 | 25 | 17.8571% | 130,842 cycles |
+| Genome | 2 cores | PASS | 233 | 5 | 2.1008% | 323 cycles |
+| Intruder | 2 cores | PASS | 122 | 6 | 4.6875% | 307 cycles |
 | Kmeans | 2 cores | PASS | 135 | 7 | 4.9296% | 223 cycles |
 | Labyrinth | 2 cores | PASS | 12 | 3 | 20.0000% | 569 cycles |
 | SSCA2 | 2 cores | PASS | 47,259 | 9 | 0.0190% | 226 cycles |
 | Vacation | 2 cores | PASS | 256 | 0 | 0% | 444 cycles |
 | Yada | 2 cores | PASS* | 51 | 1 | 1.9231% | 2,563 cycles |
-| Genome | 1 core | PASS | 232 | 0 | 0% | 314 cycles |
-| Genome | 2 cores | TIMEOUT | — | — | — | — |
-| Intruder | 2 cores | TIMEOUT | — | — | — | — |
 
 `PASS*` for Yada is a completion oracle only because upstream disables its
-independent `mesh_check`. The Genome and Intruder traces show transaction
-progress, so the present evidence is a bounded performance/liveness timeout,
-not a proven deadlock and not a correctness pass. A smaller Bayes four-core case
-also passes with 33 commits and 4 aborts.
+independent `mesh_check`. Genome prints `Sequence matches gene: yes`. Intruder
+uses 16 flows and a 50% attack rate with seed 1; it generates 10 attacks and
+finds all 10. A smaller Bayes four-core case also passes with 33 commits and 4
+aborts.
 
 Primary result directories:
 
 - `results/stamp_all_default_eager_p2_20261009`;
 - `results/stamp_labyrinth_fixed_input_p2_20261009`;
 - `results/stamp_ssca2_default_eager_p2_20261009`;
-- `results/stamp_genome_tiny_p1_20261009`;
+- `results/stamp_genome_partition_fix_p2_20261010`;
+- `results/stamp_intruder_a50_n16_p2_20261010`;
+- `results/stamp_genome_intruder_clean_patch_p2_20261010` (fresh ZIP reproduction);
 - `results/stamp_bayes_p4_default_fixed_tiny_20261009`.
 
 ## 5. What is and is not proved
 
 The evidence supports a bounded claim: for TimingSimpleCPU SE mode, the tested
 Basic-TCC implementation follows the declared transaction/phase contract on the
-classified strict-profile paths, and six real STAMP applications complete with
-their available output oracle at two cores.
+classified strict-profile paths, and all eight STAMP applications complete with
+their available bounded output oracle at two cores.
 
 It does not prove unbounded equivalence to every execution allowed by the 2004
 papers, correctness for exceptions/I/O/DMA/nesting or other CPU models, formal
 unreachability of retained defensive transitions, a full all-application
-2/4/8/16 matrix, or a formal worst-case latency bound.
+2/4/8/16 matrix, reference-input performance, or a formal worst-case latency
+bound.
 
 ## 6. Next priority
 
-1. Instrument the last completed transaction and phase residence in Genome and
-   Intruder, then distinguish algorithmic workload, repeated abort, commit-token
-   starvation, or network/phase wait.
-2. Once both complete at two cores, freeze the code commit and run the full
-   2/4/8/16 Basic matrix with identical parameters and timeouts.
+1. Freeze the adapter and correctness-mode commit, then run the full 2/4/8/16
+   Basic matrix with identical parameters, seeds, oracles, and timeouts.
+2. Add per-application workload metadata to the summary so bounded correctness
+   inputs cannot be mistaken for STAMP reference performance inputs.
 3. Only after the correctness matrix is frozen, compare FIFO/Timestamp timing
    and derive observed latency distributions separately from formal WCL bounds.

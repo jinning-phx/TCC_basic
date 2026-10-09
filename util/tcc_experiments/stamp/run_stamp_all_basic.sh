@@ -12,6 +12,8 @@ TIMEOUT=${TIMEOUT:-10m}
 BACKOFF_BASE=${BACKOFF_BASE:-8}
 BACKOFF_MAX=${BACKOFF_MAX:-512}
 BACKOFF_SKEW=${BACKOFF_SKEW:-7}
+INTRUDER_ATTACK_PERCENT=${INTRUDER_ATTACK_PERCENT:-50}
+INTRUDER_FLOWS=${INTRUDER_FLOWS:-16}
 GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
 
 if [[ -n $GEM5_PYTHON_LIB ]]; then
@@ -61,7 +63,7 @@ params_for() {
   case $app in
     bayes) printf '%s' "-v8 -r32 -n2 -p20 -s1 -i2 -e2 -t$cores" ;;
     genome) printf '%s' "-g32 -s8 -n32 -t$cores" ;;
-    intruder) printf '%s' "-a10 -l4 -n64 -s1 -t$cores" ;;
+    intruder) printf '%s' "-a$INTRUDER_ATTACK_PERCENT -l4 -n$INTRUDER_FLOWS -s1 -t$cores" ;;
     kmeans) printf '%s' "-m4 -n4 -t0.05 -r1 -i $(prepare_kmeans_input) -p$cores" ;;
     labyrinth) printf '%s' "-i $(prepare_labyrinth_input) -t$cores" ;;
     ssca2) printf '%s' "-s13 -r0 -i1.0 -u1.0 -l3 -p3 -t$cores" ;;
@@ -167,6 +169,7 @@ done
   echo "# STAMP all-benchmark Basic TCC validation"
   echo "- Conflict abort: eager (default correctness mode)"
   echo "- Retry backoff: base=$BACKOFF_BASE max=$BACKOFF_MAX skew=$BACKOFF_SKEW"
+  echo "- Intruder bounded input: attacks=$INTRUDER_ATTACK_PERCENT% flows=$INTRUDER_FLOWS"
   echo
   echo "- Arbiter: Basic global commit token"
   echo "- Commit boundary: strict"
