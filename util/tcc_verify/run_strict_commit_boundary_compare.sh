@@ -9,6 +9,9 @@ SOURCE=${GEM5_ROOT}/tests/tm/tcc_randomized_linearization.c
 BINARY=${GEM5_ROOT}/tests/tm/tcc_randomized_linearization_v25
 ITERATIONS=${ITERATIONS:-64}
 SEEDS=${SEEDS:-"1 19 73"}
+BACKOFF_BASE=${BACKOFF_BASE:-8}
+BACKOFF_MAX=${BACKOFF_MAX:-512}
+BACKOFF_SKEW=${BACKOFF_SKEW:-7}
 RUN_TIMEOUT=${RUN_TIMEOUT:-120s}
 GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
 CFLAGS="-O0 -g -std=gnu11 -static -nostdlib -nostartfiles -nodefaultlibs -I${GEM5_ROOT}/include -I${GEM5_ROOT}/util/m5/src"
@@ -29,7 +32,7 @@ for seed in ${SEEDS}; do
         out="${RESULT_ROOT}/${mode}_seed_${seed}"
         rm -rf "${out}"
         mkdir -p "${out}"
-        extra=()
+        extra=(--tcc-conflict-backoff-base-cycles="$BACKOFF_BASE" --tcc-conflict-backoff-max-cycles="$BACKOFF_MAX" --tcc-conflict-backoff-core-skew-cycles="$BACKOFF_SKEW")
         if [[ "${mode}" == strict ]]; then
             extra+=(--tcc-strict-commit-boundary)
         fi

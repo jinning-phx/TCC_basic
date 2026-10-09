@@ -25,7 +25,7 @@
       {"state":"IL","event":"Data","next_state":"V","classification":"observed_reachable","rationale":"Data load fill completion observed."},
       {"state":"IL","event":"OtherWrite","next_state":"IL","classification":"observed_reachable","rationale":"Compatibility-write invalidation collided with an outstanding load miss."},
       {"state":"IW","event":"Data","next_state":"V","classification":"observed_reachable","rationale":"Store fill completion observed."},
-      {"state":"IW","event":"OwnCommit","next_state":"IW","classification":"observed_reachable","rationale":"Delayed local commit notification collided with a store miss."},
+      {"state":"IW","event":"OwnCommit","next_state":"IW","classification":"redundant","rationale":"Strict TCOMMIT blocking waits for a local store miss to complete before entering commit; this handler is retained for the historical polling/debug profile."},
       {"state":"V","event":"Commit","next_state":"I","classification":"observed_reachable","rationale":"Remote commit invalidated a valid copy."},
       {"state":"V","event":"Ifetch","next_state":"V","classification":"observed_reachable","rationale":"Instruction hit observed."},
       {"state":"V","event":"Load","next_state":"V","classification":"observed_reachable","rationale":"Data load hit observed."},

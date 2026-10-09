@@ -37,6 +37,8 @@ for case_spec in $CASES; do
              --tcc-conflict-backoff-core-skew-cycles="$skew")
     if test "$eager" -eq 1; then
         command+=(--tcc-eager-conflict-abort)
+    else
+        command+=(--tcc-deferred-conflict-abort)
     fi
     command+=(--cmd="$binary" --input="$input")
     printf '%q ' "${command[@]}" > "$out/command.txt"; printf '\n' >> "$out/command.txt"

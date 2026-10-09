@@ -5,13 +5,20 @@ GEM5_ROOT=${GEM5_ROOT:-/home/bxcui/gem5/gem5_v25_tcc}
 RESULT_ROOT=${RESULT_ROOT:-/home/bxcui/gem5/benchmarks/results/tcc_minimal_semantics}
 RUN_TIMEOUT=${RUN_TIMEOUT:-90s}
 REPETITIONS=${REPETITIONS:-3}
+STRICT_COMMIT_BOUNDARY=${STRICT_COMMIT_BOUNDARY:-0}
 CONFIG=${GEM5_ROOT}/configs/deprecated/example/se.py
 GEM5=${GEM5_ROOT}/build/X86_TCC/gem5.opt
 CFLAGS="-O0 -g -std=gnu11 -static -nostdlib -nostartfiles -nodefaultlibs -I${GEM5_ROOT}/include -I${GEM5_ROOT}/util/m5/src"
 M5LIB=${GEM5_ROOT}/util/m5/build/x86/out/libm5.a
+GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
 
 mkdir -p "${RESULT_ROOT}"
 printf 'test\trepetition\tcores\texit\tpass\tsim_ticks\tcommits\taborts\trestarts\n' > "${RESULT_ROOT}/summary.tsv"
+
+extra_args=()
+if [[ "${STRICT_COMMIT_BOUNDARY}" == 1 ]]; then
+    extra_args+=(--tcc-strict-commit-boundary)
+fi
 
 build()
 {
@@ -31,6 +38,7 @@ build tcc_buffered_store_packet_v25 tcc_buffered_store_packet.c
 build tcc_atomic_snapshot_v25 tcc_atomic_snapshot.c
 build tcc_cross_dirty_line_v25 tcc_cross_dirty_line.c
 build tcc_compat_partial_write_v25 tcc_compat_partial_write.c
+build tcc_repeat_read_conflict_v25 tcc_repeat_read_conflict.c
 for lines in 127 128 129; do
     build "tcc_capacity_write_${lines}_v25" tcc_capacity_sweep.c \
         -DWORKING_LINES="${lines}" -DTRANSACTIONS=4 -DACCESS_MODE=1
@@ -44,9 +52,11 @@ run_one()
     binary=$4
     out=${RESULT_ROOT}/${name}_r${repetition}
     mkdir -p "${out}"
+    LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
     timeout "${RUN_TIMEOUT}" "${GEM5}" -d "${out}" "${CONFIG}" \
         --ruby --cpu-type=TimingSimpleCPU --num-cpus="${cores}" \
         --cmd="${GEM5_ROOT}/tests/tm/${binary}" \
+        "${extra_args[@]}" \
         > "${out}/console.log" 2>&1
     status=$?
     pass=0
@@ -70,6 +80,7 @@ for repetition in $(seq 1 "${REPETITIONS}"); do
     run_one atomic_snapshot "${repetition}" 2 tcc_atomic_snapshot_v25
     run_one cross_dirty_line "${repetition}" 2 tcc_cross_dirty_line_v25
     run_one compat_partial_write "${repetition}" 2 tcc_compat_partial_write_v25
+    run_one repeat_read_conflict "${repetition}" 2 tcc_repeat_read_conflict_v25
     run_one capacity_write_127 "${repetition}" 1 tcc_capacity_write_127_v25
     run_one capacity_write_128 "${repetition}" 1 tcc_capacity_write_128_v25
     run_one capacity_write_129 "${repetition}" 1 tcc_capacity_write_129_v25

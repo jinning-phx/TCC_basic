@@ -176,6 +176,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
 
   action(allocateReadTBE, "ar", desc="Remember read requester") {
     peek(requestNetwork_in, RequestMsg) {
+      check_allocate(TBEs);
       TBEs.allocate(address);
       set_tbe(TBEs[address]);
       tbe.PhysicalAddress := address;
@@ -185,6 +186,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
 
   action(allocateWriteTBE, "aw", desc="Buffer compatibility write") {
     peek(requestNetwork_in, RequestMsg) {
+      check_allocate(TBEs);
       TBEs.allocate(address);
       set_tbe(TBEs[address]);
       tbe.PhysicalAddress := address;
@@ -208,6 +210,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
 
   action(allocateCommitTBE, "ac", desc="Privately collect commit data") {
     peek(requestNetwork_in, RequestMsg) {
+      check_allocate(TBEs);
       TBEs.allocate(address);
       set_tbe(TBEs[address]);
       tbe.PhysicalAddress := address;

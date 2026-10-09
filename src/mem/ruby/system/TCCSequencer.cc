@@ -456,8 +456,16 @@ TCCSequencer::makeRequest(PacketPtr pkt)
 
     fatal_if(pkt->isLLSC() || pkt->isAtomicOp() || pkt->req->isLockedRMW() ||
              pkt->req->isSwap(),
-             "Atomic/locked requests inside a basic TCC transaction are "
-             "not supported");
+             "Atomic/locked request inside basic TCC transaction: "
+             "core=%u tx=%llu pc=%#llx addr=%#llx "
+             "llsc=%d atomic=%d locked_rmw=%d swap=%d",
+             m_version,
+             static_cast<unsigned long long>(m_transaction_serial),
+             static_cast<unsigned long long>(
+                 system->threads[m_version]->pcState().instAddr()),
+             static_cast<unsigned long long>(pkt->getAddr()),
+             pkt->isLLSC(), pkt->isAtomicOp(), pkt->req->isLockedRMW(),
+             pkt->req->isSwap());
 
     const bool read_overflow = pkt->isRead() && readWouldOverflow(pkt->getAddr());
     const bool write_overflow = pkt->isWrite() && writeWouldOverflow(pkt);

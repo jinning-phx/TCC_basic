@@ -165,7 +165,7 @@ class TCCSequencer(RubySequencer):
         0, "deterministic per-core skew added to an enabled retry delay"
     )
     tcc_eager_conflict_abort = Param.Bool(
-        False, "restart immediately when a remote commit conflicts"
+        True, "restart immediately when a remote commit conflicts"
     )
     tcc_selective_commit_broadcast = Param.Bool(
         False, "send commit invalidations only to conservative cache sharers"

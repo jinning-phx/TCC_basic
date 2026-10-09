@@ -334,6 +334,8 @@ scheduleTmConflictRestart(ContextID id, bool suspend_now)
     tmRegisterCheckpoints.erase(checkpoint_it);
     if (suspend_now)
         tc->suspend();
+    else if (tc->status() == ThreadContext::Suspended)
+        suspend_now = true;
     else if (auto *timing_cpu =
                  dynamic_cast<TimingSimpleCPU *>(tc->getCpuPtr()))
         suspend_now = timing_cpu->requestTccSuspend(

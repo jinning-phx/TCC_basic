@@ -1,0 +1,89 @@
+# STAMP all-benchmark TCC reproduction
+
+This workflow ports and builds all eight STAMP applications, then runs a bounded
+Basic-TCC correctness profile. It is a validation profile, not a performance
+claim about the full STAMP reference inputs.
+
+## 1. Prepare a clean STAMP tree
+
+Starting from the downloaded archive:
+
+```bash
+cd /path/to/gem5_v25_tcc
+STAMP_ARCHIVE=/path/to/stamp-gold-master.zip \
+DEST_DIR=/path/to/stamp-gold-tcc-clean \
+BUILD_LOG_ROOT="$PWD/results/stamp_prepare" \
+util/tcc_experiments/stamp/prepare_stamp_tcc.sh
+```
+
+The command applies `stamp-gold-gem5-tcc.patch` and builds Bayes, Genome,
+Intruder, Kmeans, Labyrinth, SSCA2, Vacation, and Yada. It refuses to overwrite
+an existing destination.
+
+For an already extracted tree, set only `STAMP_ROOT`.
+
+## 2. Run all applications
+
+```bash
+STAMP_ROOT=/path/to/stamp-gold-tcc-clean/stamp-gold-master \
+CORES='2 4 8 16' TIMEOUT=10m \
+OUT_ROOT="$PWD/results/stamp_all_basic" \
+util/tcc_experiments/stamp/run_stamp_all_basic.sh
+```
+
+The runner fixes the model to the Basic global-token arbiter, enables the strict
+commit boundary and default eager conflict restart, and uses `TimingSimpleCPU`
+plus Ruby/TCC. It also enables deterministic retry backoff (base 8, maximum
+512, per-core skew 7 cycles). It records exact commands, console output,
+`stats.txt`, application validation status, and a tab-separated summary.
+Deferred conflict restart is not a valid STAMP correctness profile.
+
+The bounded inputs are deliberately small:
+
+- Bayes: 8 variables, 32 records;
+- Genome: gene 32, segment 8, 32 segments;
+- Intruder: 64 flows;
+- Kmeans: official `color100`, 4 clusters, one fixed iteration;
+- Labyrinth: deterministic 8x8x2 four-path input;
+- SSCA2: scale 13, seed 0;
+- Vacation: 1024 relations, 256 transactions;
+- Yada: official `spiral.2` input.
+
+A PASS requires simulator exit 0, at least one committed TCC transaction, no
+fatal/assertion marker, and an application-specific completion/correctness
+marker. Upstream Yada disables `mesh_check`; its PASS is therefore a bounded
+completion check and not an independent mesh oracle.
+
+## Current reproduced scope
+
+The following results use the same default eager-conflict correctness mode:
+
+| Application | Reproduced scope | Status | Evidence |
+|---|---:|---|---|
+| Bayes | 2 cores | PASS | 115 commits, 25 aborts |
+| Kmeans | 2 cores | PASS | 135 commits, 7 aborts |
+| Labyrinth | 2 cores | PASS | 12 commits, 3 aborts; output verification passed |
+| SSCA2 | 2 cores | PASS | 47,259 commits, 9 aborts |
+| Vacation | 2 cores | PASS | 256 commits, 0 aborts |
+| Yada | 2 cores | PASS* | 51 commits, 1 abort; completion oracle only |
+| Genome | 1 core | PASS | 232 commits, 0 aborts |
+| Genome | 2 cores | TIMEOUT | Trace shows progress but the bounded run did not complete |
+| Intruder | 2 cores | TIMEOUT | Trace shows transaction progress but the bounded run did not complete |
+
+The six two-core PASS results are stored under:
+
+- `results/stamp_all_default_eager_p2_20261009`;
+- `results/stamp_labyrinth_fixed_input_p2_20261009`;
+- `results/stamp_ssca2_default_eager_p2_20261009`.
+
+The one-core Genome PASS is in
+`results/stamp_genome_tiny_p1_20261009`. The Intruder and Genome timeouts are
+open progress/performance issues, not correctness passes. Bayes additionally
+passes a smaller bounded four-core input in
+`results/stamp_bayes_p4_default_fixed_tiny_20261009`.
+
+Therefore this stage demonstrates that all eight STAMP applications have been
+ported and built, and that six have passed the bounded two-core output oracle in
+the current correctness mode. It does **not** demonstrate an all-application
+2/4/8/16-core matrix. That matrix remains blocked on the two timeout cases and
+must be rerun at one frozen commit after those causes are resolved.

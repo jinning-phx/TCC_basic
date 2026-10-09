@@ -234,9 +234,14 @@ independent abstract commits.
 
 ### 7.6 Conflict and rollback
 
-An active non-owner transaction whose read set intersects a published remote
-write set becomes doomed and must abort/retry before successful commit. Once an
-owner begins private collection, the implementation forbids aborting that owner.
+In the default correctness profile, an active non-owner transaction whose read
+set intersects a published remote write set is marked for restart and is
+stopped/restarted before it can execute another guest-visible memory access.
+The repeated-read opacity microbenchmark verifies that the transaction cannot
+observe one value before the remote commit and the new value afterwards in the
+same attempt. Deferred restart remains available only as a legacy diagnostic
+mode and is outside this conformance claim. Once an owner begins private
+collection, the implementation forbids aborting that owner.
 This is safe only under the invariant that validation precedes collection and
 no second committer can publish while the owner holds the token.
 
@@ -261,8 +266,10 @@ Status meanings:
 | PO-08 | Basic two-core single-address conflicts preserve invariants and terminate. | `model_check_basic_tcc.py`: 52 states, 70 transitions, 4 terminal states. | Bounded proof for that finite domain only. |
 | PO-09 | Finite capacity boundary preserves semantics. | 127/128/129-line directed tests and serialized overflow policy. | Bounded evidence. |
 | PO-10 | Checkpoint restores every architecturally relevant effect. | PC/general-register tests on TimingSimpleCPU. | Partial; exceptions, Misc registers, I/O, and other CPU models are open. |
-| PO-11 | Every reachable C++/SLICC transition refines an allowed abstract step. | Directory 8/8 observed; collect/publish/release sends and ACKs now project into the phase contract; L1 transition classification exists. | Partial: commit-phase mapping is checked, but L1 dynamic transition coverage remains incomplete. |
+| PO-11 | Every reachable C++/SLICC transition refines an allowed abstract step. | Under the strict commit-boundary profile, all classified reachable transitions are observed: L1 28/28 (28/63 raw transitions) and Directory 21/21 (21/32 raw transitions); collect/publish/release sends and ACKs project into the phase contract. | Bounded evidence for the classified strict-profile state space; defensive/unproven transitions and other profiles remain open. |
 | PO-12 | FIFO/Timestamp preserve safety independently of their scheduling order. | Random trace matrix plus the Basic/FIFO/Timestamp variants in `model_check_tcc_phases.py`. | Bounded proof for the declared two-core/two-line domain. |
+| PO-13 | A remotely invalidated reader cannot continue and observe mixed committed versions in one attempt. | Eager conflict restart is the default; `tcc_repeat_read_conflict` forces a read/remote-commit/reread schedule and requires one restart plus the post-restart snapshot. | Enforced for the stated TimingSimpleCPU path + bounded evidence. |
+| PO-14 | Restarting a thread already suspended at the strict commit boundary cannot leave a stale suspend request. | `scheduleTmConflictRestart` recognizes an already suspended context; strict randomized seed 29 exercises abort-from-wait and completes. | Enforced for TimingSimpleCPU + bounded regression evidence. |
 
 ## 9. Timing decomposition
 
@@ -339,9 +346,10 @@ Not yet defensible:
 4. **Completed:** extend the concrete trace with per-line collect,
    publish/install, and release send/ACK events; cross-check every aggregate
    event count against gem5 statistics.
-5. Exercise or prove unreachable every L1 transition currently classified as
-   reachable-but-uncovered or defensive/unknown.
-6. Rerun directed semantics, randomized histories, transition coverage, and
-   STAMP output oracles at one repository commit.
-7. Freeze a conformance report containing commands, commit, configurations,
-   result paths, and explicit claim boundaries before resuming WCL experiments.
+5. **Completed for the strict classified target:** all 28 L1 and 21 Directory
+   transitions classified reachable have been observed; retained defensive
+   handlers remain explicitly outside the reachability proof.
+6. **Completed for the Basic conformance bundle:** directed semantics,
+   randomized histories, and transition coverage pass in one command.
+7. Freeze the STAMP output-oracle matrix at one repository commit after the
+   remaining Genome and Intruder multicore timeout causes are resolved.

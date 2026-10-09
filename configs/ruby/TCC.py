@@ -36,9 +36,16 @@ def define_options(parser):
         "--tcc-conflict-backoff-core-skew-cycles", type=int, default=0,
         help="deterministic per-core skew added to an enabled retry delay",
     )
-    parser.add_argument(
-        "--tcc-eager-conflict-abort", action="store_true",
-        help="abort and restart immediately when a remote commit conflicts",
+    conflict_abort = parser.add_mutually_exclusive_group()
+    conflict_abort.add_argument(
+        "--tcc-eager-conflict-abort", dest="tcc_eager_conflict_abort",
+        action="store_true", default=True,
+        help="abort and restart immediately when a remote commit conflicts (default)",
+    )
+    conflict_abort.add_argument(
+        "--tcc-deferred-conflict-abort", dest="tcc_eager_conflict_abort",
+        action="store_false",
+        help="legacy diagnostic mode; may violate opacity before commit",
     )
     parser.add_argument(
         "--tcc-selective-commit-broadcast", action="store_true",
