@@ -127,7 +127,7 @@ for app in $BENCHMARKS; do
       echo "$simulator_status" > "$out/simulator.exit.status"
 
       commits=0
-      [[ -f $out/stats.txt ]] && commits=$(sum_stat "$out/stats.txt" m_tm_commits)
+      [[ -s $out/stats.txt ]] && commits=$(sum_stat "$out/stats.txt" m_tm_commits)
       validation=FAIL
       if (( simulator_status == 0 && commits > 0 )) &&
          marker_ok "$app" "$out/console.log" &&
@@ -142,7 +142,7 @@ for app in $BENCHMARKS; do
     simulator_status=$(<"$out/simulator.exit.status")
     validation=$(<"$out/validation.status")
     stats="$out/stats.txt"
-    if [[ -f $stats ]]; then
+    if [[ -s $stats ]]; then
       sim_ticks=$(awk '$1=="simTicks"{printf "%.0f",$2; exit}' "$stats")
       commits=$(sum_stat "$stats" m_tm_commits)
       aborts=$(sum_stat "$stats" m_tm_aborts)
@@ -154,7 +154,7 @@ for app in $BENCHMARKS; do
       timestamp_waits=$(sum_stat "$stats" m_tcc_timestamp_order_waits)
       abort_rate=$(awk -v a="$aborts" -v c="$commits" 'BEGIN {if(a+c==0) printf "0.000000"; else printf "%.6f", a/(a+c)}')
     else
-      sim_ticks=NA commits=0 aborts=0 abort_rate=NA max_wait=NA
+      sim_ticks=NA commits=NA aborts=NA abort_rate=NA max_wait=NA
       data_wait=NA publish_wait=NA release_wait=NA network_waits=NA timestamp_waits=NA
     fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \

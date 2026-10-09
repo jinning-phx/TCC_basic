@@ -38,6 +38,12 @@ plus Ruby/TCC. It also enables deterministic retry backoff (base 8, maximum
 `stats.txt`, application validation status, and a tab-separated summary.
 Deferred conflict restart is not a valid STAMP correctness profile.
 
+The GEM5_TCC adapter ends a successful run at `TM_SHUTDOWN` with
+`fflush(NULL); m5_exit(0)`. STAMP reaches this point only after printing its
+application oracle. This avoids a gem5 SE-mode pthread teardown fault observed
+after correct output at 8+ cores. It deliberately does not claim to validate
+STAMP allocator destruction or pthread-pool teardown.
+
 The bounded inputs are deliberately small:
 
 - Bayes: 8 variables, 32 records;
@@ -92,3 +98,31 @@ Therefore this stage demonstrates that all eight STAMP applications have been
 ported, built, and passed the bounded two-core output oracle in the current
 correctness mode. It does **not** demonstrate an all-application 2/4/8/16-core
 matrix. That matrix is the next experiment and must use one frozen commit.
+
+## Scale-out status (2026-10-10)
+
+The fresh-ZIP adapter build passes for all eight applications. With the Basic
+arbiter, strict commit boundary, eager conflict restart, and the bounded inputs
+above, the current scale-out evidence is:
+
+| Cores | PASS | FAIL/timeout | Not run |
+|---:|---|---|---|
+| 2 | 7 in the latest shutdown-boundary rerun | Genome timed out in that rerun; an earlier clean-patch run passed with a matching sequence | 0 |
+| 4 | Genome, Intruder, Kmeans, Labyrinth, SSCA2, Vacation, Yada | Bayes timed out | 0 |
+| 8 | Labyrinth, Vacation, Yada | Genome result mismatch/crash in an earlier run; Intruder crashed; Kmeans and SSCA2 timed out | Bayes (stopped after its 4-core timeout) |
+| 16 | Labyrinth, Vacation, Yada | Genome timed out; an earlier run printed a matching sequence before teardown failed | Bayes, Intruder, Kmeans, SSCA2 |
+
+Vacation and Yada at eight cores previously printed correct output and then
+faulted in pthread cleanup. After the explicit `m5_exit` shutdown boundary they
+both pass: Vacation has 256 commits and 4 aborts; Yada has 81 commits and 27
+aborts. This isolates and repairs a simulation-exit problem without changing
+transaction execution or accepting an incorrect application oracle.
+
+The same adapter also passes selected 16-core points: Labyrinth records 40
+commits/50 aborts, Vacation 256/12, and Yada 97/66. These are bounded
+correctness points, not proof of full-matrix scalability.
+
+Timeouts do not have a final `stats.txt`; the runner now reports their metric
+fields as `NA` rather than presenting missing data as zero. The high-core
+timeouts and pre-oracle crashes remain open progress/correctness issues, not
+performance results.

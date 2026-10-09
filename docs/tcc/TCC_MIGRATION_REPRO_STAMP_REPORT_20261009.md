@@ -62,6 +62,17 @@ inside a transaction after `constructEntries` filled. The adapter patch now
 includes `GEM5_TCC` at all three parallel-partition sites. The same source tree
 then completes at two cores with a correct reconstructed sequence.
 
+### 2.6 STAMP simulation-exit boundary
+
+At eight cores, Vacation and Yada completed their application checks and printed
+correct results, but gem5 later faulted while the STAMP pthread pool was being
+destroyed. The GEM5_TCC adapter now flushes output and invokes `m5_exit(0)` from
+`TM_SHUTDOWN`, which is reached after each application's oracle. A fresh archive
+still patches and builds all eight applications. Vacation and Yada now pass at
+eight cores with 256/4 and 81/27 commits/aborts respectively. This validates the
+application-through-oracle interval; it does not validate post-oracle allocator
+or pthread teardown.
+
 ## 3. One-command Basic conformance reproduction
 
 Command:
@@ -138,11 +149,22 @@ unreachability of retained defensive transitions, a full all-application
 2/4/8/16 matrix, reference-input performance, or a formal worst-case latency
 bound.
 
+Scale-out testing also exposes remaining limitations. At four cores, seven of
+eight applications pass and Bayes times out. At eight cores, Labyrinth,
+Vacation, and Yada pass; Genome/Intruder fail before a valid clean exit and
+Kmeans/SSCA2 time out. A current Genome 16-core rerun also times out. These are
+open progress or high-core integration failures, not evidence of incorrect
+zero-commit executions: timed-out simulations do not emit final statistics.
+Selected 16-core bounded points do pass: Labyrinth records 40 commits/50
+aborts, Vacation 256/12, and Yada 97/66.
+
 ## 6. Next priority
 
-1. Freeze the adapter and correctness-mode commit, then run the full 2/4/8/16
-   Basic matrix with identical parameters, seeds, oracles, and timeouts.
-2. Add per-application workload metadata to the summary so bounded correctness
-   inputs cannot be mistaken for STAMP reference performance inputs.
-3. Only after the correctness matrix is frozen, compare FIFO/Timestamp timing
-   and derive observed latency distributions separately from formal WCL bounds.
+1. Freeze the adapter and reproduce the current pass/fail matrix at least three
+   times, because Genome demonstrates run-to-run progress sensitivity.
+2. Diagnose Basic-TCC high-core progress using per-phase wait, conflict-retry,
+   and transaction-age statistics; keep application-oracle failures separate
+   from host-timeout failures.
+3. After the correctness/progress boundary is stable, compare FIFO/Timestamp
+   timing and derive observed latency distributions separately from formal WCL
+   bounds.
