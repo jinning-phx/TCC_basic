@@ -60,10 +60,11 @@ class TCCSequencer : public Sequencer
     { return m_tm_active || m_restart_timestamp_valid; }
     uint64_t tmConsecutiveConflictAborts() const
     { return m_consecutive_conflict_aborts; }
+    uint64_t tmTransactionSerial() const { return m_transaction_serial; }
     bool tccEventDrivenCommit() const { return m_event_driven_commit; }
     bool tccCommitReadyReadConflict(
         const std::set<Addr> &write_lines) const;
-    bool tccRetryPriorityReadConflict(
+    bool tccRetryPriorityBlocks(
         const std::set<Addr> &write_lines) const;
     void tccRecordCommitSuspend();
     void tccRecordEventCommitCompletion();
@@ -106,6 +107,12 @@ class TCCSequencer : public Sequencer
     void finishTimestampOrderWait();
     void finishConflictCommitDeferral();
     void finishRetryPriorityDeferral();
+    void finishExecutionPhase();
+    void recordTokenBlocker(int64_t blocker);
+    void finishTokenBlockerSegment();
+    void finishTokenWait();
+    void finishPacketWait();
+    void recordRetryPriorityBlocker(int64_t blocker);
     uint64_t currentInstructionCount() const;
     void recordConflictProgress();
     void recordCommitProgress();
@@ -133,6 +140,7 @@ class TCCSequencer : public Sequencer
     const bool m_conflict_aware_commit_deferral;
     const unsigned m_conflict_aware_commit_max_cycles;
     const bool m_retry_priority_deferral;
+    const bool m_retry_priority_exclusive;
     const unsigned m_retry_priority_min_aborts;
     const unsigned m_retry_priority_max_cycles;
     const unsigned m_retry_priority_progress_margin_instructions;
@@ -147,6 +155,10 @@ class TCCSequencer : public Sequencer
     bool m_timestamp_order_wait_active = false;
     bool m_conflict_commit_deferral_active = false;
     bool m_retry_priority_deferral_active = false;
+    bool m_retry_priority_budget_exhausted = false;
+    bool m_execution_phase_active = false;
+    bool m_token_wait_active = false;
+    bool m_packet_wait_active = false;
     bool m_overflow_serialized = false;
     bool m_overflow_waiting = false;
     bool m_read_overflowed = false;
@@ -178,6 +190,14 @@ class TCCSequencer : public Sequencer
     Tick m_timestamp_order_wait_start_tick = 0;
     Tick m_conflict_commit_deferral_start_tick = 0;
     Tick m_retry_priority_deferral_start_tick = 0;
+    uint64_t m_retry_priority_consumed_cycles = 0;
+    Tick m_token_wait_start_tick = 0;
+    Tick m_packet_wait_start_tick = 0;
+    int64_t m_token_blocker_context = -1;
+    uint64_t m_token_blocker_transaction = 0;
+    Tick m_token_blocker_start_tick = 0;
+    int64_t m_retry_priority_blocker_context = -1;
+    uint64_t m_retry_priority_blocker_transaction = 0;
     bool m_conflict_recorded_this_transaction = false;
     bool m_conflict_progress_pending = false;
     Tick m_first_conflict_tick = 0;
@@ -254,6 +274,39 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_retry_priority_deferred_transactions;
     statistics::Scalar m_tcc_retry_priority_deferral_cycles;
     statistics::Scalar m_tcc_retry_priority_deferral_overrides;
+    statistics::Scalar m_tcc_retry_priority_exclusive_blocks;
+    statistics::Scalar m_tcc_retry_priority_blocker_switches;
+    statistics::Scalar m_tcc_retry_priority_max_deferral_cycles;
+    statistics::Scalar m_tcc_retry_priority_max_blocker_context;
+    statistics::Scalar m_tcc_retry_priority_max_blocker_transaction;
+    statistics::Scalar m_tcc_execution_cycles;
+    statistics::Scalar m_tcc_max_execution_cycles;
+    statistics::Scalar m_tcc_execution_attempts;
+    statistics::Scalar m_tcc_token_wait_cycles;
+    statistics::Scalar m_tcc_max_token_wait_cycles;
+    statistics::Scalar m_tcc_token_wait_transactions;
+    statistics::Scalar m_tcc_packet_wait_cycles;
+    statistics::Scalar m_tcc_max_packet_wait_cycles;
+    statistics::Scalar m_tcc_packet_wait_transactions;
+    statistics::Scalar m_tcc_max_commit_data_wait_cycles;
+    statistics::Scalar m_tcc_max_commit_publish_wait_cycles;
+    statistics::Scalar m_tcc_max_commit_release_wait_cycles;
+    statistics::Scalar m_tcc_aborted_transaction_cycles;
+    statistics::Scalar m_tcc_max_aborted_transaction_cycles;
+    statistics::Scalar m_tcc_token_blocker_observations;
+    statistics::Scalar m_tcc_token_blocker_switches;
+    statistics::Scalar m_tcc_unknown_token_blocker_observations;
+    statistics::Scalar m_tcc_token_blocker_wait_cycles;
+    statistics::Scalar m_tcc_max_token_blocker_wait_cycles;
+    statistics::Scalar m_tcc_max_token_blocker_context;
+    statistics::Scalar m_tcc_max_token_blocker_transaction;
+    statistics::Histogram m_tcc_execution_cycle_distribution;
+    statistics::Histogram m_tcc_token_wait_cycle_distribution;
+    statistics::Histogram m_tcc_packet_wait_cycle_distribution;
+    statistics::Histogram m_tcc_commit_data_wait_distribution;
+    statistics::Histogram m_tcc_commit_publish_wait_distribution;
+    statistics::Histogram m_tcc_commit_release_wait_distribution;
+    statistics::Histogram m_tcc_aborted_transaction_cycle_distribution;
     statistics::Histogram m_tcc_committed_transaction_cycles;
     statistics::Histogram m_tcc_committed_transaction_instructions;
     statistics::Histogram m_tcc_first_conflict_age_cycles;

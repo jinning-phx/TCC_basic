@@ -76,6 +76,13 @@ def define_options(parser):
         help="protect a repeatedly aborted conflicting retry",
     )
     parser.add_argument(
+        "--tcc-retry-priority-exclusive", action="store_true",
+        help=(
+            "during bounded retry-priority protection, defer every remote "
+            "writer instead of only writers already intersecting the read set"
+        ),
+    )
+    parser.add_argument(
         "--tcc-retry-priority-min-aborts", type=int, default=2,
         help="minimum consecutive aborts before retry-priority protection",
     )
@@ -175,6 +182,9 @@ def create_system(
             ),
             tcc_retry_priority_deferral=(
                 options.tcc_retry_priority_deferral
+            ),
+            tcc_retry_priority_exclusive=(
+                options.tcc_retry_priority_exclusive
             ),
             tcc_retry_priority_min_aborts=(
                 options.tcc_retry_priority_min_aborts

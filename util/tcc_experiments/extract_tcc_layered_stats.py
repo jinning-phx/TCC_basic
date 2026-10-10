@@ -28,6 +28,21 @@ def maximum_suffix(values, suffix):
     return max(matches, default=0.0)
 
 
+def maximum_owner(values, metric_suffix, owner_suffixes):
+    """Return the maximum metric and same-sequencer owner fields."""
+    matches = [
+        (metric, key[:-len(metric_suffix)])
+        for key, metric in values.items()
+        if key.endswith(metric_suffix)
+    ]
+    if not matches:
+        return (0.0,) + (0.0,) * len(owner_suffixes)
+    metric, prefix = max(matches, key=lambda item: item[0])
+    return (metric,) + tuple(
+        values.get(prefix + suffix, 0.0) for suffix in owner_suffixes
+    )
+
+
 def value(values, key):
     return values.get(key, 0.0)
 
@@ -43,6 +58,22 @@ def extract(path, label):
     commits = total_suffix(stats, ".m_tm_commits")
     aborts = total_suffix(stats, ".m_tm_aborts")
     attempts = commits + aborts
+    token_blocker = maximum_owner(
+        stats,
+        ".m_tcc_max_token_blocker_wait_cycles",
+        (
+            ".m_tcc_max_token_blocker_context",
+            ".m_tcc_max_token_blocker_transaction",
+        ),
+    )
+    retry_blocker = maximum_owner(
+        stats,
+        ".m_tcc_retry_priority_max_deferral_cycles",
+        (
+            ".m_tcc_retry_priority_max_blocker_context",
+            ".m_tcc_retry_priority_max_blocker_transaction",
+        ),
+    )
 
     initial_writes = value(
         stats, "system.ruby.Directory_Controller.I.Write")
@@ -67,6 +98,24 @@ def extract(path, label):
             stats, ".m_tm_commit_wait_cycles"),
         "commit_retries": total_suffix(
             stats, ".m_tcc_commit_retries"),
+        "execution_cycles": total_suffix(
+            stats, ".m_tcc_execution_cycles"),
+        "max_execution_cycles": maximum_suffix(
+            stats, ".m_tcc_max_execution_cycles"),
+        "execution_attempts": total_suffix(
+            stats, ".m_tcc_execution_attempts"),
+        "token_wait_cycles": total_suffix(
+            stats, ".m_tcc_token_wait_cycles"),
+        "max_token_wait_cycles": maximum_suffix(
+            stats, ".m_tcc_max_token_wait_cycles"),
+        "token_wait_transactions": total_suffix(
+            stats, ".m_tcc_token_wait_transactions"),
+        "packet_wait_cycles": total_suffix(
+            stats, ".m_tcc_packet_wait_cycles"),
+        "max_packet_wait_cycles": maximum_suffix(
+            stats, ".m_tcc_max_packet_wait_cycles"),
+        "packet_wait_transactions": total_suffix(
+            stats, ".m_tcc_packet_wait_transactions"),
         "timestamp_max_wait_cycles": maximum_suffix(
             stats, ".m_tcc_timestamp_max_wait_cycles"),
         "collect_wait_cycles": total_suffix(
@@ -75,6 +124,42 @@ def extract(path, label):
             stats, ".m_tcc_commit_publish_wait_cycles"),
         "release_wait_cycles": total_suffix(
             stats, ".m_tcc_commit_release_wait_cycles"),
+        "max_collect_wait_cycles": maximum_suffix(
+            stats, ".m_tcc_max_commit_data_wait_cycles"),
+        "max_publish_wait_cycles": maximum_suffix(
+            stats, ".m_tcc_max_commit_publish_wait_cycles"),
+        "max_release_wait_cycles": maximum_suffix(
+            stats, ".m_tcc_max_commit_release_wait_cycles"),
+        "aborted_transaction_cycles": total_suffix(
+            stats, ".m_tcc_aborted_transaction_cycles"),
+        "max_aborted_transaction_cycles": maximum_suffix(
+            stats, ".m_tcc_max_aborted_transaction_cycles"),
+        "max_consecutive_conflict_aborts": maximum_suffix(
+            stats, ".m_tcc_max_consecutive_conflict_aborts"),
+        "token_blocker_observations": total_suffix(
+            stats, ".m_tcc_token_blocker_observations"),
+        "token_blocker_switches": total_suffix(
+            stats, ".m_tcc_token_blocker_switches"),
+        "unknown_token_blocker_observations": total_suffix(
+            stats, ".m_tcc_unknown_token_blocker_observations"),
+        "token_blocker_wait_cycles": total_suffix(
+            stats, ".m_tcc_token_blocker_wait_cycles"),
+        "max_token_blocker_wait_cycles": token_blocker[0],
+        "max_token_blocker_context": token_blocker[1],
+        "max_token_blocker_transaction": token_blocker[2],
+        "retry_priority_checks": total_suffix(
+            stats, ".m_tcc_retry_priority_deferral_checks"),
+        "retry_priority_transactions": total_suffix(
+            stats, ".m_tcc_retry_priority_deferred_transactions"),
+        "retry_priority_cycles": total_suffix(
+            stats, ".m_tcc_retry_priority_deferral_cycles"),
+        "retry_priority_overrides": total_suffix(
+            stats, ".m_tcc_retry_priority_deferral_overrides"),
+        "retry_priority_exclusive_blocks": total_suffix(
+            stats, ".m_tcc_retry_priority_exclusive_blocks"),
+        "max_retry_priority_cycles": retry_blocker[0],
+        "max_retry_priority_blocker_context": retry_blocker[1],
+        "max_retry_priority_blocker_transaction": retry_blocker[2],
         "network_waits": total_suffix(
             stats, ".m_tcc_network_waits"),
         "commit_data_source_waits": total_suffix(

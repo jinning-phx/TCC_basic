@@ -185,6 +185,10 @@ class TCCSequencer(RubySequencer):
     tcc_retry_priority_deferral = Param.Bool(
         False, "briefly protect a repeatedly aborted conflicting transaction"
     )
+    tcc_retry_priority_exclusive = Param.Bool(
+        False,
+        "temporarily defer every remote writer while a bounded retry is protected",
+    )
     tcc_retry_priority_min_aborts = Param.Unsigned(
         2, "minimum consecutive aborts before retry-priority protection"
     )

@@ -332,6 +332,47 @@ RubySystem::tccAcquireCommit(uint32_t id)
     return true;
 }
 
+int64_t
+RubySystem::tccCommitBlocker(uint32_t id) const
+{
+    if (m_tcc_commit_owner != -1 &&
+        m_tcc_commit_owner != static_cast<int64_t>(id)) {
+        return m_tcc_commit_owner;
+    }
+
+    if ((m_tcc_fair_commit_arbiter || m_tcc_adaptive_commit_arbiter) &&
+        !m_tcc_commit_waiters.empty() &&
+        m_tcc_commit_waiters.front() != id) {
+        return m_tcc_commit_waiters.front();
+    }
+
+    if (!m_tcc_timestamp_commit_arbiter)
+        return -1;
+
+    auto *requester = getTCCSequencer(id);
+    if (!requester || !requester->tmActive())
+        return -1;
+
+    int64_t blocker = -1;
+    uint64_t blocker_timestamp = std::numeric_limits<uint64_t>::max();
+    const uint64_t timestamp = requester->tmTimestamp();
+    for (const auto &[other_id, sequencer] : m_tcc_sequencers) {
+        if (other_id == id || !sequencer->tmTimestampBlocksCommit())
+            continue;
+        const uint64_t other_timestamp = sequencer->tmTimestamp();
+        const bool older = other_timestamp < timestamp ||
+            (other_timestamp == timestamp && other_id < id);
+        if (older &&
+            (blocker == -1 || other_timestamp < blocker_timestamp ||
+             (other_timestamp == blocker_timestamp &&
+              other_id < static_cast<uint32_t>(blocker)))) {
+            blocker = other_id;
+            blocker_timestamp = other_timestamp;
+        }
+    }
+    return blocker;
+}
+
 bool
 RubySystem::tccShouldDeferCommit(
     uint32_t id, Tick commit_attempt_tick,
@@ -357,13 +398,17 @@ RubySystem::tccShouldDeferCommit(
     return false;
 }
 
-bool
-RubySystem::tccShouldDeferForRetry(
+int64_t
+RubySystem::tccRetryPriorityBlocker(
     uint32_t id, uint64_t conflict_aborts, Tick begin_tick,
     const std::set<Addr> &write_lines) const
 {
     if (write_lines.empty())
-        return false;
+        return -1;
+
+    int64_t blocker = -1;
+    uint64_t blocker_aborts = 0;
+    Tick blocker_begin = 0;
 
     for (const auto &[other_id, sequencer] : m_tcc_sequencers) {
         if (other_id == id || sequencer->tmCommitTokenAcquired())
@@ -376,12 +421,22 @@ RubySystem::tccShouldDeferForRetry(
             (other_aborts == conflict_aborts && other_begin < begin_tick) ||
             (other_aborts == conflict_aborts && other_begin == begin_tick &&
              other_id < id);
-        if (other_has_priority &&
-            sequencer->tccRetryPriorityReadConflict(write_lines)) {
-            return true;
+        if (!other_has_priority ||
+            !sequencer->tccRetryPriorityBlocks(write_lines))
+            continue;
+
+        const bool outranks_current = blocker == -1 ||
+            other_aborts > blocker_aborts ||
+            (other_aborts == blocker_aborts && other_begin < blocker_begin) ||
+            (other_aborts == blocker_aborts && other_begin == blocker_begin &&
+             other_id < static_cast<uint32_t>(blocker));
+        if (outranks_current) {
+            blocker = other_id;
+            blocker_aborts = other_aborts;
+            blocker_begin = other_begin;
         }
     }
-    return false;
+    return blocker;
 }
 
 void

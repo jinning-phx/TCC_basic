@@ -14,6 +14,7 @@
 #include "mem/ruby/structures/CacheMemory.hh"
 #include "mem/ruby/system/RubySystem.hh"
 #include "mem/simple_mem.hh"
+#include "sim/eventq.hh"
 #include "sim/pseudo_inst.hh"
 #include "sim/system.hh"
 
@@ -50,6 +51,7 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_conflict_aware_commit_max_cycles(
           p.tcc_conflict_aware_commit_max_cycles),
       m_retry_priority_deferral(p.tcc_retry_priority_deferral),
+      m_retry_priority_exclusive(p.tcc_retry_priority_exclusive),
       m_retry_priority_min_aborts(p.tcc_retry_priority_min_aborts),
       m_retry_priority_max_cycles(p.tcc_retry_priority_max_cycles),
       m_retry_priority_progress_margin_instructions(
@@ -157,6 +159,72 @@ TCCSequencer::TCCSequencer(const Params &p)
                "cycles deferred for protected retry transactions"),
       ADD_STAT(m_tcc_retry_priority_deferral_overrides,
                "retry-priority deferrals released at the progress bound"),
+      ADD_STAT(m_tcc_retry_priority_exclusive_blocks,
+               "bounded retry-priority deferrals using exclusive protection"),
+      ADD_STAT(m_tcc_retry_priority_blocker_switches,
+               "changes in the retry-priority transaction blocking a commit"),
+      ADD_STAT(m_tcc_retry_priority_max_deferral_cycles,
+               "maximum bounded retry-priority deferral in cycles"),
+      ADD_STAT(m_tcc_retry_priority_max_blocker_context,
+               "context responsible for the maximum retry-priority deferral"),
+      ADD_STAT(m_tcc_retry_priority_max_blocker_transaction,
+               "transaction responsible for the maximum retry-priority deferral"),
+      ADD_STAT(m_tcc_execution_cycles,
+               "cycles from TSTART to first TCOMMIT attempt or abort"),
+      ADD_STAT(m_tcc_max_execution_cycles,
+               "maximum transaction execution phase in cycles"),
+      ADD_STAT(m_tcc_execution_attempts,
+               "transaction attempts with a completed execution phase"),
+      ADD_STAT(m_tcc_token_wait_cycles,
+               "cycles spent in commit-token arbitration"),
+      ADD_STAT(m_tcc_max_token_wait_cycles,
+               "maximum commit-token arbitration wait in cycles"),
+      ADD_STAT(m_tcc_token_wait_transactions,
+               "transaction attempts that entered token arbitration"),
+      ADD_STAT(m_tcc_packet_wait_cycles,
+               "cycles spent on modeled commit-packet serialization"),
+      ADD_STAT(m_tcc_max_packet_wait_cycles,
+               "maximum commit-packet serialization wait in cycles"),
+      ADD_STAT(m_tcc_packet_wait_transactions,
+               "transactions that entered commit-packet serialization"),
+      ADD_STAT(m_tcc_max_commit_data_wait_cycles,
+               "maximum collect-phase acknowledgement wait in cycles"),
+      ADD_STAT(m_tcc_max_commit_publish_wait_cycles,
+               "maximum publish-phase acknowledgement wait in cycles"),
+      ADD_STAT(m_tcc_max_commit_release_wait_cycles,
+               "maximum release-phase acknowledgement wait in cycles"),
+      ADD_STAT(m_tcc_aborted_transaction_cycles,
+               "cycles consumed by transaction attempts that aborted"),
+      ADD_STAT(m_tcc_max_aborted_transaction_cycles,
+               "maximum cycles consumed by one aborted transaction attempt"),
+      ADD_STAT(m_tcc_token_blocker_observations,
+               "failed token attempts with a known blocking context"),
+      ADD_STAT(m_tcc_token_blocker_switches,
+               "changes in the context blocking one token waiter"),
+      ADD_STAT(m_tcc_unknown_token_blocker_observations,
+               "failed token attempts without an identifiable blocker"),
+      ADD_STAT(m_tcc_token_blocker_wait_cycles,
+               "token wait cycles attributed to identified blockers"),
+      ADD_STAT(m_tcc_max_token_blocker_wait_cycles,
+               "maximum continuous wait attributed to one blocker"),
+      ADD_STAT(m_tcc_max_token_blocker_context,
+               "context responsible for the maximum blocker interval"),
+      ADD_STAT(m_tcc_max_token_blocker_transaction,
+               "transaction responsible for the maximum blocker interval"),
+      ADD_STAT(m_tcc_execution_cycle_distribution,
+               "distribution of transaction execution-phase cycles"),
+      ADD_STAT(m_tcc_token_wait_cycle_distribution,
+               "distribution of commit-token arbitration cycles"),
+      ADD_STAT(m_tcc_packet_wait_cycle_distribution,
+               "distribution of commit-packet serialization cycles"),
+      ADD_STAT(m_tcc_commit_data_wait_distribution,
+               "distribution of collect-phase wait cycles"),
+      ADD_STAT(m_tcc_commit_publish_wait_distribution,
+               "distribution of publish-phase wait cycles"),
+      ADD_STAT(m_tcc_commit_release_wait_distribution,
+               "distribution of release-phase wait cycles"),
+      ADD_STAT(m_tcc_aborted_transaction_cycle_distribution,
+               "distribution of aborted transaction-attempt cycles"),
       ADD_STAT(m_tcc_committed_transaction_cycles,
                "cycles in successfully committed TCC transaction attempts"),
       ADD_STAT(m_tcc_committed_transaction_instructions,
@@ -208,6 +276,8 @@ TCCSequencer::TCCSequencer(const Params &p)
              "Retry-priority deferral requires a non-zero bound");
     fatal_if(m_retry_priority_deferral && !m_retry_priority_min_aborts,
              "Retry-priority deferral requires a non-zero abort threshold");
+    fatal_if(m_retry_priority_exclusive && !m_retry_priority_deferral,
+             "Exclusive retry-priority protection requires retry deferral");
     fatal_if(m_conflict_aware_commit_deferral && m_retry_priority_deferral,
              "Commit-ready and retry-priority deferral cannot both be enabled");
     fatal_if(s_by_context.count(m_version),
@@ -229,6 +299,14 @@ TCCSequencer::TCCSequencer(const Params &p)
     m_tcc_conflict_estimated_remaining_instructions.init(20).flags(
         progress_flags);
     m_tcc_conflict_estimated_progress_percent.init(20).flags(progress_flags);
+    m_tcc_execution_cycle_distribution.init(20).flags(progress_flags);
+    m_tcc_token_wait_cycle_distribution.init(20).flags(progress_flags);
+    m_tcc_packet_wait_cycle_distribution.init(20).flags(progress_flags);
+    m_tcc_commit_data_wait_distribution.init(20).flags(progress_flags);
+    m_tcc_commit_publish_wait_distribution.init(20).flags(progress_flags);
+    m_tcc_commit_release_wait_distribution.init(20).flags(progress_flags);
+    m_tcc_aborted_transaction_cycle_distribution.init(20).flags(
+        progress_flags);
 
     s_by_context[m_version] = this;
     m_ruby_system->registerTCCSequencer(m_version, this);
@@ -288,11 +366,17 @@ TCCSequencer::tryAcquireCommitToken()
 {
     if (m_commit_token_acquired)
         return true;
+    if (!m_token_wait_active) {
+        m_token_wait_active = true;
+        m_token_wait_start_tick = curTick();
+    }
     if (!m_ruby_system->tccAcquireCommit(m_version)) {
+        recordTokenBlocker(m_ruby_system->tccCommitBlocker(m_version));
         ++m_tcc_commit_retries;
         return false;
     }
     m_commit_token_acquired = true;
+    finishTokenWait();
     ++m_tcc_commit_grants;
     return true;
 }
@@ -565,6 +649,18 @@ TCCSequencer::tmBegin()
     m_commit_data_wait_start_tick = 0;
     m_commit_publish_wait_start_tick = 0;
     m_commit_release_wait_start_tick = 0;
+    m_execution_phase_active = true;
+    m_token_wait_active = false;
+    m_packet_wait_active = false;
+    m_token_wait_start_tick = 0;
+    m_packet_wait_start_tick = 0;
+    m_token_blocker_context = -1;
+    m_token_blocker_transaction = 0;
+    m_token_blocker_start_tick = 0;
+    m_retry_priority_blocker_context = -1;
+    m_retry_priority_blocker_transaction = 0;
+    m_retry_priority_budget_exhausted = false;
+    m_retry_priority_consumed_cycles = 0;
     m_transaction_timestamp = m_ruby_system->tccAllocateTimestamp();
     fatal_if(m_transaction_serial == std::numeric_limits<uint64_t>::max(),
              "TCC transaction serial space exhausted");
@@ -639,9 +735,151 @@ TCCSequencer::finishRetryPriorityDeferral()
 {
     if (!m_retry_priority_deferral_active)
         return;
-    m_tcc_retry_priority_deferral_cycles += static_cast<uint64_t>(
+    const uint64_t cycles = static_cast<uint64_t>(
         ticksToCycles(curTick() - m_retry_priority_deferral_start_tick));
+    m_tcc_retry_priority_deferral_cycles += cycles;
+    m_retry_priority_consumed_cycles += cycles;
+    if (m_retry_priority_consumed_cycles >
+        m_tcc_retry_priority_max_deferral_cycles.value()) {
+        m_tcc_retry_priority_max_deferral_cycles =
+            m_retry_priority_consumed_cycles;
+        if (m_retry_priority_blocker_context >= 0) {
+            m_tcc_retry_priority_max_blocker_context =
+                m_retry_priority_blocker_context;
+            m_tcc_retry_priority_max_blocker_transaction =
+                m_retry_priority_blocker_transaction;
+        }
+    }
     m_retry_priority_deferral_active = false;
+    m_retry_priority_budget_exhausted =
+        m_retry_priority_consumed_cycles >= m_retry_priority_max_cycles;
+    m_retry_priority_blocker_context = -1;
+    m_retry_priority_blocker_transaction = 0;
+}
+
+void
+TCCSequencer::finishExecutionPhase()
+{
+    if (!m_execution_phase_active)
+        return;
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_begin_tick));
+    m_tcc_execution_cycles += cycles;
+    if (cycles > m_tcc_max_execution_cycles.value())
+        m_tcc_max_execution_cycles = cycles;
+    ++m_tcc_execution_attempts;
+    m_tcc_execution_cycle_distribution.sample(cycles);
+    m_execution_phase_active = false;
+}
+
+void
+TCCSequencer::finishTokenBlockerSegment()
+{
+    if (m_token_blocker_context < 0)
+        return;
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_token_blocker_start_tick));
+    m_tcc_token_blocker_wait_cycles += cycles;
+    if (cycles > m_tcc_max_token_blocker_wait_cycles.value()) {
+        m_tcc_max_token_blocker_wait_cycles = cycles;
+        m_tcc_max_token_blocker_context = m_token_blocker_context;
+        m_tcc_max_token_blocker_transaction = m_token_blocker_transaction;
+    }
+    m_token_blocker_context = -1;
+    m_token_blocker_transaction = 0;
+    m_token_blocker_start_tick = 0;
+}
+
+void
+TCCSequencer::recordTokenBlocker(int64_t blocker)
+{
+    if (blocker < 0) {
+        ++m_tcc_unknown_token_blocker_observations;
+        finishTokenBlockerSegment();
+        return;
+    }
+
+    ++m_tcc_token_blocker_observations;
+    auto *sequencer = m_ruby_system->getTCCSequencer(
+        static_cast<uint32_t>(blocker));
+    const uint64_t blocker_tx = sequencer ? sequencer->tmTransactionSerial() : 0;
+    if (m_token_blocker_context == blocker &&
+        m_token_blocker_transaction == blocker_tx) {
+        return;
+    }
+    if (m_token_blocker_context >= 0) {
+        ++m_tcc_token_blocker_switches;
+        finishTokenBlockerSegment();
+    }
+    m_token_blocker_context = blocker;
+    m_token_blocker_transaction = blocker_tx;
+    m_token_blocker_start_tick = curTick();
+    DPRINTF(RubySequencer,
+            "TCC_BLOCKER waiter_core=%u waiter_tx=%llu stage=token "
+            "blocker_core=%lld blocker_tx=%llu\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<long long>(blocker),
+            static_cast<unsigned long long>(blocker_tx));
+}
+
+void
+TCCSequencer::finishTokenWait()
+{
+    if (!m_token_wait_active)
+        return;
+    finishTokenBlockerSegment();
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_token_wait_start_tick));
+    m_tcc_token_wait_cycles += cycles;
+    if (cycles > m_tcc_max_token_wait_cycles.value())
+        m_tcc_max_token_wait_cycles = cycles;
+    ++m_tcc_token_wait_transactions;
+    m_tcc_token_wait_cycle_distribution.sample(cycles);
+    m_token_wait_active = false;
+    m_token_wait_start_tick = 0;
+}
+
+void
+TCCSequencer::finishPacketWait()
+{
+    if (!m_packet_wait_active)
+        return;
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_packet_wait_start_tick));
+    m_tcc_packet_wait_cycles += cycles;
+    if (cycles > m_tcc_max_packet_wait_cycles.value())
+        m_tcc_max_packet_wait_cycles = cycles;
+    ++m_tcc_packet_wait_transactions;
+    m_tcc_packet_wait_cycle_distribution.sample(cycles);
+    m_packet_wait_active = false;
+    m_packet_wait_start_tick = 0;
+}
+
+void
+TCCSequencer::recordRetryPriorityBlocker(int64_t blocker)
+{
+    fatal_if(blocker < 0, "Invalid TCC retry-priority blocker");
+    auto *sequencer = m_ruby_system->getTCCSequencer(
+        static_cast<uint32_t>(blocker));
+    const uint64_t blocker_tx = sequencer ? sequencer->tmTransactionSerial() : 0;
+    if (m_retry_priority_blocker_context >= 0 &&
+        (m_retry_priority_blocker_context != blocker ||
+         m_retry_priority_blocker_transaction != blocker_tx)) {
+        ++m_tcc_retry_priority_blocker_switches;
+    }
+    if (m_retry_priority_blocker_context != blocker ||
+        m_retry_priority_blocker_transaction != blocker_tx) {
+        DPRINTF(RubySequencer,
+                "TCC_BLOCKER waiter_core=%u waiter_tx=%llu stage=retry "
+                "blocker_core=%lld blocker_tx=%llu\n",
+                m_version,
+                static_cast<unsigned long long>(m_transaction_serial),
+                static_cast<long long>(blocker),
+                static_cast<unsigned long long>(blocker_tx));
+    }
+    m_retry_priority_blocker_context = blocker;
+    m_retry_priority_blocker_transaction = blocker_tx;
 }
 
 uint64_t
@@ -733,7 +971,7 @@ TCCSequencer::tccCommitReadyReadConflict(
 }
 
 bool
-TCCSequencer::tccRetryPriorityReadConflict(
+TCCSequencer::tccRetryPriorityBlocks(
     const std::set<Addr> &write_lines) const
 {
     if (!m_tm_active || m_doomed ||
@@ -751,6 +989,8 @@ TCCSequencer::tccRetryPriorityReadConflict(
             m_retry_priority_progress_margin_instructions;
     if (retry_instructions > progress_limit)
         return false;
+    if (m_retry_priority_exclusive)
+        return true;
     for (Addr line : write_lines) {
         if (m_read_versions.count(line))
             return true;
@@ -818,6 +1058,9 @@ TCCSequencer::recordTerminalEvent()
 void
 TCCSequencer::clearTransaction()
 {
+    finishExecutionPhase();
+    finishTokenWait();
+    finishPacketWait();
     finishTimestampOrderWait();
     finishConflictCommitDeferral();
     finishRetryPriorityDeferral();
@@ -831,6 +1074,9 @@ TCCSequencer::clearTransaction()
     m_commit_token_acquired = false;
     m_conflict_commit_deferral_active = false;
     m_retry_priority_deferral_active = false;
+    m_execution_phase_active = false;
+    m_token_wait_active = false;
+    m_packet_wait_active = false;
     m_overflow_serialized = false;
     m_overflow_waiting = false;
     m_read_overflowed = false;
@@ -847,6 +1093,13 @@ TCCSequencer::clearTransaction()
     m_commit_data_wait_start_tick = 0;
     m_commit_publish_wait_start_tick = 0;
     m_commit_release_wait_start_tick = 0;
+    m_token_wait_start_tick = 0;
+    m_packet_wait_start_tick = 0;
+    m_token_blocker_context = -1;
+    m_token_blocker_transaction = 0;
+    m_token_blocker_start_tick = 0;
+    m_retry_priority_blocker_context = -1;
+    m_retry_priority_blocker_transaction = 0;
     m_read_versions.clear();
     m_write_buffer.clear();
     m_write_lines.clear();
@@ -869,6 +1122,13 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding, bool restart)
             conflict ? "conflict" : (restart ? "restart" : "explicit"));
     recordTerminalEvent();
     finishCommitWait();
+    finishExecutionPhase();
+    const uint64_t aborted_cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_begin_tick));
+    m_tcc_aborted_transaction_cycles += aborted_cycles;
+    if (aborted_cycles > m_tcc_max_aborted_transaction_cycles.value())
+        m_tcc_max_aborted_transaction_cycles = aborted_cycles;
+    m_tcc_aborted_transaction_cycle_distribution.sample(aborted_cycles);
     ++m_tm_aborts;
     if (conflict || restart) {
         m_restart_timestamp = m_transaction_timestamp;
@@ -1044,8 +1304,12 @@ TCCSequencer::tccObserveCommitDataAck(Addr line, uint64_t order)
     --m_commit_data_acks_pending;
     ++m_tcc_commit_data_acks;
     if (!m_commit_data_acks_pending) {
-        m_tcc_commit_data_wait_cycles += static_cast<uint64_t>(
+        const uint64_t cycles = static_cast<uint64_t>(
             ticksToCycles(curTick() - m_commit_data_wait_start_tick));
+        m_tcc_commit_data_wait_cycles += cycles;
+        if (cycles > m_tcc_max_commit_data_wait_cycles.value())
+            m_tcc_max_commit_data_wait_cycles = cycles;
+        m_tcc_commit_data_wait_distribution.sample(cycles);
         m_commit_data_wait_start_tick = 0;
         tccNotifyCommitReady();
     }
@@ -1067,8 +1331,12 @@ TCCSequencer::tccObserveCommitInstallAck(Addr line, uint64_t order)
     --m_commit_install_acks_pending;
     ++m_tcc_commit_install_acks;
     if (!m_commit_install_acks_pending && !m_commit_publish_acks_pending) {
-        m_tcc_commit_publish_wait_cycles += static_cast<uint64_t>(
+        const uint64_t cycles = static_cast<uint64_t>(
             ticksToCycles(curTick() - m_commit_publish_wait_start_tick));
+        m_tcc_commit_publish_wait_cycles += cycles;
+        if (cycles > m_tcc_max_commit_publish_wait_cycles.value())
+            m_tcc_max_commit_publish_wait_cycles = cycles;
+        m_tcc_commit_publish_wait_distribution.sample(cycles);
         m_commit_publish_wait_start_tick = 0;
         tccNotifyCommitReady();
     }
@@ -1090,8 +1358,12 @@ TCCSequencer::tccObserveCommitPublishAck(Addr line, uint64_t order)
     --m_commit_publish_acks_pending;
     ++m_tcc_commit_publish_acks;
     if (!m_commit_install_acks_pending && !m_commit_publish_acks_pending) {
-        m_tcc_commit_publish_wait_cycles += static_cast<uint64_t>(
+        const uint64_t cycles = static_cast<uint64_t>(
             ticksToCycles(curTick() - m_commit_publish_wait_start_tick));
+        m_tcc_commit_publish_wait_cycles += cycles;
+        if (cycles > m_tcc_max_commit_publish_wait_cycles.value())
+            m_tcc_max_commit_publish_wait_cycles = cycles;
+        m_tcc_commit_publish_wait_distribution.sample(cycles);
         m_commit_publish_wait_start_tick = 0;
         tccNotifyCommitReady();
     }
@@ -1113,8 +1385,12 @@ TCCSequencer::tccObserveCommitReleaseAck(Addr line, uint64_t order)
     --m_commit_release_acks_pending;
     ++m_tcc_commit_release_acks;
     if (!m_commit_release_acks_pending) {
-        m_tcc_commit_release_wait_cycles += static_cast<uint64_t>(
+        const uint64_t cycles = static_cast<uint64_t>(
             ticksToCycles(curTick() - m_commit_release_wait_start_tick));
+        m_tcc_commit_release_wait_cycles += cycles;
+        if (cycles > m_tcc_max_commit_release_wait_cycles.value())
+            m_tcc_max_commit_release_wait_cycles = cycles;
+        m_tcc_commit_release_wait_distribution.sample(cycles);
         m_commit_release_wait_start_tick = 0;
         tccNotifyCommitReady();
     }
@@ -1132,6 +1408,7 @@ TCCSequencer::tmCommit()
                 static_cast<unsigned long long>(m_transaction_serial));
         m_commit_waiting = true;
         m_commit_attempt_tick = curTick();
+        finishExecutionPhase();
     }
     if (m_doomed) {
         fatal_if(m_commit_data_sent,
@@ -1181,23 +1458,46 @@ TCCSequencer::tmCommit()
         finishConflictCommitDeferral();
     }
 
-    if (m_retry_priority_deferral && !m_commit_token_acquired &&
-        m_ruby_system->tccShouldDeferForRetry(
-            m_version, m_consecutive_conflict_aborts, m_begin_tick,
-            m_write_lines)) {
+    const int64_t retry_priority_blocker =
+        m_retry_priority_deferral && !m_commit_token_acquired &&
+            !m_retry_priority_budget_exhausted
+        ? m_ruby_system->tccRetryPriorityBlocker(
+              m_version, m_consecutive_conflict_aborts, m_begin_tick,
+              m_write_lines)
+        : -1;
+    if (retry_priority_blocker >= 0) {
+        recordRetryPriorityBlocker(retry_priority_blocker);
         if (!m_retry_priority_deferral_active) {
             m_retry_priority_deferral_active = true;
             m_retry_priority_deferral_start_tick = curTick();
             ++m_tcc_retry_priority_deferred_transactions;
+            if (m_retry_priority_exclusive)
+                ++m_tcc_retry_priority_exclusive_blocks;
+            const uint64_t serial = m_transaction_serial;
+            const Tick start_tick = m_retry_priority_deferral_start_tick;
+            const uint64_t remaining = m_retry_priority_max_cycles -
+                m_retry_priority_consumed_cycles;
+            schedule(new EventFunctionWrapper(
+                [this, serial, start_tick] {
+                    if (m_tm_active && m_commit_waiting &&
+                        m_retry_priority_deferral_active &&
+                        m_transaction_serial == serial &&
+                        m_retry_priority_deferral_start_tick == start_tick) {
+                        tccNotifyCommitReady();
+                    }
+                }, "TCC retry-priority deadline"),
+                clockEdge(Cycles(remaining)));
         }
-        const uint64_t elapsed = static_cast<uint64_t>(ticksToCycles(
-            curTick() - m_retry_priority_deferral_start_tick));
+        const uint64_t elapsed = m_retry_priority_consumed_cycles +
+            static_cast<uint64_t>(ticksToCycles(
+                curTick() - m_retry_priority_deferral_start_tick));
         if (elapsed < m_retry_priority_max_cycles) {
             ++m_tcc_retry_priority_deferral_checks;
             return false;
         }
         ++m_tcc_retry_priority_deferral_overrides;
         finishRetryPriorityDeferral();
+        m_retry_priority_budget_exhausted = true;
     } else {
         finishRetryPriorityDeferral();
     }
@@ -1207,9 +1507,16 @@ TCCSequencer::tmCommit()
         m_write_lines.size() * (block_size + sizeof(Addr));
     if (!tryAcquireCommitToken())
         return false;
-    if (!m_ruby_system->tccCommitPacketReady(m_version, packet_bytes)) {
-        ++m_tcc_network_waits;
-        return false;
+    if (!m_commit_data_sent) {
+        if (!m_packet_wait_active) {
+            m_packet_wait_active = true;
+            m_packet_wait_start_tick = curTick();
+        }
+        if (!m_ruby_system->tccCommitPacketReady(m_version, packet_bytes)) {
+            ++m_tcc_network_waits;
+            return false;
+        }
+        finishPacketWait();
     }
 
     if (!m_commit_data_sent) {
