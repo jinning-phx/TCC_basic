@@ -4,6 +4,7 @@ set -euo pipefail
 GEM5_ROOT=${GEM5_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}
 STAMP_ROOT=${STAMP_ROOT:?set STAMP_ROOT to the patched STAMP root}
 OUT_ROOT=${OUT_ROOT:-$GEM5_ROOT/results/stamp_all_basic}
+INPUT_ROOT=$GEM5_ROOT/results/stamp_inputs
 GEM5_BIN=${GEM5_BIN:-$GEM5_ROOT/build/X86_TCC/gem5.opt}
 CONFIG=${CONFIG:-$GEM5_ROOT/configs/deprecated/example/se.py}
 CORES=${CORES:-"2 4 8 16"}
@@ -20,20 +21,20 @@ if [[ -n $GEM5_PYTHON_LIB ]]; then
   export LD_LIBRARY_PATH="$GEM5_PYTHON_LIB:${LD_LIBRARY_PATH:-}"
 fi
 
-mkdir -p "$OUT_ROOT"
+mkdir -p "$OUT_ROOT" "$INPUT_ROOT"
 printf 'benchmark\tcores\tvalidation\tsimulator_status\tsimTicks\tcommits\taborts\tabort_rate\tmax_commit_wait_cycles\tcommit_data_wait_cycles\tcommit_publish_wait_cycles\tcommit_release_wait_cycles\tnetwork_waits\ttimestamp_order_waits\n' > "$OUT_ROOT/summary.tsv"
 
 prepare_kmeans_input() {
-  local dst="$OUT_ROOT/prepared_inputs/kmeans"
+  local dst="$INPUT_ROOT/kmeans"
   mkdir -p "$dst"
   if [[ ! -f $dst/color100 ]]; then
     gzip -dc "$STAMP_ROOT/kmeans/inputs/color100.gz" > "$dst/color100"
   fi
-  printf '%s' "$dst/color100"
+  printf '%s' "results/stamp_inputs/kmeans/color100"
 }
 
 prepare_labyrinth_input() {
-  local dst="$OUT_ROOT/prepared_inputs/labyrinth"
+  local dst="$INPUT_ROOT/labyrinth"
   mkdir -p "$dst"
   if [[ ! -f $dst/tiny-8x8x2-n4.txt ]]; then
     printf '%s\n' \
@@ -44,18 +45,18 @@ prepare_labyrinth_input() {
       'p 1 0 1 6 7 1' \
       'p 1 7 1 6 2 1' > "$dst/tiny-8x8x2-n4.txt"
   fi
-  printf '%s' "$dst/tiny-8x8x2-n4.txt"
+  printf '%s' "results/stamp_inputs/labyrinth/tiny-8x8x2-n4.txt"
 }
 
 prepare_yada_input() {
-  local dst="$OUT_ROOT/prepared_inputs/yada"
+  local dst="$INPUT_ROOT/yada"
   mkdir -p "$dst"
   for suffix in ele node poly; do
     if [[ ! -f $dst/spiral.2.$suffix ]]; then
       gzip -dc "$STAMP_ROOT/yada/inputs/spiral.2.$suffix.gz" > "$dst/spiral.2.$suffix"
     fi
   done
-  printf '%s' "$dst/spiral.2"
+  printf '%s' "results/stamp_inputs/yada/spiral.2"
 }
 
 params_for() {
@@ -110,18 +111,20 @@ for app in $BENCHMARKS; do
     if [[ -f $out/validation.status ]] && [[ $(<"$out/validation.status") == PASS ]]; then
       echo "SKIP benchmark=$app cores=$cores validation=PASS"
     else
+      printf 'cd %q && ' "$GEM5_ROOT" > "$out/command.txt"
       printf '%q ' "$GEM5_BIN" -d "$out" "$CONFIG" --ruby \
         --cpu-type=TimingSimpleCPU --num-cpus="$cores" \
         --tcc-strict-commit-boundary --tcc-conflict-backoff-base-cycles="$BACKOFF_BASE" --tcc-conflict-backoff-max-cycles="$BACKOFF_MAX" --tcc-conflict-backoff-core-skew-cycles="$BACKOFF_SKEW" --cmd="$binary" --options="$params" \
-        > "$out/command.txt"
+        >> "$out/command.txt"
       printf '\n' >> "$out/command.txt"
 
       echo "START benchmark=$app mode=basic-strict cores=$cores"
       set +e
-      /usr/bin/time -p timeout "$TIMEOUT" "$GEM5_BIN" -d "$out" "$CONFIG" \
-        --ruby --cpu-type=TimingSimpleCPU --num-cpus="$cores" \
-        --tcc-strict-commit-boundary --tcc-conflict-backoff-base-cycles="$BACKOFF_BASE" --tcc-conflict-backoff-max-cycles="$BACKOFF_MAX" --tcc-conflict-backoff-core-skew-cycles="$BACKOFF_SKEW" --cmd="$binary" --options="$params" \
-        > "$out/console.log" 2>&1
+      (cd "$GEM5_ROOT" &&
+        /usr/bin/time -p timeout "$TIMEOUT" "$GEM5_BIN" -d "$out" "$CONFIG" \
+          --ruby --cpu-type=TimingSimpleCPU --num-cpus="$cores" \
+          --tcc-strict-commit-boundary --tcc-conflict-backoff-base-cycles="$BACKOFF_BASE" --tcc-conflict-backoff-max-cycles="$BACKOFF_MAX" --tcc-conflict-backoff-core-skew-cycles="$BACKOFF_SKEW" --cmd="$binary" --options="$params") \
+          > "$out/console.log" 2>&1
       simulator_status=$?
       set -e
       echo "$simulator_status" > "$out/simulator.exit.status"
@@ -175,6 +178,8 @@ done
   echo "- Commit boundary: strict"
   echo "- CPU: TimingSimpleCPU"
   echo "- Ruby: enabled"
+  echo "- Guest cwd: $GEM5_ROOT"
+  echo "- Stable input root: $INPUT_ROOT (guest argv uses results/stamp_inputs/...)"
   echo "- Benchmarks: $BENCHMARKS"
   echo "- Cores: $CORES"
   echo "- Overall: $([[ $failed == 0 ]] && echo PASS || echo FAIL)"

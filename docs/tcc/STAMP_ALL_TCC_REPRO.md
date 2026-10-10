@@ -38,6 +38,13 @@ plus Ruby/TCC. It also enables deterministic retry backoff (base 8, maximum
 `stats.txt`, application validation status, and a tab-separated summary.
 Deferred conflict restart is not a valid STAMP correctness profile.
 
+Prepared inputs are stored at the fixed repository-relative path
+`results/stamp_inputs`, gem5 is launched from `GEM5_ROOT`, and guest arguments
+use relative input names. Do not move those names between compared runs: STAMP
+heap/cache-line layout can change when an absolute input pathname in `argv`
+changes, materially changing transaction conflicts. `OUT_ROOT` is now only an
+output location and no longer changes the guest input pathname.
+
 The GEM5_TCC adapter ends a successful run at `TM_SHUTDOWN` with
 `fflush(NULL); m5_exit(0)`. STAMP reaches this point only after printing its
 application oracle. This avoids a gem5 SE-mode pthread teardown fault observed
@@ -126,3 +133,23 @@ Timeouts do not have a final `stats.txt`; the runner now reports their metric
 fields as `NA` rather than presenting missing data as zero. The high-core
 timeouts and pre-oracle crashes remain open progress/correctness issues, not
 performance results.
+
+## Fixed-layout arbitration diagnostic
+
+Kmeans at eight cores was also run with a common relative input pathname and a
+3-billion-tick observation window. None of the three arbiters completed in that
+window:
+
+| Arbiter | Commits at 3B ticks | Aborts | Abort rate | Timestamp-order waits |
+|---|---:|---:|---:|---:|
+| Basic | 135 | 129 | 48.86% | 0 |
+| FIFO | 112 | 47 | 29.56% | 0 |
+| Timestamp | 13 | 13 | 50.00% | 19 |
+
+A repeated Basic run in a different `OUT_ROOT` reproduced exactly 135 commits
+and 129 aborts, confirming that the fixed guest input pathname removed the
+previous output-directory artifact. The timestamp result reveals head-of-line
+blocking: an old transaction that is still executing prevents younger
+commit-ready transactions from committing. Therefore lower abort rate, strict
+age order, or a single successful run is not sufficient evidence of predictable
+progress.

@@ -73,6 +73,23 @@ eight cores with 256/4 and 81/27 commits/aborts respectively. This validates the
 application-through-oracle interval; it does not validate post-oracle allocator
 or pthread teardown.
 
+### 2.7 Input-layout control
+
+The original runner prepared Kmeans/Labyrinth/Yada inputs below `OUT_ROOT` and
+passed the resulting absolute path to the guest. Two byte-identical `color100`
+files (identical SHA-256) produced materially different Kmeans eight-core
+progress solely because the path in `argv` changed. The runner now launches
+gem5 from `GEM5_ROOT`, stores prepared inputs under the fixed
+`results/stamp_inputs` directory, and passes repository-relative names. A
+Basic run repeated under two different output directories then produced the
+same 3-billion-tick snapshot: 135 commits and 129 aborts.
+
+With that fixed layout, the same Kmeans window yields 112 commits/47 aborts for
+FIFO and only 13/13 for Timestamp. Timestamp records 19 ordering waits: an old
+still-executing transaction blocks younger commit-ready transactions. This is
+direct evidence that the current strict start-timestamp policy can create
+head-of-line blocking and cannot yet be claimed as a predictability improvement.
+
 ## 3. One-command Basic conformance reproduction
 
 Command:
