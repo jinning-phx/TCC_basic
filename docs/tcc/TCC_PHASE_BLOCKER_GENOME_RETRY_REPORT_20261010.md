@@ -1,14 +1,15 @@
-# TCC per-transaction phase/blocker tracking and Genome bounded retry priority
+# TCC phase/blocker tracking, commit wakeup fix, and Genome retry priority
 
 Date: 2026-10-10
 Branch: `tcc-v25-migration`
 
 ## 1. Scope
 
-This change adds measured transaction phases and blocker attribution to the
-Ruby/TCC execution path, then uses those measurements to implement and test an
-opt-in bounded retry-priority policy for STAMP Genome.  All new policy controls
-default to disabled, so existing TCC configurations retain their behavior.
+This work adds measured transaction phases and blocker attribution to the
+Ruby/TCC path, implements an opt-in bounded retry-priority policy, and uses the
+new evidence to find a lost-wakeup defect in commit publication.  All policy
+controls default to disabled; the wakeup repair applies to every policy because
+it closes a functional event path rather than changing arbitration semantics.
 
 ## 2. New timing and blocker evidence
 
@@ -58,6 +59,22 @@ end-to-end transaction WCL when the number of abort/retry attempts is unbounded.
 
 ## 4. Verification
 
+### 4.1 Commit data-source lost wakeup
+
+An eight-core Genome trace exposed a transaction that owned the global commit
+token but could not obtain one commit line from its local data source.
+`buildCommitLine()` returned false and incremented
+`m_tcc_commit_data_source_waits`, but no later event retried publication.  The
+token therefore remained owned indefinitely and every other requester waited.
+
+`scheduleCommitDataSourceRetry()` now schedules one retry on the next Ruby
+cycle.  The callback is guarded by the transaction serial, clears its pending
+flag, and invokes `tccNotifyCommitReady()`.  Transaction begin and cleanup reset
+the retry state.  This preserves token ownership while making a transient data
+source stall event-driven and recoverable.
+
+### 4.2 Build and model checks
+
 Build:
 
 ```text
@@ -77,42 +94,68 @@ Results:
 - new phase statistics are present and `TCC_BLOCKER` records identify actual
   blocking core/transaction pairs.
 
-## 5. Genome experiment
+## 5. Genome input selection
+
+After the wakeup fix, the original `-g32 -s8 -n32` input completes at eight
+cores under Basic, strong backoff, and bounded retry priority, but all three
+produce the same `Sequence matches gene: no` result.  Because the mismatch is
+policy independent, that input is not used to compare arbitration policies.
+
+The controlled scaling experiment therefore uses `-g64 -s8 -n64`, the smallest
+tested input that produces `Sequence matches gene: yes` through eight cores.
+At sixteen cores, strong backoff and bounded retry also pass.  This input choice
+is recorded by the reproduction script and its metadata file.
+
+## 6. Genome 2/4/8/16-core experiment
 
 Reproduction command:
 
 ```text
-RESULT_ROOT=$PWD/results/tcc_genome_retry_priority_repro_final_20261010 \
-RUN_TIMEOUT=180s \
+RESULT_ROOT=$PWD/results/tcc_genome_g64_retry_priority_scaling_20261010 \
+RUN_TIMEOUT=600s \
+ABS_MAX_TICK=10000000000 \
 bash util/tcc_experiments/run_stamp_genome_retry_priority.sh
 ```
 
-Common configuration: gem5 25.1.0.1, Ruby/TCC, TimingSimpleCPU, 2 cores,
-strict commit boundary, Genome `-g32 -s8 -n32 -t2`, and a 2,000,000,000-tick
-diagnostic ceiling.
+Common configuration: gem5 25.1.0.1, Ruby/TCC, TimingSimpleCPU, strict commit
+boundary, Genome `-g64 -s8 -n64`, and a 10,000,000,000-tick ceiling.  `small`
+uses backoff 8/512/skew 7; `strong` uses 64/65536/skew 127; `bounded` keeps the
+small settings and adds a 65,536-cycle exclusive retry budget after one abort
+with a 64-instruction progress margin.
 
-| Case | Backoff base/max/skew | Retry priority | Completed | simTicks | Commits | Conflict aborts | Max commit wait | Max priority interval |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| small_basic | 8/512/7 | off | no | 2,000,000,000 | 221 | 2 | 318 | 0 |
-| strong_backoff | 64/65536/127 | off | yes | 881,640,500 | 233 | 4 | 314 | 0 |
-| bounded_retry | 8/512/7 | min aborts 1, budget 65536, margin 64 | yes | 885,765,000 | 233 | 3 | 8,947 | 8,947 |
+| Cores | Policy | Result | simTicks | Commits | Aborts | Abort rate | Max consecutive aborts | Priority tx | Priority cycles | Max priority interval |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2 | small | PASS | 1,133,699,000 | 384 | 7 | 1.79% | 2 | 0 | 0 | 0 |
+| 2 | strong | PASS | 1,134,421,000 | 384 | 8 | 2.04% | 2 | 0 | 0 | 0 |
+| 2 | bounded | PASS | 1,135,074,000 | 384 | 10 | 2.54% | 1 | 1 | 2,842 | 2,842 |
+| 4 | small | PASS | 1,144,394,000 | 385 | 24 | 5.87% | 4 | 0 | 0 | 0 |
+| 4 | strong | PASS | 1,146,101,000 | 385 | 24 | 5.87% | 4 | 0 | 0 | 0 |
+| 4 | bounded | PASS | 1,156,794,000 | 385 | 25 | 6.10% | 3 | 19 | 63,785 | 15,982 |
+| 8 | small | PASS | 1,211,941,000 | 384 | 60 | 13.51% | 7 | 0 | 0 | 0 |
+| 8 | strong | PASS | 1,204,590,000 | 384 | 49 | 11.32% | 5 | 0 | 0 | 0 |
+| 8 | bounded | PASS | 1,219,056,500 | 384 | 58 | 13.12% | 5 | 63 | 99,699 | 18,155 |
+| 16 | small | MAX_TICK | 10,000,000,000 | 313 | 71 | 18.49% | 5 | 0 | 0 | 0 |
+| 16 | strong | PASS | 1,352,834,500 | 393 | 96 | 19.63% | 8 | 0 | 0 | 0 |
+| 16 | bounded | PASS | 1,360,396,000 | 392 | 104 | 20.97% | 6 | 202 | 366,513 | 37,763 |
 
-All completed Genome runs printed `Sequence matches gene: yes`.  The small
-backoff case did not complete by the diagnostic ceiling and had independently
-timed out after 600 host seconds without the ceiling.  Bounded retry priority
-therefore changes the failing trajectory and restores completion while keeping
-the original small backoff settings.  It is 0.47% slower in simulated ticks
-than the successful strong-backoff reference and reduces observed conflict
-aborts from four to three.  Its maximum commit wait increases because the
-policy deliberately grants a bounded exclusive progress window.
+Eleven of twelve points pass output validation.  The largest measured protected
+interval is 37,763 cycles, below the configured 65,536-cycle budget.  Strong
+backoff is 0.61% faster than small backoff at eight cores.  At sixteen cores,
+bounded priority completes but is 0.56% slower than strong backoff; it is a
+liveness/progress safeguard, not a demonstrated throughput optimization.
 
-## 6. Interpretation and limitation
+## 7. Interpretation and remaining limitation
 
-The result supports the narrow claim that a first-abort-triggered, bounded
-exclusive retry window prevents the observed Genome non-completion for this
-input and two-core configuration.  It does not establish universal starvation
-freedom, a finite whole-transaction WCL, or a performance win over every viable
-backoff configuration.  The next experiment should sweep the priority budget
-and progress margin on Genome 2/4/8/16 cores and use the new blocker fields to
-separate token, serialization, collect, publish, release, and retry-protection
-costs.
+The data establishes four narrow results: the transient commit-data wait now
+wakes correctly; the protected interval obeys its configured bound in every
+completed run; the policy preserves the validated Genome output; and it avoids
+the sixteen-core small-backoff trajectory that reaches the simulation limit.
+
+It does **not** prove universal starvation freedom, a finite whole-transaction
+WCL, or a performance improvement.  A trace of the sixteen-core small case
+shows one remaining transaction continuing load execution rather than waiting
+for the commit token; enabling eager conflict abort does not remove that
+trajectory.  The next work item is to attribute this long transaction to a
+specific Genome phase/address pattern, then decide whether it is an application
+schedule artifact or an unbounded retry/execution path that requires another
+hardware progress rule.

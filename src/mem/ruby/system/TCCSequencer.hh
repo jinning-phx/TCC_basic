@@ -112,6 +112,7 @@ class TCCSequencer : public Sequencer
     void finishTokenBlockerSegment();
     void finishTokenWait();
     void finishPacketWait();
+    void scheduleCommitDataSourceRetry();
     void recordRetryPriorityBlocker(int64_t blocker);
     uint64_t currentInstructionCount() const;
     void recordConflictProgress();
@@ -165,6 +166,7 @@ class TCCSequencer : public Sequencer
     bool m_write_overflowed = false;
     bool m_ordered = false;
     bool m_commit_data_sent = false;
+    bool m_commit_data_source_retry_scheduled = false;
     bool m_commit_publish_sent = false;
     bool m_commit_release_sent = false;
     uint64_t m_commit_data_acks_pending = 0;
@@ -172,6 +174,7 @@ class TCCSequencer : public Sequencer
     uint64_t m_commit_publish_acks_pending = 0;
     uint64_t m_commit_release_acks_pending = 0;
     uint64_t m_commit_data_order = 0;
+    uint64_t m_commit_data_source_retry_serial = 0;
     Tick m_commit_data_wait_start_tick = 0;
     Tick m_commit_publish_wait_start_tick = 0;
     Tick m_commit_release_wait_start_tick = 0;

@@ -639,6 +639,8 @@ TCCSequencer::tmBegin()
     m_write_overflowed = false;
     m_ordered = false;
     m_commit_data_sent = false;
+    m_commit_data_source_retry_scheduled = false;
+    m_commit_data_source_retry_serial = 0;
     m_commit_publish_sent = false;
     m_commit_release_sent = false;
     m_commit_data_acks_pending = 0;
@@ -854,6 +856,32 @@ TCCSequencer::finishPacketWait()
     m_tcc_packet_wait_cycle_distribution.sample(cycles);
     m_packet_wait_active = false;
     m_packet_wait_start_tick = 0;
+}
+
+void
+TCCSequencer::scheduleCommitDataSourceRetry()
+{
+    if (m_commit_data_source_retry_scheduled)
+        return;
+
+    m_commit_data_source_retry_scheduled = true;
+    m_commit_data_source_retry_serial = m_transaction_serial;
+    const uint64_t serial = m_transaction_serial;
+    schedule(new EventFunctionWrapper(
+        [this, serial] {
+            if (!m_commit_data_source_retry_scheduled ||
+                m_commit_data_source_retry_serial != serial) {
+                return;
+            }
+            m_commit_data_source_retry_scheduled = false;
+            m_commit_data_source_retry_serial = 0;
+            if (m_tm_active && m_commit_waiting &&
+                m_commit_token_acquired && !m_commit_data_sent &&
+                m_transaction_serial == serial) {
+                tccNotifyCommitReady();
+            }
+        }, "TCC commit data-source retry"),
+        clockEdge(Cycles(1)));
 }
 
 void
@@ -1083,6 +1111,8 @@ TCCSequencer::clearTransaction()
     m_write_overflowed = false;
     m_ordered = false;
     m_commit_data_sent = false;
+    m_commit_data_source_retry_scheduled = false;
+    m_commit_data_source_retry_serial = 0;
     m_commit_publish_sent = false;
     m_commit_release_sent = false;
     m_commit_data_acks_pending = 0;
@@ -1533,6 +1563,7 @@ TCCSequencer::tmCommit()
             DataBlock data(block_size);
             if (!buildCommitLine(line, data)) {
                 ++m_tcc_commit_data_source_waits;
+                scheduleCommitDataSourceRetry();
                 return false;
             }
             commit_lines.emplace_back(line, data);
