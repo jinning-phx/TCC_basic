@@ -20,6 +20,9 @@ static struct Cell child_ready;
 static struct Cell iteration_go;
 static struct Cell read_started;
 static struct Cell read_done;
+#ifdef VERIFY_POST_COMMIT
+static struct Cell commit_done;
+#endif
 static uint8_t child_stack[CHILD_STACK_BYTES]
     __attribute__((aligned(16), used));
 
@@ -75,6 +78,15 @@ child_main(void)
         snapshot = targets[iteration].value;
         if (snapshot != 0 && snapshot != phase)
             ++invalid;
+
+#ifdef VERIFY_POST_COMMIT
+        /* A completed remote commit must not leave a stale refill in V. */
+        while (commit_done.value != phase) {
+        }
+        snapshot = targets[iteration].value;
+        if (snapshot != phase)
+            ++invalid;
+#endif
         read_done.value = phase;
     }
 
@@ -107,6 +119,9 @@ parent_main(void)
         targets[iteration].value = phase;
         while (!m5_tm_commit()) {
         }
+#ifdef VERIFY_POST_COMMIT
+        commit_done.value = phase;
+#endif
 
         while (read_done.value != phase) {
         }

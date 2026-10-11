@@ -581,6 +581,33 @@ TCCSequencer::makeRequest(PacketPtr pkt)
             markImmediate(pkt);
             return RequestStatus_Issued;
         }
+
+        /*
+         * gem5 represents the read half of an x86 memory RMW (for example,
+         * `add [mem], 1`) as RMW_Read with a secondary ST request.  The base
+         * Sequencer therefore sends that read through a write-permission path.
+         * TCC must not expose any write before commit: issue the read half as
+         * an ordinary load, then let the later write packet enter the private
+         * transaction write buffer above.
+         */
+        if (pkt->req->isReadModifyWrite()) {
+            if (!hasOutstandingCapacity())
+                return RequestStatus_BufferFull;
+
+            const Addr line = lineAddress(pkt->getAddr());
+            if (m_controller->isBlocked(line))
+                return RequestStatus_Aliased;
+
+            const RequestStatus status = insertRequest(
+                pkt, RubyRequestType_LD, RubyRequestType_LD);
+            if (status != RequestStatus_Ready &&
+                status != RequestStatus_Aliased) {
+                return status;
+            }
+            if (status != RequestStatus_Aliased)
+                issueRequest(pkt, RubyRequestType_LD);
+            return RequestStatus_Issued;
+        }
     }
 
     return Sequencer::makeRequest(pkt);

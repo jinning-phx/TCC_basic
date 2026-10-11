@@ -30,6 +30,9 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
     IL, AccessPermission:Busy,      desc="Waiting for a data-load response";
     II, AccessPermission:Busy,      desc="Waiting for an instruction response";
     IW, AccessPermission:Busy,      desc="Waiting for data before write-through";
+    ILP, AccessPermission:Busy,     desc="Load response must be discarded after commit";
+    IIP, AccessPermission:Busy,     desc="Instruction response must be discarded after commit";
+    IWP, AccessPermission:Busy,     desc="Store-fill response must be discarded after commit";
   }
 
   enumeration(Event, desc="TCC cache events") {
@@ -534,6 +537,37 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
     wakeAll;
   }
 
+  transition(ILP, Data, I) {
+    writeResponseData;
+    readMissComplete;
+    deallocateTBE;
+    popResponse;
+    deallocateLine;
+    wakeAddress;
+    wakeAll;
+  }
+
+  transition(IIP, Data, I) {
+    writeResponseData;
+    readMissComplete;
+    deallocateTBE;
+    popResponse;
+    deallocateLine;
+    wakeAddress;
+    wakeAll;
+  }
+
+  transition(IWP, Data, I) {
+    writeResponseData;
+    storeComplete;
+    sendWriteMiss;
+    deallocateTBE;
+    popResponse;
+    deallocateLine;
+    wakeAddress;
+    wakeAll;
+  }
+
   transition(V, {Load, Ifetch}) {
     readHit;
     popMandatory;
@@ -584,46 +618,85 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
     popRequest;
   }
 
-  transition({I, V, IL, II, IW}, OwnCommit) {
+  transition({I, V}, OwnCommit) {
     sendPublishAck;
     popRequest;
   }
 
-  transition({I, V, IL, II, IW}, CommitPublishAck) {
+  transition({I, V, IL, II, IW, ILP, IIP, IWP}, CommitPublishAck) {
     observeCommitPublishAck;
     popRequest;
   }
 
-  transition({I, V, IL, II, IW}, CommitDataAck) {
+  transition({I, V, IL, II, IW, ILP, IIP, IWP}, CommitDataAck) {
     observeCommitDataAck;
     popResponse;
   }
 
-  transition({I, V, IL, II, IW}, CommitInstallAck) {
+  transition({I, V, IL, II, IW, ILP, IIP, IWP}, CommitInstallAck) {
     observeCommitInstallAck;
     popResponse;
   }
 
-  transition({I, V, IL, II, IW}, CommitReleaseAck) {
+  transition({I, V, IL, II, IW, ILP, IIP, IWP}, CommitReleaseAck) {
     observeCommitReleaseAck;
     popResponse;
   }
 
-  transition({IL, II, IW}, Commit) {
+  transition(IL, Commit, ILP) {
     observeCommit;
     sendPublishAck;
     popRequest;
   }
 
-  transition({IL, II, IW}, OtherWrite) {
+  transition(II, Commit, IIP) {
+    observeCommit;
+    sendPublishAck;
+    popRequest;
+  }
+
+  transition(IW, Commit, IWP) {
+    observeCommit;
+    sendPublishAck;
+    popRequest;
+  }
+
+  transition({ILP, IIP, IWP}, Commit) {
+    observeCommit;
+    sendPublishAck;
+    popRequest;
+  }
+
+  transition(IL, OwnCommit, ILP) {
+    sendPublishAck;
+    popRequest;
+  }
+
+  transition(II, OwnCommit, IIP) {
+    sendPublishAck;
+    popRequest;
+  }
+
+  transition(IW, OwnCommit, IWP) {
+    sendPublishAck;
+    popRequest;
+  }
+
+  transition({ILP, IIP, IWP}, OwnCommit) {
+    sendPublishAck;
+    popRequest;
+  }
+
+  transition({IL, II, IW, ILP, IIP, IWP}, OtherWrite) {
     stallRequest;
   }
 
-  transition({IL, II, IW}, {Load, Ifetch, Store, Replacement}) {
+  transition({IL, II, IW, ILP, IIP, IWP},
+             {Load, Ifetch, Store, Replacement}) {
     stallMandatory;
   }
 
-  transition({IL, II, IW}, OwnWrite) {
+  transition({IL, II, IW, ILP, IIP, IWP}, OwnWrite) {
     popRequest;
   }
 }

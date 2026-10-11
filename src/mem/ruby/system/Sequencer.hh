@@ -147,6 +147,8 @@ class Sequencer : public RubyPort
     RequestStatus makeRequest(PacketPtr pkt) override;
     virtual bool empty() const;
     int outstandingCount() const override { return m_outstanding_count; }
+    bool hasOutstandingCapacity() const
+    { return m_outstanding_count < m_max_outstanding_requests; }
 
     /**
      * Hook used only by the TCC Ruby protocol when it observes a committed

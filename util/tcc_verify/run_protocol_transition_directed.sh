@@ -9,6 +9,8 @@ REPLACEMENT_BINARY=${GEM5_ROOT}/tests/tm/tcc_l1_replacement_v25
 COLLISION_BINARY=${GEM5_ROOT}/tests/tm/tcc_phase_collision_v25
 READ_COLLISION_BINARY=${GEM5_ROOT}/tests/tm/tcc_phase_read_collision_v25
 READ_COLLECT_BINARY=${GEM5_ROOT}/tests/tm/tcc_read_collect_collision_v25
+STALE_REFILL_BINARY=${GEM5_ROOT}/tests/tm/tcc_stale_refill_commit_v25
+TRANSACTIONAL_RMW_BINARY=${GEM5_ROOT}/tests/tm/tcc_transactional_rmw_v25
 PUBLISH_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_publish_write_collision_v25
 RELEASE_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_release_write_collision_v25
 STORE_COMMIT_BINARY=${GEM5_ROOT}/tests/tm/tcc_store_commit_collision_v25
@@ -33,6 +35,8 @@ SLOW_NETWORK_ARGS=(
 make -C "${GEM5_ROOT}/tests/tm" \
     tcc_l1_replacement_v25 tcc_phase_collision_v25 \
     tcc_phase_read_collision_v25 tcc_read_collect_collision_v25 \
+    tcc_stale_refill_commit_v25 \
+    tcc_transactional_rmw_v25 \
     tcc_publish_write_collision_v25 tcc_release_write_collision_v25 \
     tcc_store_commit_collision_v25 tcc_store_write_collision_v25 \
     tcc_ifetch_commit_collision_v25 tcc_ifetch_write_collision_v25 \
@@ -121,6 +125,58 @@ grep -Eq 'Directory[[:space:]]+Read[[:space:]]+C>C' \
 
 echo "PASS: observed Directory R+CommitData and C+Read"
 
+stale_refill_out=${RESULT_ROOT}/stale_refill_commit
+mkdir -p "${stale_refill_out}"
+rm -f "${stale_refill_out}/console.log" \
+    "${stale_refill_out}/protocol.log"
+
+LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+timeout "${RUN_TIMEOUT}" "${GEM5}" \
+    --debug-flags=ProtocolTrace --debug-file=protocol.log \
+    -d "${stale_refill_out}" "${CONFIG}" \
+    "${SLOW_NETWORK_ARGS[@]}" --ruby \
+    --cpu-type=TimingSimpleCPU --num-cpus=2 \
+    --cmd="${STALE_REFILL_BINARY}" \
+    > "${stale_refill_out}/console.log" 2>&1
+
+grep -q '^PASS: cold reads serialized with commit-data collection' \
+    "${stale_refill_out}/console.log"
+grep -Eq 'L1Cache[[:space:]]+Commit[[:space:]]+IL>ILP' \
+    "${stale_refill_out}/protocol.log"
+grep -Eq 'L1Cache[[:space:]]+Data[[:space:]]+ILP>I' \
+    "${stale_refill_out}/protocol.log"
+
+echo "PASS: transient load refill was invalidated before commit acknowledgement"
+
+transactional_rmw_out=${RESULT_ROOT}/transactional_rmw
+mkdir -p "${transactional_rmw_out}"
+rm -f "${transactional_rmw_out}/console.log" \
+    "${transactional_rmw_out}/protocol.log"
+
+LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+timeout "${RUN_TIMEOUT}" "${GEM5}" \
+    --debug-flags=ProtocolTrace --debug-file=protocol.log \
+    -d "${transactional_rmw_out}" "${CONFIG}" --ruby \
+    --cpu-type=TimingSimpleCPU --num-cpus=1 \
+    --tcc-strict-commit-boundary --cmd="${TRANSACTIONAL_RMW_BINARY}" \
+    > "${transactional_rmw_out}/console.log" 2>&1
+
+grep -q '^PASS: transactional RMW remained private until commit' \
+    "${transactional_rmw_out}/console.log"
+rmw_line=$(grep -Em1 'Directory[[:space:]]+CommitData' \
+    "${transactional_rmw_out}/protocol.log" |
+    sed -E 's/.*line (0x[0-9a-f]+)\].*/\1/')
+test -n "${rmw_line}"
+grep -Eq "L1Cache[[:space:]]+Load[[:space:]]+I>IL.*line ${rmw_line}" \
+    "${transactional_rmw_out}/protocol.log"
+if grep -Eq "L1Cache[[:space:]]+Store.*line ${rmw_line}" \
+    "${transactional_rmw_out}/protocol.log"; then
+    echo "FAIL: transactional RMW exposed a compatibility Store" >&2
+    exit 1
+fi
+
+echo "PASS: transactional x86 RMW read used LD and exposed no pre-commit Store"
+
 publish_write_out=${RESULT_ROOT}/publish_write_collision
 mkdir -p "${publish_write_out}"
 rm -f "${publish_write_out}/console.log" \
@@ -177,10 +233,12 @@ timeout "${RUN_TIMEOUT}" "${GEM5}" \
 
 grep -q '^PASS: cold stores serialized with remote transaction commits' \
     "${store_commit_out}/console.log"
-grep -Eq 'L1Cache[[:space:]]+Commit[[:space:]]+IW>IW' \
+grep -Eq 'L1Cache[[:space:]]+Commit[[:space:]]+IW>IWP' \
+    "${store_commit_out}/protocol.log"
+grep -Eq 'L1Cache[[:space:]]+Data[[:space:]]+IWP>I' \
     "${store_commit_out}/protocol.log"
 
-echo "PASS: observed L1Cache IW+Commit"
+echo "PASS: observed L1Cache IW+Commit poison followed by stale refill discard"
 
 store_write_out=${RESULT_ROOT}/store_write_collision
 mkdir -p "${store_write_out}"
@@ -218,10 +276,12 @@ timeout "${RUN_TIMEOUT}" "${GEM5}" \
 
 grep -q '^PASS: instruction misses serialized with remote transaction commits' \
     "${ifetch_commit_out}/console.log"
-grep -Eq 'L1Cache[[:space:]]+Commit[[:space:]]+II>II' \
+grep -Eq 'L1Cache[[:space:]]+Commit[[:space:]]+II>IIP' \
+    "${ifetch_commit_out}/protocol.log"
+grep -Eq 'L1Cache[[:space:]]+Data[[:space:]]+IIP>I' \
     "${ifetch_commit_out}/protocol.log"
 
-echo "PASS: observed L1Cache II+Commit with 30-cycle network links"
+echo "PASS: observed L1Cache II+Commit poison followed by stale refill discard"
 
 ifetch_write_out=${RESULT_ROOT}/ifetch_write_collision
 mkdir -p "${ifetch_write_out}"

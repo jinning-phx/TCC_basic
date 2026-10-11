@@ -106,7 +106,7 @@ tested input that produces `Sequence matches gene: yes` through eight cores.
 At sixteen cores, strong backoff and bounded retry also pass.  This input choice
 is recorded by the reproduction script and its metadata file.
 
-## 6. Genome 2/4/8/16-core experiment
+## 6. Historical Genome 2/4/8/16-core experiment (before the 2026-10-11 correctness fixes)
 
 Reproduction command:
 
@@ -152,10 +152,94 @@ completed run; the policy preserves the validated Genome output; and it avoids
 the sixteen-core small-backoff trajectory that reaches the simulation limit.
 
 It does **not** prove universal starvation freedom, a finite whole-transaction
-WCL, or a performance improvement.  A trace of the sixteen-core small case
-shows one remaining transaction continuing load execution rather than waiting
-for the commit token; enabling eager conflict abort does not remove that
-trajectory.  The next work item is to attribute this long transaction to a
-specific Genome phase/address pattern, then decide whether it is an application
-schedule artifact or an unbounded retry/execution path that requires another
-hardware progress rule.
+WCL, or a performance improvement.  The sixteen-core small result and the
+interpretation above are retained as historical evidence only.  Subsequent
+tracing identified two correctness defects in the cache refill and x86 RMW
+paths; Section 8 supersedes the 11/12 completion result.
+
+## 8. 2026-10-11 correctness fixes and reproduced matrix
+
+### 8.1 Commit-versus-refill race
+
+The original transient-state handler acknowledged a remote `Commit` while an
+`IL`, `II`, or `IW` cache refill was outstanding.  The already-issued `DATA`
+response could subsequently install the pre-commit value as a valid line.  A
+first attempt to stall the commit created a circular wait: the directory waited
+for the commit acknowledgement while the L1 waited for data held behind the
+directory commit state.
+
+The final implementation adds poison states `ILP`, `IIP`, and `IWP`.  The L1
+observes and acknowledges the commit immediately, but marks the outstanding
+refill as poisoned.  When the old `DATA` response arrives, it may complete the
+already-issued CPU request, but the cache entry is deallocated and returns to
+`I`; stale data cannot remain installed.  The directed protocol suite now
+requires the sequences `Commit IL>ILP; Data ILP>I`, `Commit II>IIP; Data
+IIP>I`, and `Commit IW>IWP; Data IWP>I`.
+
+### 8.2 Transactional x86 read-modify-write visibility
+
+The second trace showed an x86 `add [memory], 1` read half entering the base
+Ruby sequencer as `RMW_Read`, which the unmodified sequencer classifies as a
+store.  If it was delayed behind a directory commit, that ordinary store could
+later overwrite the committed value before the transaction itself committed.
+
+`TCCSequencer::makeRequest()` now issues the read half of a transactional RMW
+as `RubyRequestType_LD`.  The later write packet remains private in the TCC
+write buffer and is published only by the normal transaction commit path.  The
+base sequencer exposes only a capacity query so that the TCC path preserves the
+original outstanding-request limit without invoking the base RMW behaviour.
+
+The new `tcc_transactional_rmw_v25` regression test requires an L1 load miss for
+the target line and rejects any L1 `Store` before commit.  The enhanced
+`tcc_stale_refill_commit_v25` test verifies that a second post-commit read sees
+the newly committed value.
+
+### 8.3 Verification results
+
+The complete directed suite passes in:
+
+```text
+results/tcc_protocol_transition_directed_rmw_fix_20261011_r2
+```
+
+It covers all prior protocol checks plus the three poison-state paths, strict
+commit-boundary blocking, and the transactional RMW visibility regression.
+The protocol transition classification remains exhaustive and the Python
+verification tests pass 26/26.
+
+The corrected Genome command reproduces all 12 policy/core-count points:
+
+```text
+RESULT_ROOT=$PWD/results/tcc_genome_g64_retry_priority_correctness_fix_20261011 \
+RUN_TIMEOUT=600s ABS_MAX_TICK=10000000000 \
+bash util/tcc_experiments/run_stamp_genome_retry_priority.sh
+```
+
+| Cores | Policy | Result | simTicks | Commits | Aborts |
+|---:|---|---|---:|---:|---:|
+| 2 | small | PASS | 1,135,345,000 | 384 | 7 |
+| 2 | strong | PASS | 1,136,474,000 | 384 | 9 |
+| 2 | bounded | PASS | 1,135,279,000 | 384 | 11 |
+| 4 | small | PASS | 1,147,086,500 | 385 | 29 |
+| 4 | strong | PASS | 1,148,603,000 | 385 | 18 |
+| 4 | bounded | PASS | 1,149,007,500 | 385 | 29 |
+| 8 | small | PASS | 1,204,804,000 | 384 | 54 |
+| 8 | strong | PASS | 1,209,256,000 | 384 | 64 |
+| 8 | bounded | PASS | 1,216,515,500 | 384 | 58 |
+| 16 | small | PASS | 1,350,832,000 | 393 | 93 |
+| 16 | strong | PASS | 1,347,781,000 | 392 | 89 |
+| 16 | bounded | PASS | 1,360,196,500 | 392 | 92 |
+
+Every run reports `Sequence matches gene: yes`.  Thus the previously failing
+sixteen-core small point was a correctness/liveness symptom of the visibility
+races, not evidence that bounded retry priority was required for completion.
+
+The full Ruby trace for sixteen-core bounded passes concrete-to-abstract event
+projection with 375,128 events and no dropped event.  The abstract history
+checker passes for the shared transactional region `0x195000:0x196000`.  A
+whole-address-space check is not yet a valid claim because the abstract trace
+does not model ordinary nontransactional allocator writes; those writes can
+legitimately change heap locations without appearing in the transaction-only
+history.  Therefore these results demonstrate the repaired TCC visibility
+paths and the tested shared-region history, but do not constitute a proof for
+all program addresses or all executions.
