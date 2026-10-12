@@ -57,6 +57,8 @@
 #include "arch/generic/decoder.hh"
 #include "arch/generic/pcstate.hh"
 #include "arch/x86/regs/int.hh"
+#include "arch/x86/regs/misc.hh"
+#include "arch/x86/utility.hh"
 #include "base/debug.hh"
 #include "base/output.hh"
 #include "cpu/base.hh"
@@ -119,13 +121,36 @@ struct TmRegisterValue
     {}
 };
 
+/*
+ * Transaction-visible x86 miscellaneous state.  Saving MiscRegClass as a
+ * whole would also capture privileged/system registers whose restore may have
+ * architectural side effects.  Keep an explicit user-state whitelist instead.
+ * RFLAGS is handled separately because gem5 splits it across misc and CC regs.
+ */
+constexpr std::array<RegIndex, 12> TmX86MiscCheckpointRegs = {
+    X86ISA::misc_reg::X87Top,
+    X86ISA::misc_reg::Fcw,
+    X86ISA::misc_reg::Fsw,
+    X86ISA::misc_reg::Ftw,
+    X86ISA::misc_reg::Mxcsr,
+    X86ISA::misc_reg::Fiseg,
+    X86ISA::misc_reg::Fioff,
+    X86ISA::misc_reg::Foseg,
+    X86ISA::misc_reg::Fooff,
+    X86ISA::misc_reg::Fop,
+    X86ISA::misc_reg::FsBase,
+    X86ISA::misc_reg::GsBase,
+};
+
 struct TmRegisterCheckpoint
 {
     std::vector<TmRegisterValue> registers;
+    std::array<RegVal, TmX86MiscCheckpointRegs.size()> miscRegisters;
+    RegVal rflags;
     std::unique_ptr<PCStateBase> pc;
 
     explicit TmRegisterCheckpoint(ThreadContext *tc)
-        : pc(tc->pcState().clone())
+        : rflags(X86ISA::getRFlags(tc)), pc(tc->pcState().clone())
     {
         for (const auto *reg_class : tc->getIsaPtr()->regClasses()) {
             // System/IO side effects and miscellaneous control registers are
@@ -138,6 +163,10 @@ struct TmRegisterCheckpoint
                 tc->getReg(id, registers.back().bytes.data());
             }
         }
+        for (size_t i = 0; i < TmX86MiscCheckpointRegs.size(); ++i) {
+            miscRegisters[i] =
+                tc->readMiscRegNoEffect(TmX86MiscCheckpointRegs[i]);
+        }
         // The pseudo instruction itself has not retired yet.  A retry starts
         // at the first instruction in the transaction, not at m5_tm_begin.
         pc->advance();
@@ -148,6 +177,18 @@ struct TmRegisterCheckpoint
     {
         for (const auto &reg : registers)
             tc->setReg(reg.id, reg.bytes.data());
+        for (size_t i = 0; i < TmX86MiscCheckpointRegs.size(); ++i) {
+            const RegIndex index = TmX86MiscCheckpointRegs[i];
+            if (index == X86ISA::misc_reg::FsBase ||
+                index == X86ISA::misc_reg::GsBase) {
+                // The effectful setter also rebuilds the matching effective
+                // segment base used by memory references.
+                tc->setMiscReg(index, miscRegisters[i]);
+            } else {
+                tc->setMiscRegNoEffect(index, miscRegisters[i]);
+            }
+        }
+        X86ISA::setRFlags(tc, rflags);
         tc->pcState(*pc);
     }
 };
