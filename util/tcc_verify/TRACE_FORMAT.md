@@ -1,14 +1,19 @@
 # Minimal TCC transaction trace
 
 The checker consumes one JSON object per line. Addresses and values are byte
-granular. Integer fields may be JSON integers or strings accepted by Python
-`int(value, 0)`.
+granular. For data events, `addr` is the program virtual address used by the
+ELF/initial-memory oracle and concrete gem5 records also carry `paddr`, the
+Ruby physical address used by coherence. The current SE-mode checker assumes
+the tested shared region has no virtual aliases; `paddr` remains in the
+projected evidence for auditing. Integer fields may be JSON integers or strings
+accepted by Python `int(value, 0)`.
 
-Exactly fourteen events are defined:
+Exactly fifteen events are defined:
 
+- `NON_TX_STORE(core, addr, paddr, value)`
 - `BEGIN(core, tx)`
-- `LOAD(core, tx, addr, value)`
-- `STORE(core, tx, addr, value)`
+- `LOAD(core, tx, addr, paddr, value)`
+- `STORE(core, tx, addr, paddr, value)`
 - `COMMIT_START(core, tx)`
 - `COMMIT_COLLECT(core, tx, order, line)`
 - `COMMIT_COLLECT_ACK(core, tx, order, line)`
@@ -29,10 +34,13 @@ A separate JSON object supplies initial committed memory, for example:
 
 For traces containing dynamic stack addresses, `--infer-initial` records an unknown address on its first LOAD. This bootstrap mode is weaker than a complete initial-memory image and cannot detect a dirty read on that first observation.
 
-The checker updates abstract committed memory at `COMMIT_LINEARIZE`, which is
-emitted when every line has completed publish/install and the release barrier
-opens. `COMMIT_END` is the later completion marker after all release ACKs. The
-checker verifies read-own-write, dirty/stale reads, terminal uniqueness,
+The checker updates abstract committed memory at transactional
+`COMMIT_LINEARIZE` and at each completed `NON_TX_STORE`.  A nontransactional
+write that follows an active transaction's read marks that transaction stale,
+so it must abort rather than linearize. `COMMIT_LINEARIZE` is emitted when every
+line has completed publish/install and the release barrier opens. `COMMIT_END`
+is the later completion marker after all release ACKs. The checker verifies
+read-own-write, dirty/stale reads, terminal uniqueness,
 the collect/publish/release barriers, per-line send/ACK matching, recipient ACK
 counts, commit-start/linearization/end ordering, monotonic commit order, RAW
 invalidation, abort isolation, and final committed memory. It models the
@@ -71,7 +79,7 @@ tick and component name in addition to the JSON payload. Do not strip these
 fields with `grep | sed`: they are evidence used to validate global tick order
 and the correspondence between `l1_cntrlN.sequencer` and payload `core=N`.
 
-Project a concrete log into the abstract fourteen-event history with:
+Project a concrete log into the abstract fifteen-event history with:
 
 ```bash
 python3 util/tcc_verify/project_gem5_tcc_trace.py \

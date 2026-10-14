@@ -85,6 +85,27 @@ class ProjectTraceTest(unittest.TestCase):
         self.assertEqual(events[0]["recipients"], 2)
         self.assertEqual(summary["event_counts"]["COMMIT_PUBLISH_ACK"], 1)
 
+    def test_nontransactional_store_has_no_transaction_id(self):
+        events, summary = project([
+            record(10, 1,
+                   '{"event":"NON_TX_STORE","core":1,'
+                   '"addr":4096,"paddr":8192,"value":23}'),
+        ])
+        self.assertEqual(events, [{
+            "event": "NON_TX_STORE", "core": 1,
+            "addr": 4096, "paddr": 8192, "value": 23,
+        }])
+        self.assertEqual(summary["event_counts"]["NON_TX_STORE"], 1)
+
+    def test_nontransactional_store_obeys_range_filter(self):
+        events, summary = project([
+            record(10, 1,
+                   '{"event":"NON_TX_STORE","core":1,'
+                   '"addr":8192,"value":23}'),
+        ], [(0x1000, 0x1100)])
+        self.assertEqual(events, [])
+        self.assertEqual(summary["dropped_data_events"], 1)
+
 
     def test_stats_cross_check(self):
         summary = {

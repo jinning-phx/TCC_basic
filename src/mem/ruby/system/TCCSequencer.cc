@@ -458,12 +458,35 @@ TCCSequencer::tracePacketBytes(const char *event, PacketPtr pkt) const
     if (!debug::RubySequencer)
         return;
     const auto *data = pkt->getConstPtr<uint8_t>();
+    const Addr virtual_address = pkt->req->hasVaddr()
+        ? pkt->req->getVaddr() : pkt->getAddr();
     for (unsigned i = 0; i < pkt->getSize(); ++i) {
         DPRINTF(RubySequencer,
                 "TCC_TRACE {\"event\":\"%s\",\"core\":%u,"
-                "\"tx\":%llu,\"addr\":%llu,\"value\":%u}\n",
+                "\"tx\":%llu,\"addr\":%llu,\"paddr\":%llu,"
+                "\"value\":%u}\n",
                 event, m_version,
                 static_cast<unsigned long long>(m_transaction_serial),
+                static_cast<unsigned long long>(virtual_address + i),
+                static_cast<unsigned long long>(pkt->getAddr() + i),
+                static_cast<unsigned>(data[i]));
+    }
+}
+
+void
+TCCSequencer::traceNonTransactionalStore(PacketPtr pkt) const
+{
+    if (!debug::RubySequencer)
+        return;
+    const auto *data = pkt->getConstPtr<uint8_t>();
+    const Addr virtual_address = pkt->req->hasVaddr()
+        ? pkt->req->getVaddr() : pkt->getAddr();
+    for (unsigned i = 0; i < pkt->getSize(); ++i) {
+        DPRINTF(RubySequencer,
+                "TCC_TRACE {\"event\":\"NON_TX_STORE\",\"core\":%u,"
+                "\"addr\":%llu,\"paddr\":%llu,\"value\":%u}\n",
+                m_version,
+                static_cast<unsigned long long>(virtual_address + i),
                 static_cast<unsigned long long>(pkt->getAddr() + i),
                 static_cast<unsigned>(data[i]));
     }
@@ -626,6 +649,11 @@ TCCSequencer::tccPostDataAccess(
         // through Directory state W and the real memory request queue.  Do not
         // bypass Ruby with a functional physical-memory write here.
         m_ruby_system->tccBumpVersion(lineAddress(pkt->getAddr()));
+        // This callback runs only after the successful Ruby write has updated
+        // the DataBlock.  It is therefore the nontransactional store's trace
+        // linearization point; tracing in makeRequest() would record writes
+        // that could still stall or fail.
+        traceNonTransactionalStore(pkt);
 
         if (pkt->req->isLockedRMW()) {
             const Addr line = lineAddress(pkt->getAddr());

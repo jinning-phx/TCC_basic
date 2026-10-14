@@ -15,6 +15,7 @@ TRACE_RE = re.compile(
 )
 COMPONENT_RE = re.compile(r"(?:^|\.)l1_cntrl(?P<core>\d+)\.sequencer$")
 EVENT_FIELDS = {
+    "NON_TX_STORE": ("addr", "value"),
     "BEGIN": (),
     "LOAD": ("addr", "value"),
     "STORE": ("addr", "value"),
@@ -30,7 +31,8 @@ EVENT_FIELDS = {
     "COMMIT_END": (),
     "ABORT": ("reason",),
 }
-DATA_EVENTS = {"LOAD", "STORE"}
+DATA_EVENTS = {"LOAD", "STORE", "NON_TX_STORE"}
+NON_TRANSACTION_EVENTS = {"NON_TX_STORE"}
 
 
 class ProjectionError(Exception):
@@ -107,11 +109,15 @@ def project(lines, tracked_ranges=None, check_component=True):
         if kind not in EVENT_FIELDS:
             raise ProjectionError(f"line {line_number}: unknown event {kind!r}")
         core = integer(event, "core", line_number)
-        tx = integer(event, "tx", line_number)
-        if core < 0 or tx <= 0:
-            raise ProjectionError(
-                f"line {line_number}: invalid core/transaction identifier"
-            )
+        if core < 0:
+            raise ProjectionError(f"line {line_number}: invalid core identifier")
+        tx = None
+        if kind not in NON_TRANSACTION_EVENTS:
+            tx = integer(event, "tx", line_number)
+            if tx <= 0:
+                raise ProjectionError(
+                    f"line {line_number}: invalid transaction identifier"
+                )
 
         if check_component:
             component = COMPONENT_RE.search(match.group("component"))
@@ -127,7 +133,9 @@ def project(lines, tracked_ranges=None, check_component=True):
                     f"does not match payload core {core}"
                 )
 
-        abstract = {"event": kind, "core": core, "tx": tx}
+        abstract = {"event": kind, "core": core}
+        if tx is not None:
+            abstract["tx"] = tx
         for field in EVENT_FIELDS[kind]:
             if field == "reason":
                 reason = event.get(field)
@@ -138,6 +146,8 @@ def project(lines, tracked_ranges=None, check_component=True):
                 abstract[field] = reason
             else:
                 abstract[field] = integer(event, field, line_number)
+        if kind in DATA_EVENTS and "paddr" in event:
+            abstract["paddr"] = integer(event, "paddr", line_number)
 
         concrete_events += 1
         counts[kind] += 1

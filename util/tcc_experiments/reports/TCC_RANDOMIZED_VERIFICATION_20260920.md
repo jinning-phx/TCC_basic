@@ -1,5 +1,22 @@
 # TCC Randomized Verification — 2026-09-20
 
+## Evidence correction (2026-10-14)
+
+The original runner constructed its address range from ELF virtual symbols,
+while the old Sequencer trace emitted Ruby physical addresses in `addr`. Data
+events were therefore eligible to be filtered out even though transaction and
+phase events still passed. Historical results before the address fix remain
+valid evidence for boundary/terminal/phase counts, but MUST NOT be cited as
+byte-level read/write or final-memory evidence.
+
+The trace now emits virtual `addr` and physical `paddr`. The full five-seed,
+128-transaction-per-thread matrix was rerun after the fix. All five executions
+passed program output, concrete projection, and the independent byte-level
+history checker. Each run committed 256 transactions; abort counts were 74,
+100, 103, 77, and 82 for seeds 1, 7, 19, 73, and 257 respectively. Results:
+
+`/home/bxcui/gem5/benchmarks/results/tcc_randomized_verify_vaddr_full_20261014`
+
 ## Objective
 
 Add a reproducible random-stress layer between directed microbenchmarks and

@@ -102,6 +102,7 @@ class TCCSequencer : public Sequencer
     void overlayBufferedBytes(PacketPtr pkt) const;
     void bufferStore(PacketPtr pkt);
     void tracePacketBytes(const char *event, PacketPtr pkt) const;
+    void traceNonTransactionalStore(PacketPtr pkt) const;
     void markImmediate(PacketPtr pkt);
     void finishCommitWait();
     void finishTimestampOrderWait();

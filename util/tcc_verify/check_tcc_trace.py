@@ -83,6 +83,26 @@ class Checker:
         self.events += 1
         kind = event.get("event")
         core = self._integer(event, "core")
+
+        if kind == "NON_TX_STORE":
+            if core in self.active:
+                raise TraceError(
+                    f"core {core}: nontransactional store while transaction active"
+                )
+            address = self._integer(event, "addr")
+            if not self._tracked(address):
+                return
+            value = self._integer(event, "value")
+            if not 0 <= value <= 255:
+                raise TraceError(
+                    "nontransactional store byte value outside [0,255]"
+                )
+            self.memory[address] = value
+            for other in self.active.values():
+                if address in other.reads:
+                    other.must_abort = True
+            return
+
         txid = self._integer(event, "tx")
         key = (core, txid)
 

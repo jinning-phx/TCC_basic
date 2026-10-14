@@ -28,6 +28,7 @@ Supported proof scope:
 - `TimingSimpleCPU`, syscall-emulation mode, CPU memory accesses;
 - the independent Ruby `TCC`/`TCC_OPT` protocols;
 - Basic, FIFO, and single-age-timestamp commit selection;
+- completed ordinary CPU nontransactional stores interleaved with transactions;
 - finite read/write-set serialization policy used by this implementation.
 
 Excluded from the conformance claim:
@@ -36,7 +37,8 @@ Excluded from the conformance claim:
 - transaction-contained locked/atomic accesses;
 - rollback of exceptions, interrupts, syscalls, I/O, DMA, or device effects;
 - privileged or unlisted `MiscRegClass` state and Full-System execution;
-- arbitrary mixing of nontransactional observers with an active transaction;
+- non-CPU observers and nontransactional operation classes other than completed
+  ordinary CPU stores;
 - a machine-checked unbounded refinement proof for the C++ and SLICC source;
 - a formal finite worst-case latency bound.
 
@@ -124,6 +126,7 @@ IDs. They are concrete verification obligations derived from SEM-01--SEM-10.
 | `R/W(A)` | `W(A)` | Same as RAW because `A` is in the local read set. |
 | `W(A)` with no prior read | `W(A)` | Commit order determines the final value; no rollback solely for WAW. |
 | `W(A)` | `R(A)` | No rollback required solely for WAR. |
+| `R(A)` | ordinary nontransactional `W(A)` | Local transaction MUST NOT commit stale state; abort/doom. |
 | Access to `A` | Access to distinct line `B` | No conflict is required. |
 
 The implementation may conservatively detect false conflicts at its tracking
@@ -259,6 +262,16 @@ collection, the implementation forbids aborting that owner.
 This is safe only under the invariant that validation precedes collection and
 no second committer can publish while the owner holds the token.
 
+### 7.7 Ordinary nontransactional stores
+
+A successful ordinary CPU store outside a transaction updates the Ruby
+DataBlock and then bumps the committed line version.  That completion callback
+is its trace linearization point.  An active transaction that previously read
+the line fails version validation and must abort before it can linearize.  The
+concrete trace records virtual `addr` for the ELF/initial-memory oracle and
+physical `paddr` for Ruby coherence auditing.  This limited project extension
+does not imply transactional rollback of syscalls, DMA, devices, or I/O.
+
 ## 8. Proof obligations and current evidence
 
 Status meanings:
@@ -273,13 +286,13 @@ Status meanings:
 | PO-01 | Private writes do not modify committed state before publication. | Separate write buffer; visibility and buffered-store tests. | Enforced + bounded evidence. |
 | PO-02 | At most one global publisher exists. | Global owner assertion and contention tests. | Enforced + bounded evidence. |
 | PO-03 | Commit phases occur only in `collect -> publish -> release` order. | SLICC/Sequencer guards plus per-line `COMMIT_COLLECT`, `COMMIT_PUBLISH`, `COMMIT_RELEASE`, and ACK trace checking. | Enforced + concrete bounded evidence. |
-| PO-04 | A stale reader cannot reach `COMMIT_END`. | Version validation, remote doom path, abstract trace checker. | Enforced + bounded evidence. |
+| PO-04 | A stale reader cannot reach `COMMIT_END`. | Version validation, remote doom path, ordinary nontransactional-store trace, and abstract trace checker. | Enforced + bounded evidence. |
 | PO-05 | Abort leaks no speculative bytes and produces exactly one terminal event. | Cleanup/terminal assertions and rollback tests. | Enforced + bounded evidence. |
 | PO-06 | Multi-line publication has one abstract effect for transactional observers. | `atomic_snapshot`, token-held phase barriers, exact release-barrier `COMMIT_LINEARIZE`, `model_check_tcc_phases.py`, and concrete per-line phase/ACK histories. | Bounded proof for two cores/two lines plus concrete bounded evidence; arbitrary-size proof remains open. |
-| PO-07 | Every emitted concrete execution projects to a legal abstract serial history. | gem5 trace projector plus independent history checker; randomized Basic/FIFO/Timestamp matrix. | Bounded evidence using the exact release-barrier linearization point. |
+| PO-07 | Every emitted concrete execution projects to a legal abstract serial history. | gem5 trace projector plus independent history checker; virtual/physical address audit; five-seed randomized matrix. | Bounded evidence using the exact release-barrier and completed ordinary-store linearization points. |
 | PO-08 | Basic two-core single-address conflicts preserve invariants and terminate. | `model_check_basic_tcc.py`: 52 states, 70 transitions, 4 terminal states. | Bounded proof for that finite domain only. |
 | PO-09 | Finite capacity boundary preserves semantics. | 127/128/129-line directed tests and serialized overflow policy. | Bounded evidence. |
-| PO-10 | Checkpoint restores every architecturally relevant effect. | PC/general-register tests on TimingSimpleCPU. | Partial; exceptions, Misc registers, I/O, and other CPU models are open. |
+| PO-10 | Checkpoint restores every architecturally relevant effect in the stated user-mode whitelist. | PC/general-register tests plus poison/activation/restore tests for RFLAGS and all 12 explicit x86 Misc fields. | Bounded evidence for the 13-field user-visible whitelist; privileged/unlisted Misc state, exceptions, I/O, and other CPU models remain open. |
 | PO-11 | Every reachable C++/SLICC transition refines an allowed abstract step. | Under the strict commit-boundary profile, all classified reachable transitions are observed: L1 28/28 (28/63 raw transitions) and Directory 21/21 (21/32 raw transitions); collect/publish/release sends and ACKs project into the phase contract. | Bounded evidence for the classified strict-profile state space; defensive/unproven transitions and other profiles remain open. |
 | PO-12 | FIFO/Timestamp preserve safety independently of their scheduling order. | Random trace matrix plus the Basic/FIFO/Timestamp variants in `model_check_tcc_phases.py`. | Bounded proof for the declared two-core/two-line domain. |
 | PO-13 | A remotely invalidated reader cannot continue and observe mixed committed versions in one attempt. | Eager conflict restart is the default; `tcc_repeat_read_conflict` forces a read/remote-commit/reread schedule and requires one restart plus the post-restart snapshot. | Enforced for the stated TimingSimpleCPU path + bounded evidence. |
@@ -365,5 +378,10 @@ Not yet defensible:
    handlers remain explicitly outside the reachability proof.
 6. **Completed for the Basic conformance bundle:** directed semantics,
    randomized histories, and transition coverage pass in one command.
-7. Freeze the STAMP output-oracle matrix at one repository commit after the
+7. **Completed for the explicit x86 checkpoint whitelist:** all 13 listed
+   user-visible Misc fields have poison/activation/rollback evidence.
+8. **Completed for ordinary CPU stores:** `NON_TX_STORE` is emitted only after
+   successful Ruby completion, and mixed histories pass the independent final
+   memory oracle with virtual and physical addresses retained.
+9. Freeze the STAMP output-oracle matrix at one repository commit after the
    remaining Genome and Intruder multicore timeout causes are resolved.

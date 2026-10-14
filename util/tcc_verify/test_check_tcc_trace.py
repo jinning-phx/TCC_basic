@@ -38,6 +38,55 @@ def phase_after_linearize(core, tx, line, order):
 
 
 class CheckerTest(unittest.TestCase):
+    def test_nontransactional_store_forces_stale_reader_to_abort(self):
+        c = Checker({0x1000: 0})
+        events = [
+            {"event": "BEGIN", "core": 0, "tx": 1},
+            {"event": "LOAD", "core": 0, "tx": 1,
+             "addr": 0x1000, "value": 0},
+            {"event": "NON_TX_STORE", "core": 1,
+             "addr": 0x1000, "value": 7},
+            {"event": "ABORT", "core": 0, "tx": 1,
+             "reason": "RAW"},
+            {"event": "BEGIN", "core": 0, "tx": 2},
+            {"event": "LOAD", "core": 0, "tx": 2,
+             "addr": 0x1000, "value": 7},
+            {"event": "COMMIT_START", "core": 0, "tx": 2},
+            {"event": "COMMIT_LINEARIZE", "core": 0, "tx": 2,
+             "order": 1},
+            {"event": "COMMIT_END", "core": 0, "tx": 2},
+        ]
+        for event in events:
+            c.consume(event)
+        c.finish()
+        self.assertEqual(c.memory[0x1000], 7)
+
+    def test_stale_commit_after_nontransactional_store_is_rejected(self):
+        c = Checker({0x1000: 0})
+        for event in (
+            {"event": "BEGIN", "core": 0, "tx": 1},
+            {"event": "LOAD", "core": 0, "tx": 1,
+             "addr": 0x1000, "value": 0},
+            {"event": "NON_TX_STORE", "core": 1,
+             "addr": 0x1000, "value": 7},
+            {"event": "COMMIT_START", "core": 0, "tx": 1},
+        ):
+            c.consume(event)
+        with self.assertRaises(TraceError):
+            c.consume({
+                "event": "COMMIT_LINEARIZE", "core": 0, "tx": 1,
+                "order": 1,
+            })
+
+    def test_nontransactional_store_from_active_core_is_rejected(self):
+        c = Checker({0x1000: 0})
+        c.consume({"event": "BEGIN", "core": 0, "tx": 1})
+        with self.assertRaises(TraceError):
+            c.consume({
+                "event": "NON_TX_STORE", "core": 0,
+                "addr": 0x1000, "value": 7,
+            })
+
     def test_valid_abort_and_retry(self):
         c = Checker({0x1000: 0})
         events = [
