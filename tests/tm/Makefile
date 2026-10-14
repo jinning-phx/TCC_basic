@@ -9,6 +9,7 @@ M5_LIB := $(M5_BUILD)/libm5.a
 V25_TESTS := tm_smoke_v25 tcc_visibility_v25 tcc_clone_conflict_v25 \
 		tcc_successive_partial_line_v25 tcc_commit_ready_conflict_v25 \
 		tcc_checkpoint_restore_v25 tcc_sem_fp_checkpoint_v25 \
+		tcc_x87_env_checkpoint_v25 \
 		tcc_explicit_restart_v25 \
 		tcc_l1_replacement_v25 tcc_phase_collision_v25 \
 		tcc_phase_read_collision_v25 tcc_read_collect_collision_v25 \
@@ -43,6 +44,9 @@ tcc_checkpoint_restore_v25: tcc_checkpoint_restore.c m5op.h $(M5_LIB)
 	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
 
 tcc_sem_fp_checkpoint_v25: tcc_sem_fp_checkpoint.c m5op.h $(M5_LIB)
+	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
+
+tcc_x87_env_checkpoint_v25: tcc_x87_env_checkpoint.c m5op.h $(M5_LIB)
 	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
 
 tcc_explicit_restart_v25: tcc_explicit_restart.c m5op.h $(M5_LIB)

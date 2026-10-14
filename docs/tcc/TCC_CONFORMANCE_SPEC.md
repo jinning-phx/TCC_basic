@@ -1,6 +1,6 @@
 # TCC Conformance Specification
 
-Implementation baseline audited: `c190f9d` (`tcc-v25-migration`). Exact
+Implementation baseline audited through `42553bf` (`tcc-v25-migration`). Exact
 release-barrier linearization trace and executable checks: `a5a6664`.
 Bounded two-line phased refinement model: `ac68149`.
 Concrete per-line phase/ACK trace refinement: `9c89cf9`.
@@ -35,7 +35,7 @@ Excluded from the conformance claim:
 - nested transactions;
 - transaction-contained locked/atomic accesses;
 - rollback of exceptions, interrupts, syscalls, I/O, DMA, or device effects;
-- `MiscRegClass` state and Full-System execution;
+- privileged or unlisted `MiscRegClass` state and Full-System execution;
 - arbitrary mixing of nontransactional observers with an active transaction;
 - a machine-checked unbounded refinement proof for the C++ and SLICC source;
 - a formal finite worst-case latency bound.
@@ -93,7 +93,7 @@ when the release barrier opens; Section 7.5 defines that refinement point.
 | SEM-04 | All final writes of one transaction become visible with one atomic transaction-level effect. | ISCA'04 abstract and Sec. 2, PDF pp. 1-2; ASPLOS'04 Sec. 2, PDF p. 2. | Token-held `collect -> publish/install -> release` protocol; Directory states `C/P/A` keep data busy/private until atomic release. |
 | SEM-05 | Successful commits define the global memory order at transaction granularity. A transaction that commits earlier appears before the memory references of a transaction that commits later. | ISCA'04 "Consistency," Sec. 2, PDF p. 2; ASPLOS'04 "Consistency," Sec. 2, PDF p. 2. | Monotonic commit sequence in `RubySystem`; `m_commit_data_order` labels every line and acknowledgement of one commit. |
 | SEM-06 | A transaction that read data subsequently written by an earlier committer must not commit with the stale read; it rolls back/restarts. | ISCA'04 Sec. 2, PDF pp. 2-3; ASPLOS'04 Sec. 2, PDF pp. 2-3. | `rememberReadVersion`, commit-time version validation, remote commit/read-set intersection, doomed transaction abort, and restart callback. |
-| SEM-07 | Rollback discards speculative writes and restores enough processor state to re-execute the transaction. | ISCA'04 Sec. 2.2, PDF p. 4; MICRO'04 hardware overview, PDF pp. 2-3. | `TCCSequencer::tmAbort`, transaction cleanup, and `TmRegisterCheckpoint` PC/general-register restore. |
+| SEM-07 | Rollback discards speculative writes and restores enough processor state to re-execute the transaction. | ISCA'04 Sec. 2.2, PDF p. 4; MICRO'04 hardware overview, PDF pp. 2-3. | `TCCSequencer::tmAbort`, transaction cleanup, and `TmRegisterCheckpoint` restoration of PC, ordinary register classes, RFLAGS, and the explicit 12-entry user-visible x86 Misc whitelist. |
 | SEM-08 | A commit informs other processors of the complete write set so that they can maintain coherence and detect stale reads. | ISCA'04 Sec. 2, PDF pp. 2-3; ASPLOS'04 Sec. 2, PDF pp. 2-3. | `TCC_COMMIT_DATA`, `TCC_COMMIT`, L1 publish acknowledgement, line invalidation, and conflict observation. |
 | SEM-09 | WAW order follows commit order; WAR does not require rollback of the earlier reader merely because a later transaction writes the line. | ISCA'04 Sec. 2, PDF p. 3; ASPLOS'04 Sec. 2, PDF p. 3. | Unique publication order plus read-version validation; later published data overwrites earlier committed bytes. |
 | SEM-10 | Finite speculative state must have a correct overflow policy even when performance degrades. | ISCA'04 Secs. 2.2 and 4.2, PDF pp. 4 and 6; ASPLOS'04 Sec. 3, PDF p. 3. | `readWouldOverflow`, `writeWouldOverflow`, token acquisition, and serialized overflow execution. |
@@ -176,8 +176,19 @@ policy serializes rather than silently splitting an explicit transaction.
 
 Locked/atomic operations inside a transaction are rejected. Nested
 transactions and rollback of interrupt, exception, syscall, I/O, DMA, device,
-or `MiscRegClass` effects are outside the current claim and MUST NOT be implied
-by passing user-mode tests.
+or privileged/unlisted `MiscRegClass` effects are outside the current claim and
+MUST NOT be implied by passing user-mode tests.  The checkpoint does include
+RFLAGS plus the explicit user-visible whitelist `X87Top`, `Fcw`, `Fsw`, `Ftw`,
+`Mxcsr`, `Fiseg`, `Fioff`, `Foseg`, `Fooff`, `Fop`, `FsBase`, and `GsBase`.
+
+Dynamic evidence is intentionally reported per field.  The
+`tcc_sem_fp_checkpoint` conflict test directly observes MXCSR, FCW, and RFLAGS.
+The `tcc_x87_env_checkpoint` conflict test uses FLDENV to load explicit poison
+values and first asserts that x87 TOP, non-TOP FSW status, FTW, FOP, FIP,
+FISEG, FDP, and FOSEG all changed in the architectural FXSAVE image.  It then
+checks that every retry restores the exact transaction-start image.  FSBase and
+GSBase still require a separate directed test; code inclusion alone MUST NOT be
+reported as dynamic coverage for those two fields.
 
 ## 7. Concrete transaction refinement
 

@@ -34,6 +34,7 @@ build tcc_multiwrite_restore_v25 tcc_multiwrite_restore.c
 build tcc_visibility_v25 tcc_visibility.c
 build tcc_checkpoint_restore_v25 tcc_checkpoint_restore.c
 build tcc_sem_fp_checkpoint_v25 tcc_sem_fp_checkpoint.c
+build tcc_x87_env_checkpoint_v25 tcc_x87_env_checkpoint.c
 build tcc_explicit_restart_v25 tcc_explicit_restart.c
 build tcc_buffered_store_packet_v25 tcc_buffered_store_packet.c
 build tcc_atomic_snapshot_v25 tcc_atomic_snapshot.c
@@ -77,6 +78,7 @@ for repetition in $(seq 1 "${REPETITIONS}"); do
     run_one visibility "${repetition}" 2 tcc_visibility_v25
     run_one checkpoint_restore "${repetition}" 2 tcc_checkpoint_restore_v25
     run_one sem_fp_checkpoint "${repetition}" 2 tcc_sem_fp_checkpoint_v25
+    run_one x87_env_checkpoint "${repetition}" 2 tcc_x87_env_checkpoint_v25
     run_one explicit_restart "${repetition}" 1 tcc_explicit_restart_v25
     run_one buffered_multiwrite "${repetition}" 1 tcc_buffered_store_packet_v25
     run_one atomic_snapshot "${repetition}" 2 tcc_atomic_snapshot_v25
