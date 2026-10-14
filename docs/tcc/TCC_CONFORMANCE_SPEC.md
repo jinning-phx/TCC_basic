@@ -186,9 +186,12 @@ Dynamic evidence is intentionally reported per field.  The
 The `tcc_x87_env_checkpoint` conflict test uses FLDENV to load explicit poison
 values and first asserts that x87 TOP, non-TOP FSW status, FTW, FOP, FIP,
 FISEG, FDP, and FOSEG all changed in the architectural FXSAVE image.  It then
-checks that every retry restores the exact transaction-start image.  FSBase and
-GSBase still require a separate directed test; code inclusion alone MUST NOT be
-reported as dynamic coverage for those two fields.
+checks that every retry restores the exact transaction-start image.  The
+`tcc_segment_base_checkpoint` test uses `arch_prctl` only as a register-poison
+injection mechanism, proves activation through real `%fs:0` and `%gs:0` loads,
+and checks that retry restores both effective bases.  This is evidence for
+checkpointed register restoration; it does not extend the conformance claim to
+general transaction-contained syscall side effects.
 
 ## 7. Concrete transaction refinement
 
