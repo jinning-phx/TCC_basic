@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Summarize strict-FIFO contention runs and check timing invariants."""
+
+import argparse
+import csv
+from pathlib import Path
+
+
+STAT_SUFFIXES = {
+    "commits": "m_tm_commits",
+    "aborts": "m_tm_aborts",
+    "retries": "m_tcc_commit_retries",
+    "commit_wait": "m_tm_commit_wait_cycles",
+    "commit_wait_samples": "m_tm_commit_wait_transactions",
+    "max_commit_wait": "m_tm_max_commit_wait_cycles",
+    "fifo_enqueues": "m_tcc_fifo_enqueues",
+    "fifo_grants": "m_tcc_fifo_grants",
+    "fifo_cancellations": "m_tcc_fifo_cancellations",
+    "fifo_reorders": "m_tcc_fifo_same_tick_reorders",
+    "requests_ahead": "m_tcc_fifo_requests_ahead",
+    "max_requests_ahead": "m_tcc_fifo_max_requests_ahead",
+    "fifo_wait": "m_tcc_fifo_queue_wait_cycles",
+    "max_fifo_wait": "m_tcc_fifo_max_queue_wait_cycles",
+    "token_hold": "m_tcc_token_hold_cycles",
+    "token_samples": "m_tcc_token_hold_transactions",
+    "max_token_hold": "m_tcc_max_token_hold_cycles",
+}
+
+MAXIMUM_STATS = {
+    "max_commit_wait",
+    "max_requests_ahead",
+    "max_fifo_wait",
+    "max_token_hold",
+}
+
+FIELDS = [
+    "cores",
+    "validation",
+    "simTicks",
+    "weak_scale_time_vs_4c",
+    "commits",
+    "aborts",
+    "retries",
+    "retries_per_commit",
+    "commit_throughput_per_million_ticks",
+    "commit_wait_cycles",
+    "avg_commit_wait_cycles",
+    "max_commit_wait_cycles",
+    "fifo_enqueues",
+    "fifo_grants",
+    "fifo_cancellations",
+    "fifo_conservation_pass",
+    "fifo_same_tick_reorders",
+    "requests_ahead_sum",
+    "avg_requests_ahead",
+    "max_requests_ahead",
+    "structural_limit_n_minus_1",
+    "structural_bound_pass",
+    "fifo_queue_wait_cycles",
+    "avg_fifo_queue_wait_cycles",
+    "max_fifo_queue_wait_cycles",
+    "fifo_queue_wait_fraction",
+    "token_hold_cycles",
+    "token_hold_samples",
+    "avg_token_hold_cycles",
+    "max_token_hold_cycles",
+    "decomposition_delta_cycles",
+    "decomposition_pass",
+    "measured_component_bound_cycles",
+    "observed_wcl_cycles",
+    "measured_bound_pass",
+]
+
+
+def read_stats(path):
+    stats = []
+    sim_ticks = None
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            fields = line.split()
+            if len(fields) < 2:
+                continue
+            try:
+                value = float(fields[1])
+            except ValueError:
+                continue
+            if fields[0] == "simTicks":
+                sim_ticks = int(value)
+            stats.append((fields[0], value))
+    if sim_ticks is None:
+        raise ValueError(f"{path}: simTicks not found")
+    return stats, sim_ticks
+
+
+def aggregate(stats, suffix, maximum=False):
+    values = [value for name, value in stats if name.endswith(suffix)]
+    if not values:
+        raise ValueError(f"stat suffix not found: {suffix}")
+    value = max(values) if maximum else sum(values)
+    return int(round(value))
+
+
+def read_run_status(root):
+    status = {}
+    summary = root / "summary.tsv"
+    with summary.open(encoding="utf-8", newline="") as stream:
+        for row in csv.DictReader(stream, delimiter="\t"):
+            status[int(row["cores"])] = (
+                int(row["exit"]) == 0 and int(row["pass"]) == 1
+            )
+    return status
+
+
+def ratio(numerator, denominator):
+    return 0.0 if not denominator else numerator / denominator
+
+
+def summarize(root):
+    run_status = read_run_status(root)
+    runs = []
+    run_dirs = [
+        path
+        for path in root.glob("fifo_p*")
+        if path.is_dir() and path.name[6:].isdigit()
+    ]
+    for run_dir in sorted(run_dirs, key=lambda path: int(path.name[6:])):
+        cores = int(run_dir.name[6:])
+        stats, sim_ticks = read_stats(run_dir / "stats.txt")
+        values = {
+            label: aggregate(stats, suffix, label in MAXIMUM_STATS)
+            for label, suffix in STAT_SUFFIXES.items()
+        }
+
+        commits = values["commits"]
+        enqueues = values["fifo_enqueues"]
+        grants = values["fifo_grants"]
+        cancellations = values["fifo_cancellations"]
+        commit_wait = values["commit_wait"]
+        fifo_wait = values["fifo_wait"]
+        token_hold = values["token_hold"]
+        decomposition_delta = commit_wait - fifo_wait - token_hold
+        measured_component_bound = (
+            values["max_fifo_wait"] + values["max_token_hold"]
+        )
+
+        row = {
+            "cores": cores,
+            "validation": "PASS" if run_status.get(cores, False) else "FAIL",
+            "simTicks": sim_ticks,
+            "commits": commits,
+            "aborts": values["aborts"],
+            "retries": values["retries"],
+            "retries_per_commit": ratio(values["retries"], commits),
+            "commit_throughput_per_million_ticks": ratio(
+                commits * 1_000_000, sim_ticks
+            ),
+            "commit_wait_cycles": commit_wait,
+            "avg_commit_wait_cycles": ratio(
+                commit_wait, values["commit_wait_samples"]
+            ),
+            "max_commit_wait_cycles": values["max_commit_wait"],
+            "fifo_enqueues": enqueues,
+            "fifo_grants": grants,
+            "fifo_cancellations": cancellations,
+            "fifo_conservation_pass": int(enqueues == grants + cancellations),
+            "fifo_same_tick_reorders": values["fifo_reorders"],
+            "requests_ahead_sum": values["requests_ahead"],
+            "avg_requests_ahead": ratio(values["requests_ahead"], enqueues),
+            "max_requests_ahead": values["max_requests_ahead"],
+            "structural_limit_n_minus_1": cores - 1,
+            "structural_bound_pass": int(
+                values["max_requests_ahead"] <= cores - 1
+            ),
+            "fifo_queue_wait_cycles": fifo_wait,
+            "avg_fifo_queue_wait_cycles": ratio(fifo_wait, grants),
+            "max_fifo_queue_wait_cycles": values["max_fifo_wait"],
+            "fifo_queue_wait_fraction": ratio(fifo_wait, commit_wait),
+            "token_hold_cycles": token_hold,
+            "token_hold_samples": values["token_samples"],
+            "avg_token_hold_cycles": ratio(
+                token_hold, values["token_samples"]
+            ),
+            "max_token_hold_cycles": values["max_token_hold"],
+            "decomposition_delta_cycles": decomposition_delta,
+            "decomposition_pass": int(
+                cancellations == 0 and decomposition_delta == 0
+            ),
+            "measured_component_bound_cycles": measured_component_bound,
+            "observed_wcl_cycles": values["max_commit_wait"],
+            "measured_bound_pass": int(
+                values["max_commit_wait"] <= measured_component_bound
+            ),
+        }
+        runs.append(row)
+
+    if not runs:
+        raise ValueError(f"no fifo_p* runs found under {root}")
+    base_ticks = runs[0]["simTicks"]
+    for row in runs:
+        row["weak_scale_time_vs_4c"] = ratio(row["simTicks"], base_ticks)
+    return runs
+
+
+def format_value(name, value):
+    if isinstance(value, float):
+        if name.endswith("fraction"):
+            return f"{value:.6f}"
+        return f"{value:.3f}"
+    return str(value)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("result_root", type=Path)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+
+    runs = summarize(args.result_root)
+    output = args.output or args.result_root / "fifo_predictability.tsv"
+    with output.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=FIELDS, delimiter="\t")
+        writer.writeheader()
+        for row in runs:
+            writer.writerow({name: format_value(name, row[name]) for name in FIELDS})
+
+    for row in runs:
+        if (
+            row["validation"] != "PASS"
+            or row["aborts"] != 0
+            or not row["fifo_conservation_pass"]
+            or not row["structural_bound_pass"]
+            or not row["decomposition_pass"]
+            or not row["measured_bound_pass"]
+        ):
+            raise SystemExit(1)
+    print(output)
+
+
+if __name__ == "__main__":
+    main()
