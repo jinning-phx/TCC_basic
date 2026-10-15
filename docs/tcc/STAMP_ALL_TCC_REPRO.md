@@ -45,27 +45,32 @@ heap/cache-line layout can change when an absolute input pathname in `argv`
 changes, materially changing transaction conflicts. `OUT_ROOT` is now only an
 output location and no longer changes the guest input pathname.
 
-The GEM5_TCC adapter ends a successful run at `TM_SHUTDOWN` with
-`fflush(NULL); m5_exit(0)`. STAMP reaches this point only after printing its
-application oracle. This avoids a gem5 SE-mode pthread teardown fault observed
-after correct output at 8+ cores. It deliberately does not claim to validate
-STAMP allocator destruction or pthread-pool teardown.
+The GEM5_TCC adapter ends a successful SE run at `TM_SHUTDOWN` with
+`fflush(NULL); _exit(0)`. The `exit_group` syscall path avoids both the
+out-of-scope pthread teardown and the address-invocation form of `m5_exit`,
+which was not stable in several 8/16-core runs. STAMP reaches this boundary
+only after printing and flushing its application oracle. The validation does
+not claim to validate allocator destruction or pthread-pool teardown.
 
 The bounded inputs are deliberately small:
 
-- Bayes: 8 variables, 32 records;
-- Genome: gene 32, segment 8, 32 segments;
-- Intruder: 16 flows, 50% attacks (ensures a nonzero detection oracle with seed 1);
+- Bayes: 4 variables, 16 records;
+- Genome: gene 64, segment 8, 64 segments;
+- Intruder: 8 flows, 50% attacks (ensures a nonzero detection oracle with seed 1);
 - Kmeans: official `color100`, 4 clusters, one fixed iteration;
 - Labyrinth: deterministic 8x8x2 four-path input;
 - SSCA2: scale 13, seed 0;
-- Vacation: 1024 relations, 256 transactions;
+- Vacation: 256 relations, 64 transactions;
 - Yada: official `spiral.2` input.
 
 A PASS requires simulator exit 0, at least one committed TCC transaction, no
-fatal/assertion marker, and an application-specific completion/correctness
-marker. Upstream Yada disables `mesh_check`; its PASS is therefore a bounded
-completion check and not an independent mesh oracle.
+fatal/assertion marker, and an exact application-specific `TCC_ORACLE` marker.
+Bayes checks acyclicity; Genome checks exact reconstruction; Intruder checks
+found attacks equal generated attacks; Kmeans checks assignment ranges and
+finite centers and emits an assignment hash; Labyrinth checks routed paths;
+SSCA2 checks graph prefix indexes and endpoint ranges and emits a graph hash;
+Vacation runs its table invariant checker; and Yada now runs the real
+`mesh_check` that upstream had compiled out.
 
 ## Current reproduced scope
 

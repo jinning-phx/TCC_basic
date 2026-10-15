@@ -12,15 +12,18 @@ Apply the port from the extracted STAMP root:
 
 ```sh
 git apply /path/to/gem5/util/tcc_experiments/stamp/stamp-gold-gem5-tcc.patch
-git apply \
-  /path/to/gem5/util/tcc_experiments/stamp/stamp-kmeans-iteration-reporting.patch
-git apply \
-  /path/to/gem5/util/tcc_experiments/stamp/stamp-kmeans-fixed-iterations.patch
-patch -p1 -i \
-  /path/to/gem5/util/tcc_experiments/stamp/stamp-ssca2-seed.patch
+git apply /path/to/gem5/util/tcc_experiments/stamp/stamp-output-oracles.patch
 make -C kmeans -f Makefile.tcc -j
 make -C ssca2 -f Makefile.tcc -j
 ```
+
+Prefer `prepare_stamp_tcc.sh`, which applies both patches, rejects a stale
+shutdown adapter, builds all eight applications, and records both patch hashes.
+
+The oracle patch also fixes three source-level defects exposed by the stronger
+checks: Kmeans did not copy `membership` to its public assignment output,
+Kmeans tested a pointer rather than the pointed-to cluster count, and SSCA2's
+parallel exclusive scan omitted the last element of each preceding partition.
 
 Set `GEM5_ROOT` when gem5 is not at `/home/bxcui/gem5/gem5_v25_tcc`.
 

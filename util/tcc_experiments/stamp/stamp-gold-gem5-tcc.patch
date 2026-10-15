@@ -1,12 +1,13 @@
 --- a/lib/tm.h
 +++ b/lib/tm.h
-@@ -326,0 +327,45 @@
+@@ -326,0 +327,46 @@
 +
 +
 +#elif defined(GEM5_TCC)
 +
 +#  include <assert.h>
 +#  include <stdio.h>
++#  include <unistd.h>
 +#  include <gem5/m5ops.h>
 +#  include "memory.h"
 +#  include "thread.h"
@@ -26,7 +27,7 @@
 +                                        } while (0)
 +#  define TM_SHUTDOWN()                 do { \
 +                                            fflush(NULL); \
-+                                            m5_exit(0); \
++                                            _exit(0); \
 +                                        } while (0)
 +
 +#  define TM_THREAD_ENTER()             /* nothing */

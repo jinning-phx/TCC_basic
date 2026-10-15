@@ -8,6 +8,7 @@ STAMP_ROOT=${STAMP_ROOT:-}
 DEST_DIR=${DEST_DIR:-}
 BUILD_LOG_ROOT=${BUILD_LOG_ROOT:-$GEM5_ROOT/results/stamp_prepare}
 PATCH_FILE=$SCRIPT_DIR/stamp-gold-gem5-tcc.patch
+ORACLE_PATCH_FILE=$SCRIPT_DIR/stamp-output-oracles.patch
 APPS=(bayes genome intruder kmeans labyrinth ssca2 vacation yada)
 
 if [[ -n $STAMP_ARCHIVE ]]; then
@@ -31,7 +32,13 @@ else
     [[ -f $STAMP_ROOT/$app/Makefile.tcc ]] ||
       { echo "partially patched STAMP root: missing $app/Makefile.tcc" >&2; exit 2; }
   done
+  grep -q '_exit(0)' "$STAMP_ROOT/lib/tm.h" ||
+    { echo "patched STAMP root has a stale GEM5_TCC shutdown adapter" >&2; exit 2; }
   echo "STAMP tree already carries the GEM5_TCC adapter; patch step skipped."
+fi
+
+if ! grep -q 'TCC_ORACLE bayes' "$STAMP_ROOT/bayes/bayes.c"; then
+  patch -d "$STAMP_ROOT" -p1 < "$ORACLE_PATCH_FILE"
 fi
 
 mkdir -p "$BUILD_LOG_ROOT"
@@ -52,6 +59,7 @@ done
   echo "stamp_root=$STAMP_ROOT"
   echo "gem5_root=$GEM5_ROOT"
   echo "patch_sha256=$(sha256sum "$PATCH_FILE" | awk '{print $1}')"
+  echo "oracle_patch_sha256=$(sha256sum "$ORACLE_PATCH_FILE" | awk '{print $1}')"
   echo "apps=${APPS[*]}"
   echo "overall=$([[ $failed -eq 0 ]] && echo PASS || echo FAIL)"
 } > "$BUILD_LOG_ROOT/manifest.txt"

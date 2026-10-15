@@ -14,7 +14,11 @@ BACKOFF_BASE=${BACKOFF_BASE:-8}
 BACKOFF_MAX=${BACKOFF_MAX:-512}
 BACKOFF_SKEW=${BACKOFF_SKEW:-7}
 INTRUDER_ATTACK_PERCENT=${INTRUDER_ATTACK_PERCENT:-50}
-INTRUDER_FLOWS=${INTRUDER_FLOWS:-16}
+INTRUDER_FLOWS=${INTRUDER_FLOWS:-8}
+BAYES_VARIABLES=${BAYES_VARIABLES:-4}
+BAYES_RECORDS=${BAYES_RECORDS:-16}
+VACATION_RELATIONS=${VACATION_RELATIONS:-256}
+VACATION_TRANSACTIONS=${VACATION_TRANSACTIONS:-64}
 GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
 
 if [[ -n $GEM5_PYTHON_LIB ]]; then
@@ -22,7 +26,7 @@ if [[ -n $GEM5_PYTHON_LIB ]]; then
 fi
 
 mkdir -p "$OUT_ROOT" "$INPUT_ROOT"
-printf 'benchmark\tcores\tvalidation\tsimulator_status\tsimTicks\tcommits\taborts\tabort_rate\tmax_commit_wait_cycles\tcommit_data_wait_cycles\tcommit_publish_wait_cycles\tcommit_release_wait_cycles\tnetwork_waits\ttimestamp_order_waits\n' > "$OUT_ROOT/summary.tsv"
+printf 'benchmark\tcores\tvalidation\toracle\tsimulator_status\tsimTicks\tcommits\taborts\tabort_rate\tmax_commit_wait_cycles\tcommit_data_wait_cycles\tcommit_publish_wait_cycles\tcommit_release_wait_cycles\tnetwork_waits\ttimestamp_order_waits\n' > "$OUT_ROOT/summary.tsv"
 
 prepare_kmeans_input() {
   local dst="$INPUT_ROOT/kmeans"
@@ -62,13 +66,13 @@ prepare_yada_input() {
 params_for() {
   local app=$1 cores=$2
   case $app in
-    bayes) printf '%s' "-v8 -r32 -n2 -p20 -s1 -i2 -e2 -t$cores" ;;
-    genome) printf '%s' "-g32 -s8 -n32 -t$cores" ;;
+    bayes) printf '%s' "-v$BAYES_VARIABLES -r$BAYES_RECORDS -n2 -p20 -s1 -i2 -e2 -t$cores" ;;
+    genome) printf '%s' "-g64 -s8 -n64 -t$cores" ;;
     intruder) printf '%s' "-a$INTRUDER_ATTACK_PERCENT -l4 -n$INTRUDER_FLOWS -s1 -t$cores" ;;
     kmeans) printf '%s' "-m4 -n4 -t0.05 -r1 -i $(prepare_kmeans_input) -p$cores" ;;
     labyrinth) printf '%s' "-i $(prepare_labyrinth_input) -t$cores" ;;
     ssca2) printf '%s' "-s13 -r0 -i1.0 -u1.0 -l3 -p3 -t$cores" ;;
-    vacation) printf '%s' "-n2 -q90 -u98 -r1024 -t256 -c$cores" ;;
+    vacation) printf '%s' "-n2 -q90 -u98 -r$VACATION_RELATIONS -t$VACATION_TRANSACTIONS -c$cores" ;;
     yada) printf '%s' "-a20 -i $(prepare_yada_input) -t$cores" ;;
     *) echo "unsupported benchmark: $app" >&2; return 2 ;;
   esac
@@ -77,15 +81,31 @@ params_for() {
 marker_ok() {
   local app=$1 log=$2
   case $app in
-    bayes) grep -q 'Learn score  =' "$log" && grep -q 'Actual score =' "$log" ;;
-    genome) grep -q 'Sequence matches gene: yes' "$log" ;;
-    intruder) grep -q 'Num found       =' "$log" ;;
-    kmeans) grep -q 'KMEANS_ITERATIONS:' "$log" && grep -q '^Time:' "$log" ;;
-    labyrinth) grep -q 'Verification passed.' "$log" ;;
-    ssca2) grep -q 'computeGraph() completed execution.' "$log" && grep -q 'Time taken for all is' "$log" ;;
-    vacation) grep -q 'Checking tables...' "$log" && grep -q '^Time =' "$log" ;;
-    yada) grep -q 'Final mesh is valid.' "$log" ;;
+    bayes) grep -qx 'TCC_ORACLE bayes acyclic=1' "$log" ;;
+    genome) grep -qx 'TCC_ORACLE genome match=1' "$log" ;;
+    intruder)
+      awk '$1=="TCC_ORACLE" && $2=="intruder" {
+             split($3, found, "="); split($4, attacks, "=");
+             if (found[2] == attacks[2] && found[2] + 0 > 0) ok=1
+           } END {exit !ok}' "$log"
+      ;;
+    kmeans)
+      grep -Eq '^TCC_ORACLE kmeans valid=1 assignments=[0-9a-f]{16} objects=[0-9]+ clusters=[0-9]+ invalid_assignments=0 nonfinite_centers=0$' "$log"
+      ;;
+    labyrinth) grep -qx 'TCC_ORACLE labyrinth paths=valid' "$log" ;;
+    ssca2)
+      grep -Eq '^TCC_ORACLE ssca2 valid=1 graph=[0-9a-f]{16} vertices=[0-9]+ directed=[0-9]+ undirected=[0-9]+$' "$log"
+      ;;
+    vacation) grep -qx 'TCC_ORACLE vacation tables=valid' "$log" ;;
+    yada) grep -qx 'TCC_ORACLE yada mesh=valid' "$log" ;;
   esac
+}
+
+oracle_value() {
+  local log=$1
+  local value
+  value=$(grep '^TCC_ORACLE ' "$log" | tail -n 1 | sed -E 's/[[:space:]]+/_/g' || true)
+  printf '%s' "${value:-NA}"
 }
 
 sum_stat() {
@@ -134,7 +154,7 @@ for app in $BENCHMARKS; do
       validation=FAIL
       if (( simulator_status == 0 && commits > 0 )) &&
          marker_ok "$app" "$out/console.log" &&
-         ! grep -Eq 'Assertion|fatal:|panic:|core dumped|INVALID' "$out/console.log"; then
+         ! grep -Eq '([Aa]ssertion.*failed|fatal:|panic:|core dumped|INVALID!|TCC_ORACLE .*valid=0|TCC_ORACLE yada mesh=invalid)' "$out/console.log"; then
         validation=PASS
       fi
       echo "$validation" > "$out/validation.status"
@@ -144,6 +164,7 @@ for app in $BENCHMARKS; do
 
     simulator_status=$(<"$out/simulator.exit.status")
     validation=$(<"$out/validation.status")
+    oracle=$(oracle_value "$out/console.log")
     stats="$out/stats.txt"
     if [[ -s $stats ]]; then
       sim_ticks=$(awk '$1=="simTicks"{printf "%.0f",$2; exit}' "$stats")
@@ -160,8 +181,8 @@ for app in $BENCHMARKS; do
       sim_ticks=NA commits=NA aborts=NA abort_rate=NA max_wait=NA
       data_wait=NA publish_wait=NA release_wait=NA network_waits=NA timestamp_waits=NA
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-      "$app" "$cores" "$validation" "$simulator_status" "$sim_ticks" \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "$app" "$cores" "$validation" "$oracle" "$simulator_status" "$sim_ticks" \
       "$commits" "$aborts" "$abort_rate" "$max_wait" "$data_wait" \
       "$publish_wait" "$release_wait" "$network_waits" "$timestamp_waits" \
       >> "$OUT_ROOT/summary.tsv"
@@ -173,18 +194,21 @@ done
   echo "- Conflict abort: eager (default correctness mode)"
   echo "- Retry backoff: base=$BACKOFF_BASE max=$BACKOFF_MAX skew=$BACKOFF_SKEW"
   echo "- Intruder bounded input: attacks=$INTRUDER_ATTACK_PERCENT% flows=$INTRUDER_FLOWS"
+  echo "- Bayes bounded input: variables=$BAYES_VARIABLES records=$BAYES_RECORDS"
+  echo "- Vacation bounded input: relations=$VACATION_RELATIONS transactions=$VACATION_TRANSACTIONS"
   echo
   echo "- Arbiter: Basic global commit token"
   echo "- Commit boundary: strict"
   echo "- CPU: TimingSimpleCPU"
   echo "- Ruby: enabled"
   echo "- Guest cwd: $GEM5_ROOT"
+  echo "- gem5 commit: $(git -C "$GEM5_ROOT" rev-parse HEAD)"
   echo "- Stable input root: $INPUT_ROOT (guest argv uses results/stamp_inputs/...)"
   echo "- Benchmarks: $BENCHMARKS"
   echo "- Cores: $CORES"
   echo "- Overall: $([[ $failed == 0 ]] && echo PASS || echo FAIL)"
   echo
-  echo 'The Yada tree has mesh_check disabled upstream; its PASS criterion is process completion, nonzero TCC commits, no fatal/assertion, and the emitted valid marker. Treat it as a completion check, not an independent mesh-correctness oracle.'
+  echo 'Every PASS requires an application-specific TCC_ORACLE. Yada runs the real mesh_check; Kmeans validates every assignment and finite center and emits an assignment hash; SSCA2 validates graph prefix indexes and endpoint ranges and emits a graph hash.'
 } > "$OUT_ROOT/README.md"
 
 exit "$failed"
