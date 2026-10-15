@@ -100,6 +100,18 @@ def active(tx):
     return tx.phase not in (IDLE, DONE)
 
 
+def fifo_enqueue_cycle(queue, core, tick):
+    """Sample one FIFO request using the RTL-facing (tick, core) key."""
+    if any(waiter_core == core for _, waiter_core in queue):
+        raise ModelError(f"c{core} enqueued twice")
+    return tuple(sorted(queue + ((tick, core),)))
+
+
+def fifo_cycle_can_grant(queue, core, tick):
+    """A request sampled in cycle t cannot be granted before cycle t+1."""
+    return bool(queue) and queue[0][1] == core and tick > queue[0][0]
+
+
 def timestamp_can_commit(state, core):
     requester = state.txs[core]
     for other_core, other in enumerate(state.txs):

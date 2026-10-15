@@ -186,6 +186,7 @@ class RubySystem : public ClockedObject
 
     void processRubyEvent();
     void notifyTCCWaiters(uint32_t excluding_id);
+    void validateTCCCommitQueue() const;
 
     // Called from `functionalRead` depending on if the protocol needs
     // partial functional reads.
@@ -233,8 +234,17 @@ class RubySystem : public ClockedObject
     uint32_t m_tcc_adaptive_activation_losses;
     uint32_t m_tcc_adaptive_bypass_limit;
     Tick m_tcc_commit_ready_tick;
-    std::deque<uint32_t> m_tcc_commit_waiters;
+    struct TCCCommitWaiter
+    {
+        uint32_t contextId;
+        Tick enqueueTick;
+        Tick grantReadyTick;
+    };
+    std::deque<TCCCommitWaiter> m_tcc_commit_waiters;
     std::set<uint32_t> m_tcc_commit_waiter_set;
+    bool m_tcc_fifo_last_grant_valid;
+    Tick m_tcc_fifo_last_grant_enqueue_tick;
+    uint32_t m_tcc_fifo_last_grant_context;
     std::map<uint32_t, uint32_t> m_tcc_adaptive_losses;
     std::set<uint32_t> m_tcc_adaptive_recent_losers;
     uint32_t m_tcc_adaptive_head_bypasses;

@@ -44,7 +44,7 @@ if [[ -n $GEM5_PYTHON_LIB ]]; then
 fi
 
 mkdir -p "$OUT_ROOT" "$INPUT_ROOT"
-printf 'benchmark\tmode\tcores\tvalidation\toracle\tsimulator_status\tsimTicks\tcommits\taborts\tabort_rate\tcommit_wait_cycles\tcommit_wait_transactions\tavg_commit_wait_cycles\tp95_commit_wait_upper\tp99_commit_wait_upper\tmax_commit_wait_cycles\tcommit_data_wait_cycles\tmax_commit_data_wait_cycles\tcommit_publish_wait_cycles\tmax_commit_publish_wait_cycles\tcommit_release_wait_cycles\tmax_commit_release_wait_cycles\tnetwork_waits\ttimestamp_order_waits\ttimestamp_wait_cycles\ttimestamp_wait_transactions\ttimestamp_max_wait_cycles\ttoken_blocker_observations\ttoken_blocker_switches\tunknown_token_blocker_observations\ttoken_blocker_wait_cycles\tmax_token_blocker_wait_cycles\tconflict_recovery_samples\tconflict_recovery_max_cycles\n' > "$OUT_ROOT/summary.tsv"
+printf 'benchmark\tmode\tcores\tvalidation\toracle\tsimulator_status\tsimTicks\tcommits\taborts\tabort_rate\tcommit_wait_cycles\tcommit_wait_transactions\tavg_commit_wait_cycles\tp95_commit_wait_upper\tp99_commit_wait_upper\tmax_commit_wait_cycles\tcommit_data_wait_cycles\tmax_commit_data_wait_cycles\tcommit_publish_wait_cycles\tmax_commit_publish_wait_cycles\tcommit_release_wait_cycles\tmax_commit_release_wait_cycles\tnetwork_waits\ttimestamp_order_waits\ttimestamp_wait_cycles\ttimestamp_wait_transactions\ttimestamp_max_wait_cycles\ttoken_blocker_observations\ttoken_blocker_switches\tunknown_token_blocker_observations\ttoken_blocker_wait_cycles\tmax_token_blocker_wait_cycles\tconflict_recovery_samples\tconflict_recovery_max_cycles\tfifo_enqueues\tfifo_grants\tfifo_cancellations\tfifo_same_tick_reorders\tfifo_requests_ahead\tfifo_max_requests_ahead\tfifo_queue_wait_cycles\tfifo_max_queue_wait_cycles\ttoken_hold_cycles\ttoken_hold_transactions\tavg_token_hold_cycles\tmax_token_hold_cycles\n' > "$OUT_ROOT/summary.tsv"
 
 prepare_kmeans_input() {
   local dst="$INPUT_ROOT/kmeans"
@@ -242,6 +242,18 @@ for app in $BENCHMARKS; do
       max_token_blocker_wait=$(max_stat "$stats" m_tcc_max_token_blocker_wait_cycles)
       conflict_recovery_samples=$(sum_stat "$stats" 'm_tcc_conflict_recovery_cycles::samples')
       conflict_recovery_max=$(max_stat "$stats" 'm_tcc_conflict_recovery_cycles::max_value')
+      fifo_enqueues=$(sum_stat "$stats" m_tcc_fifo_enqueues)
+      fifo_grants=$(sum_stat "$stats" m_tcc_fifo_grants)
+      fifo_cancellations=$(sum_stat "$stats" m_tcc_fifo_cancellations)
+      fifo_same_tick_reorders=$(sum_stat "$stats" m_tcc_fifo_same_tick_reorders)
+      fifo_requests_ahead=$(sum_stat "$stats" m_tcc_fifo_requests_ahead)
+      fifo_max_requests_ahead=$(max_stat "$stats" m_tcc_fifo_max_requests_ahead)
+      fifo_queue_wait=$(sum_stat "$stats" m_tcc_fifo_queue_wait_cycles)
+      fifo_max_queue_wait=$(max_stat "$stats" m_tcc_fifo_max_queue_wait_cycles)
+      token_hold=$(sum_stat "$stats" m_tcc_token_hold_cycles)
+      token_hold_transactions=$(sum_stat "$stats" m_tcc_token_hold_transactions)
+      avg_token_hold=$(awk -v h="$token_hold" -v n="$token_hold_transactions" 'BEGIN {if(n==0) print "0.000"; else printf "%.3f", h/n}')
+      max_token_hold=$(max_stat "$stats" m_tcc_max_token_hold_cycles)
       abort_rate=$(awk -v a="$aborts" -v c="$commits" 'BEGIN {if(a+c==0) printf "0.000000"; else printf "%.6f", a/(a+c)}')
     else
       sim_ticks=NA commits=NA aborts=NA abort_rate=NA commit_wait=NA
@@ -253,8 +265,12 @@ for app in $BENCHMARKS; do
       token_blocker_observations=NA token_blocker_switches=NA
       unknown_token_blockers=NA token_blocker_wait=NA max_token_blocker_wait=NA
       conflict_recovery_samples=NA conflict_recovery_max=NA
+      fifo_enqueues=NA fifo_grants=NA fifo_cancellations=NA
+      fifo_same_tick_reorders=NA fifo_requests_ahead=NA fifo_max_requests_ahead=NA
+      fifo_queue_wait=NA fifo_max_queue_wait=NA token_hold=NA
+      token_hold_transactions=NA avg_token_hold=NA max_token_hold=NA
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
       "$app" "$MODE" "$cores" "$validation" "$oracle" "$simulator_status" "$sim_ticks" \
       "$commits" "$aborts" "$abort_rate" "$commit_wait" "$commit_wait_transactions" \
       "$avg_commit_wait" "$p95_commit_wait" "$p99_commit_wait" "$max_wait" \
@@ -263,7 +279,11 @@ for app in $BENCHMARKS; do
       "$timestamp_wait_cycles" "$timestamp_wait_transactions" "$timestamp_max_wait" \
       "$token_blocker_observations" "$token_blocker_switches" \
       "$unknown_token_blockers" "$token_blocker_wait" "$max_token_blocker_wait" \
-      "$conflict_recovery_samples" "$conflict_recovery_max" \
+      "$conflict_recovery_samples" "$conflict_recovery_max" "$fifo_enqueues" \
+      "$fifo_grants" "$fifo_cancellations" "$fifo_same_tick_reorders" \
+      "$fifo_requests_ahead" "$fifo_max_requests_ahead" "$fifo_queue_wait" \
+      "$fifo_max_queue_wait" "$token_hold" "$token_hold_transactions" \
+      "$avg_token_hold" "$max_token_hold" \
       >> "$OUT_ROOT/summary.tsv"
   done
 done

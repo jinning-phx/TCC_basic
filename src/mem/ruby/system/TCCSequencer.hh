@@ -69,6 +69,11 @@ class TCCSequencer : public Sequencer
     void tccRecordCommitSuspend();
     void tccRecordEventCommitCompletion();
     void tccNotifyCommitReady();
+    void tccRecordFifoEnqueue(
+        uint64_t requests_ahead, Tick enqueue_tick, Tick grant_ready_tick);
+    void tccRecordFifoShiftedBack();
+    void tccRecordFifoGrant(Tick enqueue_tick, Tick grant_ready_tick);
+    void tccRecordFifoCancel();
 
     /** Retry a CPU request stalled while waiting for overflow serialization. */
     void tccRetryOverflowRequest();
@@ -112,6 +117,7 @@ class TCCSequencer : public Sequencer
     void recordTokenBlocker(int64_t blocker);
     void finishTokenBlockerSegment();
     void finishTokenWait();
+    void finishTokenHold();
     void finishPacketWait();
     void scheduleCommitDataSourceRetry();
     void recordRetryPriorityBlocker(int64_t blocker);
@@ -160,7 +166,9 @@ class TCCSequencer : public Sequencer
     bool m_retry_priority_budget_exhausted = false;
     bool m_execution_phase_active = false;
     bool m_token_wait_active = false;
+    bool m_token_hold_active = false;
     bool m_packet_wait_active = false;
+    bool m_fifo_queue_active = false;
     bool m_overflow_serialized = false;
     bool m_overflow_waiting = false;
     bool m_read_overflowed = false;
@@ -196,7 +204,11 @@ class TCCSequencer : public Sequencer
     Tick m_retry_priority_deferral_start_tick = 0;
     uint64_t m_retry_priority_consumed_cycles = 0;
     Tick m_token_wait_start_tick = 0;
+    Tick m_token_hold_start_tick = 0;
     Tick m_packet_wait_start_tick = 0;
+    Tick m_fifo_enqueue_tick = 0;
+    Tick m_fifo_grant_ready_tick = 0;
+    uint64_t m_fifo_requests_ahead = 0;
     int64_t m_token_blocker_context = -1;
     uint64_t m_token_blocker_transaction = 0;
     Tick m_token_blocker_start_tick = 0;
@@ -289,6 +301,17 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_token_wait_cycles;
     statistics::Scalar m_tcc_max_token_wait_cycles;
     statistics::Scalar m_tcc_token_wait_transactions;
+    statistics::Scalar m_tcc_token_hold_cycles;
+    statistics::Scalar m_tcc_max_token_hold_cycles;
+    statistics::Scalar m_tcc_token_hold_transactions;
+    statistics::Scalar m_tcc_fifo_enqueues;
+    statistics::Scalar m_tcc_fifo_grants;
+    statistics::Scalar m_tcc_fifo_cancellations;
+    statistics::Scalar m_tcc_fifo_same_tick_reorders;
+    statistics::Scalar m_tcc_fifo_requests_ahead;
+    statistics::Scalar m_tcc_fifo_max_requests_ahead;
+    statistics::Scalar m_tcc_fifo_queue_wait_cycles;
+    statistics::Scalar m_tcc_fifo_max_queue_wait_cycles;
     statistics::Scalar m_tcc_packet_wait_cycles;
     statistics::Scalar m_tcc_max_packet_wait_cycles;
     statistics::Scalar m_tcc_packet_wait_transactions;
@@ -306,6 +329,9 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_max_token_blocker_transaction;
     statistics::Histogram m_tcc_execution_cycle_distribution;
     statistics::Histogram m_tcc_token_wait_cycle_distribution;
+    statistics::Histogram m_tcc_token_hold_cycle_distribution;
+    statistics::Distribution m_tcc_fifo_requests_ahead_distribution;
+    statistics::Histogram m_tcc_fifo_queue_wait_cycle_distribution;
     statistics::Histogram m_tcc_packet_wait_cycle_distribution;
     statistics::Histogram m_tcc_commit_data_wait_distribution;
     statistics::Histogram m_tcc_commit_publish_wait_distribution;

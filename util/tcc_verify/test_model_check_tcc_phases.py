@@ -12,6 +12,8 @@ from model_check_tcc_phases import (
     Tx,
     check,
     check_invariants,
+    fifo_cycle_can_grant,
+    fifo_enqueue_cycle,
     timestamp_can_commit,
 )
 
@@ -53,6 +55,21 @@ class PhaseModelTest(unittest.TestCase):
             txs=(Tx(phase=LOAD, age=0), Tx(phase=WAIT, age=1)),
         )
         self.assertFalse(timestamp_can_commit(state, 1))
+
+    def test_fifo_same_tick_tie_breaks_by_core_id(self):
+        queue = fifo_enqueue_cycle((), 1, 10)
+        queue = fifo_enqueue_cycle(queue, 0, 10)
+        self.assertEqual(queue, ((10, 0), (10, 1)))
+
+    def test_fifo_request_is_registered_before_grant(self):
+        queue = fifo_enqueue_cycle((), 0, 10)
+        self.assertFalse(fifo_cycle_can_grant(queue, 0, 10))
+        self.assertTrue(fifo_cycle_can_grant(queue, 0, 11))
+
+    def test_fifo_rejects_duplicate_outstanding_request(self):
+        queue = fifo_enqueue_cycle((), 0, 10)
+        with self.assertRaises(ModelError):
+            fifo_enqueue_cycle(queue, 0, 11)
 
 
 if __name__ == "__main__":

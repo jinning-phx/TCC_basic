@@ -181,6 +181,28 @@ TCCSequencer::TCCSequencer(const Params &p)
                "maximum commit-token arbitration wait in cycles"),
       ADD_STAT(m_tcc_token_wait_transactions,
                "transaction attempts that entered token arbitration"),
+      ADD_STAT(m_tcc_token_hold_cycles,
+               "cycles for which a transaction held the commit token"),
+      ADD_STAT(m_tcc_max_token_hold_cycles,
+               "maximum commit-token hold time in cycles"),
+      ADD_STAT(m_tcc_token_hold_transactions,
+               "transaction attempts that released an acquired token"),
+      ADD_STAT(m_tcc_fifo_enqueues,
+               "commit requests admitted to the strict FIFO"),
+      ADD_STAT(m_tcc_fifo_grants,
+               "strict FIFO requests granted the commit token"),
+      ADD_STAT(m_tcc_fifo_cancellations,
+               "strict FIFO requests removed before grant"),
+      ADD_STAT(m_tcc_fifo_same_tick_reorders,
+               "queued requests shifted by a lower core id in the same tick"),
+      ADD_STAT(m_tcc_fifo_requests_ahead,
+               "sum of owner and FIFO requests ahead at admission"),
+      ADD_STAT(m_tcc_fifo_max_requests_ahead,
+               "maximum owner and FIFO requests ahead at admission"),
+      ADD_STAT(m_tcc_fifo_queue_wait_cycles,
+               "cycles from strict FIFO admission to token grant"),
+      ADD_STAT(m_tcc_fifo_max_queue_wait_cycles,
+               "maximum cycles from strict FIFO admission to token grant"),
       ADD_STAT(m_tcc_packet_wait_cycles,
                "cycles spent on modeled commit-packet serialization"),
       ADD_STAT(m_tcc_max_packet_wait_cycles,
@@ -215,6 +237,12 @@ TCCSequencer::TCCSequencer(const Params &p)
                "distribution of transaction execution-phase cycles"),
       ADD_STAT(m_tcc_token_wait_cycle_distribution,
                "distribution of commit-token arbitration cycles"),
+      ADD_STAT(m_tcc_token_hold_cycle_distribution,
+               "distribution of commit-token hold cycles"),
+      ADD_STAT(m_tcc_fifo_requests_ahead_distribution,
+               "fixed-bin distribution of requests ahead at FIFO admission"),
+      ADD_STAT(m_tcc_fifo_queue_wait_cycle_distribution,
+               "distribution of strict FIFO queue-wait cycles"),
       ADD_STAT(m_tcc_packet_wait_cycle_distribution,
                "distribution of commit-packet serialization cycles"),
       ADD_STAT(m_tcc_commit_data_wait_distribution,
@@ -301,6 +329,10 @@ TCCSequencer::TCCSequencer(const Params &p)
     m_tcc_conflict_estimated_progress_percent.init(20).flags(progress_flags);
     m_tcc_execution_cycle_distribution.init(20).flags(progress_flags);
     m_tcc_token_wait_cycle_distribution.init(20).flags(progress_flags);
+    m_tcc_token_hold_cycle_distribution.init(20).flags(progress_flags);
+    m_tcc_fifo_requests_ahead_distribution.init(0, 256, 1).flags(
+        progress_flags);
+    m_tcc_fifo_queue_wait_cycle_distribution.init(20).flags(progress_flags);
     m_tcc_packet_wait_cycle_distribution.init(20).flags(progress_flags);
     m_tcc_commit_data_wait_distribution.init(20).flags(progress_flags);
     m_tcc_commit_publish_wait_distribution.init(20).flags(progress_flags);
@@ -376,6 +408,11 @@ TCCSequencer::tryAcquireCommitToken()
         return false;
     }
     m_commit_token_acquired = true;
+    fatal_if(m_token_hold_active,
+             "TCC context %u acquired an already-active token hold",
+             m_version);
+    m_token_hold_active = true;
+    m_token_hold_start_tick = curTick();
     finishTokenWait();
     ++m_tcc_commit_grants;
     return true;
@@ -683,6 +720,8 @@ TCCSequencer::tmBegin()
 {
     if (!m_ruby_system->tmEnabled() || m_tm_active || !empty())
         return false;
+    fatal_if(m_fifo_queue_active || m_token_hold_active,
+             "TCC context %u began with stale arbiter state", m_version);
     m_tm_active = true;
     m_doomed = false;
     m_doomed_by_conflict = false;
@@ -708,9 +747,15 @@ TCCSequencer::tmBegin()
     m_commit_release_wait_start_tick = 0;
     m_execution_phase_active = true;
     m_token_wait_active = false;
+    m_token_hold_active = false;
     m_packet_wait_active = false;
+    m_fifo_queue_active = false;
     m_token_wait_start_tick = 0;
+    m_token_hold_start_tick = 0;
     m_packet_wait_start_tick = 0;
+    m_fifo_enqueue_tick = 0;
+    m_fifo_grant_ready_tick = 0;
+    m_fifo_requests_ahead = 0;
     m_token_blocker_context = -1;
     m_token_blocker_transaction = 0;
     m_token_blocker_start_tick = 0;
@@ -895,6 +940,27 @@ TCCSequencer::finishTokenWait()
     m_tcc_token_wait_cycle_distribution.sample(cycles);
     m_token_wait_active = false;
     m_token_wait_start_tick = 0;
+}
+
+void
+TCCSequencer::finishTokenHold()
+{
+    if (!m_token_hold_active)
+        return;
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_token_hold_start_tick));
+    m_tcc_token_hold_cycles += cycles;
+    if (cycles > m_tcc_max_token_hold_cycles.value())
+        m_tcc_max_token_hold_cycles = cycles;
+    ++m_tcc_token_hold_transactions;
+    m_tcc_token_hold_cycle_distribution.sample(cycles);
+    DPRINTF(RubySequencer,
+            "TCC_FIFO event=token_release core=%u tx=%llu hold_cycles=%llu\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(cycles));
+    m_token_hold_active = false;
+    m_token_hold_start_tick = 0;
 }
 
 void
@@ -1087,8 +1153,14 @@ TCCSequencer::validateTransactionState(const char *where) const
 {
     const bool owns_global =
         m_ruby_system->tccCommitOwnedBy(m_version);
+    const bool queued_global =
+        m_ruby_system->tccCommitQueued(m_version);
     fatal_if(m_commit_token_acquired != owns_global,
              "TCC invariant failure at %s: local/global commit ownership "
+             "disagree for context %u", where, m_version);
+    fatal_if(m_ruby_system->tccFairCommitArbiter() &&
+             m_fifo_queue_active != queued_global,
+             "TCC invariant failure at %s: local/global FIFO state "
              "disagree for context %u", where, m_version);
 
     if (m_tm_active) {
@@ -1119,6 +1191,7 @@ TCCSequencer::validateTransactionState(const char *where) const
              m_commit_publish_sent || m_commit_release_sent ||
              m_commit_data_acks_pending || m_commit_install_acks_pending ||
              m_commit_publish_acks_pending || m_commit_release_acks_pending ||
+             m_fifo_queue_active || m_token_hold_active ||
              !m_read_versions.empty() || !m_write_buffer.empty() ||
              !m_write_lines.empty(),
              "TCC invariant failure at %s: inactive context %u retains "
@@ -1143,6 +1216,7 @@ TCCSequencer::clearTransaction()
 {
     finishExecutionPhase();
     finishTokenWait();
+    finishTokenHold();
     finishPacketWait();
     finishTimestampOrderWait();
     finishConflictCommitDeferral();
@@ -1159,7 +1233,9 @@ TCCSequencer::clearTransaction()
     m_retry_priority_deferral_active = false;
     m_execution_phase_active = false;
     m_token_wait_active = false;
+    m_token_hold_active = false;
     m_packet_wait_active = false;
+    m_fifo_queue_active = false;
     m_overflow_serialized = false;
     m_overflow_waiting = false;
     m_read_overflowed = false;
@@ -1179,7 +1255,11 @@ TCCSequencer::clearTransaction()
     m_commit_publish_wait_start_tick = 0;
     m_commit_release_wait_start_tick = 0;
     m_token_wait_start_tick = 0;
+    m_token_hold_start_tick = 0;
     m_packet_wait_start_tick = 0;
+    m_fifo_enqueue_tick = 0;
+    m_fifo_grant_ready_tick = 0;
+    m_fifo_requests_ahead = 0;
     m_token_blocker_context = -1;
     m_token_blocker_transaction = 0;
     m_token_blocker_start_tick = 0;
@@ -1325,6 +1405,98 @@ TCCSequencer::tccNotifyCommitReady()
         pseudo_inst::notifyTmCommitReady(m_version)) {
         ++m_tcc_commit_wakeups;
     }
+}
+
+void
+TCCSequencer::tccRecordFifoEnqueue(
+    uint64_t requests_ahead, Tick enqueue_tick, Tick grant_ready_tick)
+{
+    fatal_if(m_fifo_queue_active,
+             "TCC context %u was admitted to the FIFO twice", m_version);
+    fatal_if(grant_ready_tick <= enqueue_tick,
+             "TCC FIFO grant must be registered after request sampling");
+    m_fifo_queue_active = true;
+    m_fifo_enqueue_tick = enqueue_tick;
+    m_fifo_grant_ready_tick = grant_ready_tick;
+    m_fifo_requests_ahead = requests_ahead;
+    ++m_tcc_fifo_enqueues;
+    m_tcc_fifo_requests_ahead += requests_ahead;
+    if (requests_ahead > m_tcc_fifo_max_requests_ahead.value())
+        m_tcc_fifo_max_requests_ahead = requests_ahead;
+    DPRINTF(RubySequencer,
+            "TCC_FIFO event=enqueue core=%u tx=%llu tick=%llu "
+            "ready=%llu ahead=%llu\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(enqueue_tick),
+            static_cast<unsigned long long>(grant_ready_tick),
+            static_cast<unsigned long long>(requests_ahead));
+}
+
+void
+TCCSequencer::tccRecordFifoShiftedBack()
+{
+    fatal_if(!m_fifo_queue_active,
+             "TCC context %u shifted in FIFO without an active request",
+             m_version);
+    fatal_if(m_fifo_enqueue_tick != curTick(),
+             "TCC FIFO insertion reordered requests from different ticks");
+    ++m_fifo_requests_ahead;
+    ++m_tcc_fifo_requests_ahead;
+    ++m_tcc_fifo_same_tick_reorders;
+    if (m_fifo_requests_ahead > m_tcc_fifo_max_requests_ahead.value())
+        m_tcc_fifo_max_requests_ahead = m_fifo_requests_ahead;
+}
+
+void
+TCCSequencer::tccRecordFifoGrant(
+    Tick enqueue_tick, Tick grant_ready_tick)
+{
+    fatal_if(!m_fifo_queue_active || enqueue_tick != m_fifo_enqueue_tick ||
+             grant_ready_tick != m_fifo_grant_ready_tick,
+             "TCC FIFO grant metadata mismatch for context %u", m_version);
+    fatal_if(curTick() < grant_ready_tick,
+             "TCC FIFO granted context %u in its request-sampling cycle",
+             m_version);
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - enqueue_tick));
+    ++m_tcc_fifo_grants;
+    m_tcc_fifo_queue_wait_cycles += cycles;
+    if (cycles > m_tcc_fifo_max_queue_wait_cycles.value())
+        m_tcc_fifo_max_queue_wait_cycles = cycles;
+    m_tcc_fifo_requests_ahead_distribution.sample(m_fifo_requests_ahead);
+    m_tcc_fifo_queue_wait_cycle_distribution.sample(cycles);
+    DPRINTF(RubySequencer,
+            "TCC_FIFO event=grant core=%u tx=%llu tick=%llu wait=%llu "
+            "ahead=%llu\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(curTick()),
+            static_cast<unsigned long long>(cycles),
+            static_cast<unsigned long long>(m_fifo_requests_ahead));
+    m_fifo_queue_active = false;
+    m_fifo_enqueue_tick = 0;
+    m_fifo_grant_ready_tick = 0;
+    m_fifo_requests_ahead = 0;
+}
+
+void
+TCCSequencer::tccRecordFifoCancel()
+{
+    fatal_if(!m_fifo_queue_active,
+             "TCC context %u cancelled an inactive FIFO request", m_version);
+    ++m_tcc_fifo_cancellations;
+    m_tcc_fifo_requests_ahead_distribution.sample(m_fifo_requests_ahead);
+    DPRINTF(RubySequencer,
+            "TCC_FIFO event=cancel core=%u tx=%llu tick=%llu ahead=%llu\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(curTick()),
+            static_cast<unsigned long long>(m_fifo_requests_ahead));
+    m_fifo_queue_active = false;
+    m_fifo_enqueue_tick = 0;
+    m_fifo_grant_ready_tick = 0;
+    m_fifo_requests_ahead = 0;
 }
 
 bool

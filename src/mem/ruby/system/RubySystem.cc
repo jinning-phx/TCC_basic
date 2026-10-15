@@ -45,6 +45,7 @@
 
 #include <cstdio>
 #include <algorithm>
+#include <iterator>
 #include <list>
 #include <limits>
 
@@ -98,6 +99,9 @@ RubySystem::RubySystem(const Params &p)
     m_tcc_adaptive_activation_losses = p.tcc_adaptive_activation_losses;
     m_tcc_adaptive_bypass_limit = p.tcc_adaptive_bypass_limit;
     m_tcc_commit_ready_tick = 0;
+    m_tcc_fifo_last_grant_valid = false;
+    m_tcc_fifo_last_grant_enqueue_tick = 0;
+    m_tcc_fifo_last_grant_context = 0;
     m_tcc_adaptive_head_bypasses = 0;
     m_tcc_adaptive_loss_burst = 0;
     m_tcc_adaptive_active = false;
@@ -162,6 +166,38 @@ RubySystem::notifyTCCWaiters(uint32_t excluding_id)
             sequencer->tccRetryOverflowRequest();
             sequencer->tccNotifyCommitReady();
         }
+    }
+}
+
+void
+RubySystem::validateTCCCommitQueue() const
+{
+    fatal_if(m_tcc_commit_waiters.size() != m_tcc_commit_waiter_set.size(),
+             "TCC commit queue and waiter set have different sizes");
+    fatal_if(m_tcc_commit_waiters.size() > m_tcc_sequencers.size(),
+             "TCC commit queue exceeds the number of registered contexts");
+
+    std::set<uint32_t> seen;
+    const TCCCommitWaiter *previous = nullptr;
+    for (const auto &waiter : m_tcc_commit_waiters) {
+        fatal_if(!m_tcc_commit_waiter_set.count(waiter.contextId),
+                 "TCC commit queue contains context %u absent from waiter set",
+                 waiter.contextId);
+        fatal_if(!seen.insert(waiter.contextId).second,
+                 "TCC context %u appears twice in the commit queue",
+                 waiter.contextId);
+        fatal_if(!m_tcc_sequencers.count(waiter.contextId),
+                 "TCC commit queue contains unregistered context %u",
+                 waiter.contextId);
+        if (m_tcc_fair_commit_arbiter && previous) {
+            const bool out_of_order =
+                waiter.enqueueTick < previous->enqueueTick ||
+                (waiter.enqueueTick == previous->enqueueTick &&
+                 waiter.contextId < previous->contextId);
+            fatal_if(out_of_order,
+                     "TCC FIFO is not ordered by enqueue tick and context id");
+        }
+        previous = &waiter;
     }
 }
 
@@ -261,13 +297,80 @@ RubySystem::tccAcquireCommit(uint32_t id)
 
     if (m_tcc_fair_commit_arbiter) {
         if (!m_tcc_commit_waiter_set.count(id)) {
-            m_tcc_commit_waiters.push_back(id);
+            auto *sequencer = getTCCSequencer(id);
+            fatal_if(!sequencer,
+                     "TCC FIFO request from unregistered context %u", id);
+
+            const Tick enqueue_tick = curTick();
+            const Tick grant_ready_tick = clockEdge(Cycles(1));
+            auto insert_at = m_tcc_commit_waiters.begin();
+            while (insert_at != m_tcc_commit_waiters.end() &&
+                   (insert_at->enqueueTick < enqueue_tick ||
+                    (insert_at->enqueueTick == enqueue_tick &&
+                     insert_at->contextId < id))) {
+                ++insert_at;
+            }
+
+            const uint64_t requests_ahead =
+                std::distance(m_tcc_commit_waiters.begin(), insert_at) +
+                (m_tcc_commit_owner == -1 ? 0 : 1);
+            for (auto shifted = insert_at;
+                 shifted != m_tcc_commit_waiters.end(); ++shifted) {
+                auto *shifted_sequencer =
+                    getTCCSequencer(shifted->contextId);
+                fatal_if(!shifted_sequencer,
+                         "TCC FIFO contains unregistered context %u",
+                         shifted->contextId);
+                shifted_sequencer->tccRecordFifoShiftedBack();
+            }
+
+            m_tcc_commit_waiters.insert(
+                insert_at, {id, enqueue_tick, grant_ready_tick});
             m_tcc_commit_waiter_set.insert(id);
+            sequencer->tccRecordFifoEnqueue(
+                requests_ahead, enqueue_tick, grant_ready_tick);
+            validateTCCCommitQueue();
+
+            // A registered arbiter samples all requests in cycle t and grants
+            // no earlier than cycle t+1.  This gives simultaneous arrivals a
+            // deterministic (enqueue tick, context id) tie-break.
+            schedule(new EventFunctionWrapper(
+                [this, grant_ready_tick] {
+                    if (m_tcc_fair_commit_arbiter &&
+                        m_tcc_commit_owner == -1 &&
+                        !m_tcc_commit_waiters.empty() &&
+                        m_tcc_commit_waiters.front().grantReadyTick <=
+                            grant_ready_tick) {
+                        notifyTCCWaiters(
+                            std::numeric_limits<uint32_t>::max());
+                    }
+                }, "TCC FIFO arbitration ready"), grant_ready_tick);
         }
-        if (m_tcc_commit_owner != -1 || m_tcc_commit_waiters.front() != id)
+        if (m_tcc_commit_owner != -1 ||
+            m_tcc_commit_waiters.front().contextId != id ||
+            curTick() < m_tcc_commit_waiters.front().grantReadyTick) {
             return false;
+        }
+
+        const TCCCommitWaiter waiter = m_tcc_commit_waiters.front();
+        const bool grant_regressed = m_tcc_fifo_last_grant_valid &&
+            (waiter.enqueueTick < m_tcc_fifo_last_grant_enqueue_tick ||
+             (waiter.enqueueTick == m_tcc_fifo_last_grant_enqueue_tick &&
+              waiter.contextId < m_tcc_fifo_last_grant_context));
+        fatal_if(grant_regressed,
+                 "TCC FIFO grant order regressed for context %u", id);
+
         m_tcc_commit_waiters.pop_front();
         m_tcc_commit_waiter_set.erase(id);
+        validateTCCCommitQueue();
+        auto *sequencer = getTCCSequencer(id);
+        fatal_if(!sequencer,
+                 "TCC FIFO granted unregistered context %u", id);
+        sequencer->tccRecordFifoGrant(
+            waiter.enqueueTick, waiter.grantReadyTick);
+        m_tcc_fifo_last_grant_valid = true;
+        m_tcc_fifo_last_grant_enqueue_tick = waiter.enqueueTick;
+        m_tcc_fifo_last_grant_context = waiter.contextId;
         m_tcc_commit_owner = id;
         m_tcc_last_grant_context = id;
         return true;
@@ -275,10 +378,13 @@ RubySystem::tccAcquireCommit(uint32_t id)
 
     if (m_tcc_adaptive_commit_arbiter) {
         if (m_tcc_commit_waiter_set.count(id)) {
-            if (m_tcc_commit_owner != -1 || m_tcc_commit_waiters.front() != id)
+            if (m_tcc_commit_owner != -1 ||
+                m_tcc_commit_waiters.front().contextId != id) {
                 return false;
+            }
             m_tcc_commit_waiters.pop_front();
             m_tcc_commit_waiter_set.erase(id);
+            validateTCCCommitQueue();
             m_tcc_adaptive_losses.erase(id);
             m_tcc_adaptive_head_bypasses = 0;
             m_tcc_adaptive_token_contended = false;
@@ -319,8 +425,9 @@ RubySystem::tccAcquireCommit(uint32_t id)
         if (m_tcc_adaptive_active &&
             losses >= m_tcc_adaptive_enqueue_threshold &&
             !m_tcc_commit_waiter_set.count(id)) {
-            m_tcc_commit_waiters.push_back(id);
+            m_tcc_commit_waiters.push_back({id, curTick(), curTick()});
             m_tcc_commit_waiter_set.insert(id);
+            validateTCCCommitQueue();
         }
         return false;
     }
@@ -342,8 +449,8 @@ RubySystem::tccCommitBlocker(uint32_t id) const
 
     if ((m_tcc_fair_commit_arbiter || m_tcc_adaptive_commit_arbiter) &&
         !m_tcc_commit_waiters.empty() &&
-        m_tcc_commit_waiters.front() != id) {
-        return m_tcc_commit_waiters.front();
+        m_tcc_commit_waiters.front().contextId != id) {
+        return m_tcc_commit_waiters.front().contextId;
     }
 
     if (!m_tcc_timestamp_commit_arbiter)
@@ -451,12 +558,22 @@ RubySystem::tccCancelCommit(uint32_t id)
     m_tcc_adaptive_losses.erase(id);
     m_tcc_adaptive_recent_losers.erase(id);
     if (m_tcc_commit_waiter_set.erase(id)) {
-        auto it = std::find(m_tcc_commit_waiters.begin(),
-                            m_tcc_commit_waiters.end(), id);
+        auto it = std::find_if(
+            m_tcc_commit_waiters.begin(), m_tcc_commit_waiters.end(),
+            [id](const TCCCommitWaiter &waiter) {
+                return waiter.contextId == id;
+            });
         fatal_if(it == m_tcc_commit_waiters.end(),
                  "TCC FIFO and waiter set are inconsistent");
         bool was_head = it == m_tcc_commit_waiters.begin();
+        if (m_tcc_fair_commit_arbiter) {
+            auto *sequencer = getTCCSequencer(id);
+            fatal_if(!sequencer,
+                     "TCC FIFO cancelled unregistered context %u", id);
+            sequencer->tccRecordFifoCancel();
+        }
         m_tcc_commit_waiters.erase(it);
+        validateTCCCommitQueue();
         if (was_head) {
             m_tcc_adaptive_head_bypasses = 0;
             availability_changed = m_tcc_commit_owner == -1;
