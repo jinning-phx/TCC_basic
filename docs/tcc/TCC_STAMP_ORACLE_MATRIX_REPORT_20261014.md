@@ -1,6 +1,6 @@
 # STAMP application-oracle validation report
 
-Date: 2026-10-14
+Date: 2026-10-15
 
 ## Objective
 
@@ -73,10 +73,49 @@ They are negative evidence, not PASS results.
 
 ## Final result
 
-The final frozen-commit matrix and exact statistics are recorded in
-`results/stamp_oracle_final_20261014/summary.tsv`. The result table is filled
-from that file after the frozen-commit run; historical result directories are
-not mixed into the final summary.
+The frozen implementation commit is
+`f35faaaad5f9f52497608c7c39710f8b0e4e7a56`. The final matrix is recorded in
+`results/stamp_oracle_final_f35faaa_20261015/summary.tsv`; its manifest records
+the commit, runner hash, and both patch hashes.
+
+Machine checks report 32 rows, 32 PASS, zero FAIL, 32 unique
+application/core-count pairs, eight applications, zero nonzero simulator exit
+codes, zero missing oracles, and zero runs without a commit. Historical result
+directories are not mixed into this table.
+
+| Application | PASS | Commits (2 -> 16 cores) | Abort rate (2 -> 16 cores) | Maximum commit wait (2 -> 16 cores) |
+|---|---:|---:|---:|---:|
+| Bayes | 4/4 | 47 -> 75 | 9.62% -> 35.34% | 810 -> 1,069 |
+| Genome | 4/4 | 384 -> 393 | 2.54% -> 17.95% | 335 -> 8,019 |
+| Intruder | 4/4 | 50 -> 64 | 19.35% -> 59.75% | 259 -> 3,203 |
+| Kmeans | 4/4 | 135 -> 149 | 5.59% -> 56.31% | 211 -> 738 |
+| Labyrinth | 4/4 | 12 -> 40 | 20.00% -> 46.67% | 569 -> 921 |
+| SSCA2 | 4/4 | 47,259 -> 47,287 | 0.03% -> 0.59% | 223 -> 27,531 |
+| Vacation | 4/4 | 64 -> 64 | 4.48% -> 16.88% | 416 -> 1,122 |
+| Yada | 4/4 | 51 -> 97 | 1.92% -> 42.60% | 2,824 -> 2,882 |
+
+The endpoint table is a compact diagnostic view; all four core counts and
+exact `simTicks`, phase waits, abort counts, and oracle strings remain in the
+TSV. These runs were grouped in parallel, so `hostSeconds` is not used for a
+performance claim. `simTicks` is retained for later controlled comparisons.
+
+The Basic arbiter produced zero timestamp-order waits, as expected. Increasing
+core count generally raised abort rate. SSCA2 had a low abort rate but a large
+16-core worst commit wait, showing that abort rate alone does not identify the
+latency bottleneck.
+
+## Reproducibility checks
+
+- A clean extraction of the archived upstream source, followed by both tracked
+  patches, built all eight applications: 8/8 PASS. The manifest is at
+  `results/stamp_prepare_clean_r2_20261014/build/manifest.txt`.
+- The repository TCC checker/model unit suite passed 31/31 tests before the
+  matrix was launched.
+- The final tracked worktree was clean at the frozen commit. Result directories
+  and compiled test binaries were not committed.
+- `TM_SHUTDOWN` flushes output and exits after the application oracle. Cleanup
+  code after that boundary is outside this correctness claim; the data
+  structure checks and benchmark result checks execute before the boundary.
 
 ## Claim boundary
 
