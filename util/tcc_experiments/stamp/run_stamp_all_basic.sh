@@ -5,10 +5,10 @@ GEM5_ROOT=${GEM5_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}
 STAMP_ROOT=${STAMP_ROOT:?set STAMP_ROOT to the patched STAMP root}
 OUT_ROOT=${OUT_ROOT:-$GEM5_ROOT/results/stamp_all_basic}
 INPUT_ROOT=$GEM5_ROOT/results/stamp_inputs
-GEM5_BIN=${GEM5_BIN:-$GEM5_ROOT/build/X86_TCC/gem5.opt}
 CONFIG=${CONFIG:-$GEM5_ROOT/configs/deprecated/example/se.py}
 CORES=${CORES:-"2 4 8 16"}
 BENCHMARKS=${BENCHMARKS:-"bayes genome intruder kmeans labyrinth ssca2 vacation yada"}
+MODE=${MODE:-basic}
 TIMEOUT=${TIMEOUT:-10m}
 BACKOFF_BASE=${BACKOFF_BASE:-8}
 BACKOFF_MAX=${BACKOFF_MAX:-512}
@@ -21,12 +21,30 @@ VACATION_RELATIONS=${VACATION_RELATIONS:-256}
 VACATION_TRANSACTIONS=${VACATION_TRANSACTIONS:-64}
 GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
 
+mode_args=()
+case $MODE in
+  basic)
+    GEM5_BIN=${GEM5_BIN:-$GEM5_ROOT/build/X86_TCC/gem5.opt}
+    ;;
+  fifo)
+    GEM5_BIN=${GEM5_BIN:-$GEM5_ROOT/build/X86_TCC_OPT/gem5.opt}
+    ;;
+  timestamp)
+    GEM5_BIN=${GEM5_BIN:-$GEM5_ROOT/build/X86_TCC/gem5.opt}
+    mode_args+=(--tcc-timestamp-commit-arbiter)
+    ;;
+  *)
+    echo "unsupported MODE: $MODE (expected basic, fifo, or timestamp)" >&2
+    exit 2
+    ;;
+esac
+
 if [[ -n $GEM5_PYTHON_LIB ]]; then
   export LD_LIBRARY_PATH="$GEM5_PYTHON_LIB:${LD_LIBRARY_PATH:-}"
 fi
 
 mkdir -p "$OUT_ROOT" "$INPUT_ROOT"
-printf 'benchmark\tcores\tvalidation\toracle\tsimulator_status\tsimTicks\tcommits\taborts\tabort_rate\tmax_commit_wait_cycles\tcommit_data_wait_cycles\tcommit_publish_wait_cycles\tcommit_release_wait_cycles\tnetwork_waits\ttimestamp_order_waits\n' > "$OUT_ROOT/summary.tsv"
+printf 'benchmark\tmode\tcores\tvalidation\toracle\tsimulator_status\tsimTicks\tcommits\taborts\tabort_rate\tcommit_wait_cycles\tcommit_wait_transactions\tavg_commit_wait_cycles\tp95_commit_wait_upper\tp99_commit_wait_upper\tmax_commit_wait_cycles\tcommit_data_wait_cycles\tmax_commit_data_wait_cycles\tcommit_publish_wait_cycles\tmax_commit_publish_wait_cycles\tcommit_release_wait_cycles\tmax_commit_release_wait_cycles\tnetwork_waits\ttimestamp_order_waits\ttimestamp_wait_cycles\ttimestamp_wait_transactions\ttimestamp_max_wait_cycles\ttoken_blocker_observations\ttoken_blocker_switches\tunknown_token_blocker_observations\ttoken_blocker_wait_cycles\tmax_token_blocker_wait_cycles\tconflict_recovery_samples\tconflict_recovery_max_cycles\n' > "$OUT_ROOT/summary.tsv"
 
 prepare_kmeans_input() {
   local dst="$INPUT_ROOT/kmeans"
@@ -118,13 +136,43 @@ max_stat() {
   awk -v suffix="$suffix" '$1 ~ suffix "$" && $2 > v {v=$2} END {printf "%.0f", v+0}' "$file"
 }
 
+hist_percentile_upper() {
+  local file=$1 suffix=$2 percentile=$3
+  awk -v suffix="$suffix" '
+    $1 ~ suffix "::[0-9]+-[0-9]+$" {
+      name=$1
+      sub(/^.*::/, "", name)
+      split(name, bounds, "-")
+      key=bounds[1] SUBSEP bounds[2]
+      count[key]+=$2
+    }
+    END {
+      for (key in count) {
+        split(key, bounds, SUBSEP)
+        print bounds[1], bounds[2], count[key]
+      }
+    }
+  ' "$file" | sort -n -k1,1 | awk -v percentile="$percentile" '
+    { low[n]=$1; high[n]=$2; count[n]=$3; total+=$3; n++ }
+    END {
+      if (!total) { print "NA"; exit }
+      target=total*percentile
+      for (i=0; i<n; i++) {
+        cumulative+=count[i]
+        if (cumulative >= target) { print high[i]; exit }
+      }
+      print high[n-1]
+    }
+  '
+}
+
 failed=0
 for app in $BENCHMARKS; do
   binary="$STAMP_ROOT/$app/$app"
   [[ -x $binary ]] || { echo "missing executable: $binary" >&2; exit 2; }
 
   for cores in $CORES; do
-    out="$OUT_ROOT/${app}_basic_p${cores}"
+    out="$OUT_ROOT/${app}_${MODE}_p${cores}"
     mkdir -p "$out"
     params=$(params_for "$app" "$cores")
 
@@ -134,16 +182,16 @@ for app in $BENCHMARKS; do
       printf 'cd %q && ' "$GEM5_ROOT" > "$out/command.txt"
       printf '%q ' "$GEM5_BIN" -d "$out" "$CONFIG" --ruby \
         --cpu-type=TimingSimpleCPU --num-cpus="$cores" \
-        --tcc-strict-commit-boundary --tcc-conflict-backoff-base-cycles="$BACKOFF_BASE" --tcc-conflict-backoff-max-cycles="$BACKOFF_MAX" --tcc-conflict-backoff-core-skew-cycles="$BACKOFF_SKEW" --cmd="$binary" --options="$params" \
+        --tcc-strict-commit-boundary --tcc-conflict-backoff-base-cycles="$BACKOFF_BASE" --tcc-conflict-backoff-max-cycles="$BACKOFF_MAX" --tcc-conflict-backoff-core-skew-cycles="$BACKOFF_SKEW" "${mode_args[@]}" --cmd="$binary" --options="$params" \
         >> "$out/command.txt"
       printf '\n' >> "$out/command.txt"
 
-      echo "START benchmark=$app mode=basic-strict cores=$cores"
+      echo "START benchmark=$app mode=$MODE-strict cores=$cores"
       set +e
       (cd "$GEM5_ROOT" &&
         /usr/bin/time -p timeout "$TIMEOUT" "$GEM5_BIN" -d "$out" "$CONFIG" \
           --ruby --cpu-type=TimingSimpleCPU --num-cpus="$cores" \
-          --tcc-strict-commit-boundary --tcc-conflict-backoff-base-cycles="$BACKOFF_BASE" --tcc-conflict-backoff-max-cycles="$BACKOFF_MAX" --tcc-conflict-backoff-core-skew-cycles="$BACKOFF_SKEW" --cmd="$binary" --options="$params") \
+          --tcc-strict-commit-boundary --tcc-conflict-backoff-base-cycles="$BACKOFF_BASE" --tcc-conflict-backoff-max-cycles="$BACKOFF_MAX" --tcc-conflict-backoff-core-skew-cycles="$BACKOFF_SKEW" "${mode_args[@]}" --cmd="$binary" --options="$params") \
           > "$out/console.log" 2>&1
       simulator_status=$?
       set -e
@@ -170,39 +218,71 @@ for app in $BENCHMARKS; do
       sim_ticks=$(awk '$1=="simTicks"{printf "%.0f",$2; exit}' "$stats")
       commits=$(sum_stat "$stats" m_tm_commits)
       aborts=$(sum_stat "$stats" m_tm_aborts)
+      commit_wait=$(sum_stat "$stats" m_tm_commit_wait_cycles)
+      commit_wait_transactions=$(sum_stat "$stats" m_tm_commit_wait_transactions)
+      avg_commit_wait=$(awk -v w="$commit_wait" -v n="$commit_wait_transactions" 'BEGIN {if(n==0) print "0.000"; else printf "%.3f", w/n}')
+      p95_commit_wait=$(hist_percentile_upper "$stats" m_tm_commit_wait_distribution 0.95)
+      p99_commit_wait=$(hist_percentile_upper "$stats" m_tm_commit_wait_distribution 0.99)
       max_wait=$(max_stat "$stats" m_tm_max_commit_wait_cycles)
       data_wait=$(sum_stat "$stats" m_tcc_commit_data_wait_cycles)
+      max_data_wait=$(max_stat "$stats" m_tcc_max_commit_data_wait_cycles)
       publish_wait=$(sum_stat "$stats" m_tcc_commit_publish_wait_cycles)
+      max_publish_wait=$(max_stat "$stats" m_tcc_max_commit_publish_wait_cycles)
       release_wait=$(sum_stat "$stats" m_tcc_commit_release_wait_cycles)
+      max_release_wait=$(max_stat "$stats" m_tcc_max_commit_release_wait_cycles)
       network_waits=$(sum_stat "$stats" m_tcc_network_waits)
       timestamp_waits=$(sum_stat "$stats" m_tcc_timestamp_order_waits)
+      timestamp_wait_cycles=$(sum_stat "$stats" m_tcc_timestamp_wait_cycles)
+      timestamp_wait_transactions=$(sum_stat "$stats" m_tcc_timestamp_wait_transactions)
+      timestamp_max_wait=$(max_stat "$stats" m_tcc_timestamp_max_wait_cycles)
+      token_blocker_observations=$(sum_stat "$stats" m_tcc_token_blocker_observations)
+      token_blocker_switches=$(sum_stat "$stats" m_tcc_token_blocker_switches)
+      unknown_token_blockers=$(sum_stat "$stats" m_tcc_unknown_token_blocker_observations)
+      token_blocker_wait=$(sum_stat "$stats" m_tcc_token_blocker_wait_cycles)
+      max_token_blocker_wait=$(max_stat "$stats" m_tcc_max_token_blocker_wait_cycles)
+      conflict_recovery_samples=$(sum_stat "$stats" 'm_tcc_conflict_recovery_cycles::samples')
+      conflict_recovery_max=$(max_stat "$stats" 'm_tcc_conflict_recovery_cycles::max_value')
       abort_rate=$(awk -v a="$aborts" -v c="$commits" 'BEGIN {if(a+c==0) printf "0.000000"; else printf "%.6f", a/(a+c)}')
     else
-      sim_ticks=NA commits=NA aborts=NA abort_rate=NA max_wait=NA
-      data_wait=NA publish_wait=NA release_wait=NA network_waits=NA timestamp_waits=NA
+      sim_ticks=NA commits=NA aborts=NA abort_rate=NA commit_wait=NA
+      commit_wait_transactions=NA avg_commit_wait=NA p95_commit_wait=NA
+      p99_commit_wait=NA max_wait=NA data_wait=NA max_data_wait=NA
+      publish_wait=NA max_publish_wait=NA release_wait=NA max_release_wait=NA
+      network_waits=NA timestamp_waits=NA timestamp_wait_cycles=NA
+      timestamp_wait_transactions=NA timestamp_max_wait=NA
+      token_blocker_observations=NA token_blocker_switches=NA
+      unknown_token_blockers=NA token_blocker_wait=NA max_token_blocker_wait=NA
+      conflict_recovery_samples=NA conflict_recovery_max=NA
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-      "$app" "$cores" "$validation" "$oracle" "$simulator_status" "$sim_ticks" \
-      "$commits" "$aborts" "$abort_rate" "$max_wait" "$data_wait" \
-      "$publish_wait" "$release_wait" "$network_waits" "$timestamp_waits" \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "$app" "$MODE" "$cores" "$validation" "$oracle" "$simulator_status" "$sim_ticks" \
+      "$commits" "$aborts" "$abort_rate" "$commit_wait" "$commit_wait_transactions" \
+      "$avg_commit_wait" "$p95_commit_wait" "$p99_commit_wait" "$max_wait" \
+      "$data_wait" "$max_data_wait" "$publish_wait" "$max_publish_wait" \
+      "$release_wait" "$max_release_wait" "$network_waits" "$timestamp_waits" \
+      "$timestamp_wait_cycles" "$timestamp_wait_transactions" "$timestamp_max_wait" \
+      "$token_blocker_observations" "$token_blocker_switches" \
+      "$unknown_token_blockers" "$token_blocker_wait" "$max_token_blocker_wait" \
+      "$conflict_recovery_samples" "$conflict_recovery_max" \
       >> "$OUT_ROOT/summary.tsv"
   done
 done
 
 {
-  echo "# STAMP all-benchmark Basic TCC validation"
+  echo "# STAMP application-oracle TCC validation"
+  echo "- Arbiter: $MODE"
   echo "- Conflict abort: eager (default correctness mode)"
   echo "- Retry backoff: base=$BACKOFF_BASE max=$BACKOFF_MAX skew=$BACKOFF_SKEW"
   echo "- Intruder bounded input: attacks=$INTRUDER_ATTACK_PERCENT% flows=$INTRUDER_FLOWS"
   echo "- Bayes bounded input: variables=$BAYES_VARIABLES records=$BAYES_RECORDS"
   echo "- Vacation bounded input: relations=$VACATION_RELATIONS transactions=$VACATION_TRANSACTIONS"
   echo
-  echo "- Arbiter: Basic global commit token"
   echo "- Commit boundary: strict"
   echo "- CPU: TimingSimpleCPU"
   echo "- Ruby: enabled"
   echo "- Guest cwd: $GEM5_ROOT"
   echo "- gem5 commit: $(git -C "$GEM5_ROOT" rev-parse HEAD)"
+  echo "- gem5 binary: $GEM5_BIN"
   echo "- Stable input root: $INPUT_ROOT (guest argv uses results/stamp_inputs/...)"
   echo "- Benchmarks: $BENCHMARKS"
   echo "- Cores: $CORES"

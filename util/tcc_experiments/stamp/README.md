@@ -20,6 +20,12 @@ make -C ssca2 -f Makefile.tcc -j
 Prefer `prepare_stamp_tcc.sh`, which applies both patches, rejects a stale
 shutdown adapter, builds all eight applications, and records both patch hashes.
 
+`run_stamp_all_basic.sh` keeps Basic as its default for compatibility but also
+accepts `MODE=fifo` and `MODE=timestamp`. It applies the same application
+oracles and exports commit-wait percentiles, per-phase maxima, timestamp-order
+waits, token-blocker attribution, and conflict-recovery maxima. Use
+`run_stamp_arbiter_oracle_matrix.sh` for a checked Basic/FIFO/Timestamp matrix.
+
 The oracle patch also fixes three source-level defects exposed by the stronger
 checks: Kmeans did not copy `membership` to its public assignment output,
 Kmeans tested a pointer rather than the pointed-to cluster count, and SSCA2's
