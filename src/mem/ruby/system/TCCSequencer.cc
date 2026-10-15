@@ -203,6 +203,12 @@ TCCSequencer::TCCSequencer(const Params &p)
                "cycles from strict FIFO admission to token grant"),
       ADD_STAT(m_tcc_fifo_max_queue_wait_cycles,
                "maximum cycles from strict FIFO admission to token grant"),
+      ADD_STAT(m_tcc_fifo_release_to_grant_cycles,
+               "cycles from a backlogged token release to the next FIFO grant"),
+      ADD_STAT(m_tcc_fifo_max_release_to_grant_cycles,
+               "maximum backlogged release-to-next-grant gap in cycles"),
+      ADD_STAT(m_tcc_fifo_release_to_grant_samples,
+               "FIFO grants preceded by a backlogged token release"),
       ADD_STAT(m_tcc_packet_wait_cycles,
                "cycles spent on modeled commit-packet serialization"),
       ADD_STAT(m_tcc_max_packet_wait_cycles,
@@ -243,6 +249,8 @@ TCCSequencer::TCCSequencer(const Params &p)
                "fixed-bin distribution of requests ahead at FIFO admission"),
       ADD_STAT(m_tcc_fifo_queue_wait_cycle_distribution,
                "distribution of strict FIFO queue-wait cycles"),
+      ADD_STAT(m_tcc_fifo_release_to_grant_distribution,
+               "distribution of backlogged release-to-next-grant cycles"),
       ADD_STAT(m_tcc_packet_wait_cycle_distribution,
                "distribution of commit-packet serialization cycles"),
       ADD_STAT(m_tcc_commit_data_wait_distribution,
@@ -333,6 +341,7 @@ TCCSequencer::TCCSequencer(const Params &p)
     m_tcc_fifo_requests_ahead_distribution.init(0, 256, 1).flags(
         progress_flags);
     m_tcc_fifo_queue_wait_cycle_distribution.init(20).flags(progress_flags);
+    m_tcc_fifo_release_to_grant_distribution.init(20).flags(progress_flags);
     m_tcc_packet_wait_cycle_distribution.init(20).flags(progress_flags);
     m_tcc_commit_data_wait_distribution.init(20).flags(progress_flags);
     m_tcc_commit_publish_wait_distribution.init(20).flags(progress_flags);
@@ -1478,6 +1487,31 @@ TCCSequencer::tccRecordFifoGrant(
     m_fifo_enqueue_tick = 0;
     m_fifo_grant_ready_tick = 0;
     m_fifo_requests_ahead = 0;
+}
+
+void
+TCCSequencer::tccRecordFifoReleaseToGrant(Tick release_tick)
+{
+    fatal_if(!m_fifo_queue_active,
+             "TCC context %u received a FIFO service-gap sample without "
+             "an active request", m_version);
+    fatal_if(release_tick > curTick(),
+             "TCC context %u received a future FIFO release tick", m_version);
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - release_tick));
+    m_tcc_fifo_release_to_grant_cycles += cycles;
+    if (cycles > m_tcc_fifo_max_release_to_grant_cycles.value())
+        m_tcc_fifo_max_release_to_grant_cycles = cycles;
+    ++m_tcc_fifo_release_to_grant_samples;
+    m_tcc_fifo_release_to_grant_distribution.sample(cycles);
+    DPRINTF(RubySequencer,
+            "TCC_FIFO event=service_gap core=%u tx=%llu release=%llu "
+            "grant=%llu gap_cycles=%llu\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(release_tick),
+            static_cast<unsigned long long>(curTick()),
+            static_cast<unsigned long long>(cycles));
 }
 
 void

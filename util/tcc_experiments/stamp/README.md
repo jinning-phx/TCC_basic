@@ -25,7 +25,9 @@ accepts `MODE=fifo` and `MODE=timestamp`. It applies the same application
 oracles and exports commit-wait percentiles, per-phase maxima, timestamp-order
 waits, token-blocker attribution, conflict-recovery maxima, strict-FIFO queue
 admission/grant/cancellation counts, queue depth and wait, and commit-token hold
-time.  For strict FIFO, the runner therefore exposes the conservation check
+time.  It also records the backlogged token-release-to-next-grant service gap,
+which is the measured `P` term in the analytic FIFO latency bound.  Empty-queue
+application time is excluded from `P`.  For strict FIFO, the runner therefore exposes the conservation check
 `fifo_enqueues = fifo_grants + fifo_cancellations`; token-hold samples count
 granted attempts, including attempts that later abort. Use
 `run_stamp_arbiter_oracle_matrix.sh` for a checked Basic/FIFO/Timestamp matrix.

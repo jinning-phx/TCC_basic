@@ -44,7 +44,7 @@ if [[ -n $GEM5_PYTHON_LIB ]]; then
 fi
 
 mkdir -p "$OUT_ROOT" "$INPUT_ROOT"
-printf 'benchmark\tmode\tcores\tvalidation\toracle\tsimulator_status\tsimTicks\tcommits\taborts\tabort_rate\tcommit_wait_cycles\tcommit_wait_transactions\tavg_commit_wait_cycles\tp95_commit_wait_upper\tp99_commit_wait_upper\tmax_commit_wait_cycles\tcommit_data_wait_cycles\tmax_commit_data_wait_cycles\tcommit_publish_wait_cycles\tmax_commit_publish_wait_cycles\tcommit_release_wait_cycles\tmax_commit_release_wait_cycles\tnetwork_waits\ttimestamp_order_waits\ttimestamp_wait_cycles\ttimestamp_wait_transactions\ttimestamp_max_wait_cycles\ttoken_blocker_observations\ttoken_blocker_switches\tunknown_token_blocker_observations\ttoken_blocker_wait_cycles\tmax_token_blocker_wait_cycles\tconflict_recovery_samples\tconflict_recovery_max_cycles\tfifo_enqueues\tfifo_grants\tfifo_cancellations\tfifo_same_tick_reorders\tfifo_requests_ahead\tfifo_max_requests_ahead\tfifo_queue_wait_cycles\tfifo_max_queue_wait_cycles\ttoken_hold_cycles\ttoken_hold_transactions\tavg_token_hold_cycles\tmax_token_hold_cycles\n' > "$OUT_ROOT/summary.tsv"
+printf 'benchmark\tmode\tcores\tvalidation\toracle\tsimulator_status\tsimTicks\tcommits\taborts\tabort_rate\tcommit_wait_cycles\tcommit_wait_transactions\tavg_commit_wait_cycles\tp95_commit_wait_upper\tp99_commit_wait_upper\tmax_commit_wait_cycles\tcommit_data_wait_cycles\tmax_commit_data_wait_cycles\tcommit_publish_wait_cycles\tmax_commit_publish_wait_cycles\tcommit_release_wait_cycles\tmax_commit_release_wait_cycles\tnetwork_waits\ttimestamp_order_waits\ttimestamp_wait_cycles\ttimestamp_wait_transactions\ttimestamp_max_wait_cycles\ttoken_blocker_observations\ttoken_blocker_switches\tunknown_token_blocker_observations\ttoken_blocker_wait_cycles\tmax_token_blocker_wait_cycles\tconflict_recovery_samples\tconflict_recovery_max_cycles\tfifo_enqueues\tfifo_grants\tfifo_cancellations\tfifo_same_tick_reorders\tfifo_requests_ahead\tfifo_max_requests_ahead\tfifo_queue_wait_cycles\tfifo_max_queue_wait_cycles\ttoken_hold_cycles\ttoken_hold_transactions\tavg_token_hold_cycles\tmax_token_hold_cycles\tfifo_release_to_grant_cycles\tfifo_release_to_grant_samples\tfifo_max_release_to_grant_cycles\n' > "$OUT_ROOT/summary.tsv"
 
 prepare_kmeans_input() {
   local dst="$INPUT_ROOT/kmeans"
@@ -254,6 +254,9 @@ for app in $BENCHMARKS; do
       token_hold_transactions=$(sum_stat "$stats" m_tcc_token_hold_transactions)
       avg_token_hold=$(awk -v h="$token_hold" -v n="$token_hold_transactions" 'BEGIN {if(n==0) print "0.000"; else printf "%.3f", h/n}')
       max_token_hold=$(max_stat "$stats" m_tcc_max_token_hold_cycles)
+      fifo_release_to_grant=$(sum_stat "$stats" m_tcc_fifo_release_to_grant_cycles)
+      fifo_release_to_grant_samples=$(sum_stat "$stats" m_tcc_fifo_release_to_grant_samples)
+      fifo_max_release_to_grant=$(max_stat "$stats" m_tcc_fifo_max_release_to_grant_cycles)
       abort_rate=$(awk -v a="$aborts" -v c="$commits" 'BEGIN {if(a+c==0) printf "0.000000"; else printf "%.6f", a/(a+c)}')
     else
       sim_ticks=NA commits=NA aborts=NA abort_rate=NA commit_wait=NA
@@ -269,8 +272,10 @@ for app in $BENCHMARKS; do
       fifo_same_tick_reorders=NA fifo_requests_ahead=NA fifo_max_requests_ahead=NA
       fifo_queue_wait=NA fifo_max_queue_wait=NA token_hold=NA
       token_hold_transactions=NA avg_token_hold=NA max_token_hold=NA
+      fifo_release_to_grant=NA fifo_release_to_grant_samples=NA
+      fifo_max_release_to_grant=NA
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
       "$app" "$MODE" "$cores" "$validation" "$oracle" "$simulator_status" "$sim_ticks" \
       "$commits" "$aborts" "$abort_rate" "$commit_wait" "$commit_wait_transactions" \
       "$avg_commit_wait" "$p95_commit_wait" "$p99_commit_wait" "$max_wait" \
@@ -283,7 +288,8 @@ for app in $BENCHMARKS; do
       "$fifo_grants" "$fifo_cancellations" "$fifo_same_tick_reorders" \
       "$fifo_requests_ahead" "$fifo_max_requests_ahead" "$fifo_queue_wait" \
       "$fifo_max_queue_wait" "$token_hold" "$token_hold_transactions" \
-      "$avg_token_hold" "$max_token_hold" \
+      "$avg_token_hold" "$max_token_hold" "$fifo_release_to_grant" \
+      "$fifo_release_to_grant_samples" "$fifo_max_release_to_grant" \
       >> "$OUT_ROOT/summary.tsv"
   done
 done

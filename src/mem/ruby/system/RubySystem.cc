@@ -102,6 +102,8 @@ RubySystem::RubySystem(const Params &p)
     m_tcc_fifo_last_grant_valid = false;
     m_tcc_fifo_last_grant_enqueue_tick = 0;
     m_tcc_fifo_last_grant_context = 0;
+    m_tcc_fifo_release_gap_active = false;
+    m_tcc_fifo_release_tick = 0;
     m_tcc_adaptive_head_bypasses = 0;
     m_tcc_adaptive_loss_burst = 0;
     m_tcc_adaptive_active = false;
@@ -176,6 +178,14 @@ RubySystem::validateTCCCommitQueue() const
              "TCC commit queue and waiter set have different sizes");
     fatal_if(m_tcc_commit_waiters.size() > m_tcc_sequencers.size(),
              "TCC commit queue exceeds the number of registered contexts");
+    fatal_if(m_tcc_fifo_release_gap_active &&
+                 (!m_tcc_fair_commit_arbiter ||
+                  m_tcc_commit_owner != -1 ||
+                  m_tcc_commit_waiters.empty() ||
+                  m_tcc_fifo_release_tick > curTick()),
+             "TCC FIFO has an invalid backlogged release-to-grant timer");
+    fatal_if(!m_tcc_fifo_release_gap_active && m_tcc_fifo_release_tick != 0,
+             "TCC FIFO has a release tick without an active gap timer");
 
     std::set<uint32_t> seen;
     const TCCCommitWaiter *previous = nullptr;
@@ -199,6 +209,21 @@ RubySystem::validateTCCCommitQueue() const
         }
         previous = &waiter;
     }
+}
+
+void
+RubySystem::noteTCCFifoTokenRelease()
+{
+    if (!m_tcc_fair_commit_arbiter)
+        return;
+    fatal_if(m_tcc_fifo_release_gap_active,
+             "TCC FIFO observed a second token release before the next grant");
+    if (m_tcc_commit_waiters.empty()) {
+        m_tcc_fifo_release_tick = 0;
+        return;
+    }
+    m_tcc_fifo_release_gap_active = true;
+    m_tcc_fifo_release_tick = curTick();
 }
 
 uint64_t
@@ -360,12 +385,20 @@ RubySystem::tccAcquireCommit(uint32_t id)
         fatal_if(grant_regressed,
                  "TCC FIFO grant order regressed for context %u", id);
 
-        m_tcc_commit_waiters.pop_front();
-        m_tcc_commit_waiter_set.erase(id);
-        validateTCCCommitQueue();
         auto *sequencer = getTCCSequencer(id);
         fatal_if(!sequencer,
                  "TCC FIFO granted unregistered context %u", id);
+        if (m_tcc_fifo_release_gap_active) {
+            fatal_if(m_tcc_fifo_release_tick > curTick(),
+                     "TCC FIFO release tick is later than its next grant");
+            sequencer->tccRecordFifoReleaseToGrant(
+                m_tcc_fifo_release_tick);
+            m_tcc_fifo_release_gap_active = false;
+            m_tcc_fifo_release_tick = 0;
+        }
+        m_tcc_commit_waiters.pop_front();
+        m_tcc_commit_waiter_set.erase(id);
+        validateTCCCommitQueue();
         sequencer->tccRecordFifoGrant(
             waiter.enqueueTick, waiter.grantReadyTick);
         m_tcc_fifo_last_grant_valid = true;
@@ -553,6 +586,7 @@ RubySystem::tccCancelCommit(uint32_t id)
     if (m_tcc_commit_owner == static_cast<int64_t>(id)) {
         m_tcc_commit_owner = -1;
         m_tcc_commit_ready_tick = 0;
+        noteTCCFifoTokenRelease();
         availability_changed = true;
     }
     m_tcc_adaptive_losses.erase(id);
@@ -573,6 +607,11 @@ RubySystem::tccCancelCommit(uint32_t id)
             sequencer->tccRecordFifoCancel();
         }
         m_tcc_commit_waiters.erase(it);
+        if (m_tcc_fair_commit_arbiter && m_tcc_commit_owner == -1 &&
+            m_tcc_commit_waiters.empty()) {
+            m_tcc_fifo_release_gap_active = false;
+            m_tcc_fifo_release_tick = 0;
+        }
         validateTCCCommitQueue();
         if (was_head) {
             m_tcc_adaptive_head_bypasses = 0;
@@ -624,6 +663,7 @@ RubySystem::tccReleaseCommit(uint32_t id, bool committed)
         ++m_tcc_commit_sequence;
     m_tcc_commit_owner = -1;
     m_tcc_commit_ready_tick = 0;
+    noteTCCFifoTokenRelease();
     if (m_tcc_adaptive_commit_arbiter && m_tcc_commit_waiters.empty()) {
         m_tcc_adaptive_active = false;
         m_tcc_adaptive_loss_burst = 0;

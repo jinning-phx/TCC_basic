@@ -187,6 +187,7 @@ class RubySystem : public ClockedObject
     void processRubyEvent();
     void notifyTCCWaiters(uint32_t excluding_id);
     void validateTCCCommitQueue() const;
+    void noteTCCFifoTokenRelease();
 
     // Called from `functionalRead` depending on if the protocol needs
     // partial functional reads.
@@ -245,6 +246,8 @@ class RubySystem : public ClockedObject
     bool m_tcc_fifo_last_grant_valid;
     Tick m_tcc_fifo_last_grant_enqueue_tick;
     uint32_t m_tcc_fifo_last_grant_context;
+    bool m_tcc_fifo_release_gap_active;
+    Tick m_tcc_fifo_release_tick;
     std::map<uint32_t, uint32_t> m_tcc_adaptive_losses;
     std::set<uint32_t> m_tcc_adaptive_recent_losers;
     uint32_t m_tcc_adaptive_head_bypasses;

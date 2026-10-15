@@ -14,6 +14,7 @@ from model_check_tcc_phases import (
     check_invariants,
     fifo_cycle_can_grant,
     fifo_enqueue_cycle,
+    fifo_release_to_grant_cycles,
     timestamp_can_commit,
 )
 
@@ -70,6 +71,16 @@ class PhaseModelTest(unittest.TestCase):
         queue = fifo_enqueue_cycle((), 0, 10)
         with self.assertRaises(ModelError):
             fifo_enqueue_cycle(queue, 0, 11)
+
+    def test_fifo_service_gap_measures_backlogged_release_to_grant(self):
+        self.assertEqual(fifo_release_to_grant_cycles(20, 27, True), 7)
+
+    def test_fifo_service_gap_excludes_empty_queue_idle_time(self):
+        self.assertIsNone(fifo_release_to_grant_cycles(20, 200, False))
+
+    def test_fifo_service_gap_rejects_grant_before_release(self):
+        with self.assertRaises(ModelError):
+            fifo_release_to_grant_cycles(20, 19, True)
 
 
 if __name__ == "__main__":

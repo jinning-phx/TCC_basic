@@ -112,6 +112,19 @@ def fifo_cycle_can_grant(queue, core, tick):
     return bool(queue) and queue[0][1] == core and tick > queue[0][0]
 
 
+def fifo_release_to_grant_cycles(release_cycle, grant_cycle, backlogged):
+    """Return P only when a release leaves at least one FIFO waiter.
+
+    Empty-queue application time is deliberately outside the arbitration
+    service-gap term.  A grant cannot precede the release that enabled it.
+    """
+    if not backlogged:
+        return None
+    if grant_cycle < release_cycle:
+        raise ModelError("FIFO grant precedes its enabling token release")
+    return grant_cycle - release_cycle
+
+
 def timestamp_can_commit(state, core):
     requester = state.txs[core]
     for other_core, other in enumerate(state.txs):

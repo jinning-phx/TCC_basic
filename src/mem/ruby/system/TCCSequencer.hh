@@ -73,6 +73,7 @@ class TCCSequencer : public Sequencer
         uint64_t requests_ahead, Tick enqueue_tick, Tick grant_ready_tick);
     void tccRecordFifoShiftedBack();
     void tccRecordFifoGrant(Tick enqueue_tick, Tick grant_ready_tick);
+    void tccRecordFifoReleaseToGrant(Tick release_tick);
     void tccRecordFifoCancel();
 
     /** Retry a CPU request stalled while waiting for overflow serialization. */
@@ -312,6 +313,9 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_fifo_max_requests_ahead;
     statistics::Scalar m_tcc_fifo_queue_wait_cycles;
     statistics::Scalar m_tcc_fifo_max_queue_wait_cycles;
+    statistics::Scalar m_tcc_fifo_release_to_grant_cycles;
+    statistics::Scalar m_tcc_fifo_max_release_to_grant_cycles;
+    statistics::Scalar m_tcc_fifo_release_to_grant_samples;
     statistics::Scalar m_tcc_packet_wait_cycles;
     statistics::Scalar m_tcc_max_packet_wait_cycles;
     statistics::Scalar m_tcc_packet_wait_transactions;
@@ -332,6 +336,7 @@ class TCCSequencer : public Sequencer
     statistics::Histogram m_tcc_token_hold_cycle_distribution;
     statistics::Distribution m_tcc_fifo_requests_ahead_distribution;
     statistics::Histogram m_tcc_fifo_queue_wait_cycle_distribution;
+    statistics::Histogram m_tcc_fifo_release_to_grant_distribution;
     statistics::Histogram m_tcc_packet_wait_cycle_distribution;
     statistics::Histogram m_tcc_commit_data_wait_distribution;
     statistics::Histogram m_tcc_commit_publish_wait_distribution;

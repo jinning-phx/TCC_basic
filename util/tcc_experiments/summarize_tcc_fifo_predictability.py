@@ -21,6 +21,9 @@ STAT_SUFFIXES = {
     "max_requests_ahead": "m_tcc_fifo_max_requests_ahead",
     "fifo_wait": "m_tcc_fifo_queue_wait_cycles",
     "max_fifo_wait": "m_tcc_fifo_max_queue_wait_cycles",
+    "service_gap": "m_tcc_fifo_release_to_grant_cycles",
+    "service_gap_samples": "m_tcc_fifo_release_to_grant_samples",
+    "max_service_gap": "m_tcc_fifo_max_release_to_grant_cycles",
     "token_hold": "m_tcc_token_hold_cycles",
     "token_samples": "m_tcc_token_hold_transactions",
     "max_token_hold": "m_tcc_max_token_hold_cycles",
@@ -30,6 +33,7 @@ MAXIMUM_STATS = {
     "max_commit_wait",
     "max_requests_ahead",
     "max_fifo_wait",
+    "max_service_gap",
     "max_token_hold",
 }
 
@@ -60,6 +64,10 @@ FIELDS = [
     "avg_fifo_queue_wait_cycles",
     "max_fifo_queue_wait_cycles",
     "fifo_queue_wait_fraction",
+    "release_to_grant_cycles",
+    "release_to_grant_samples",
+    "avg_release_to_grant_cycles",
+    "max_release_to_grant_cycles_p",
     "token_hold_cycles",
     "token_hold_samples",
     "avg_token_hold_cycles",
@@ -69,6 +77,11 @@ FIELDS = [
     "measured_component_bound_cycles",
     "observed_wcl_cycles",
     "measured_bound_pass",
+    "registered_request_boundary_r_cycles",
+    "observed_a_analytic_bound_cycles",
+    "observed_a_analytic_bound_pass",
+    "n_core_analytic_bound_cycles",
+    "n_core_analytic_bound_pass",
 ]
 
 
@@ -142,6 +155,19 @@ def summarize(root):
         measured_component_bound = (
             values["max_fifo_wait"] + values["max_token_hold"]
         )
+        registered_boundary = 1
+        observed_a_analytic_bound = (
+            registered_boundary
+            + values["max_requests_ahead"]
+            * (values["max_token_hold"] + values["max_service_gap"])
+            + values["max_token_hold"]
+        )
+        n_core_analytic_bound = (
+            registered_boundary
+            + (cores - 1)
+            * (values["max_token_hold"] + values["max_service_gap"])
+            + values["max_token_hold"]
+        )
 
         row = {
             "cores": cores,
@@ -175,6 +201,12 @@ def summarize(root):
             "avg_fifo_queue_wait_cycles": ratio(fifo_wait, grants),
             "max_fifo_queue_wait_cycles": values["max_fifo_wait"],
             "fifo_queue_wait_fraction": ratio(fifo_wait, commit_wait),
+            "release_to_grant_cycles": values["service_gap"],
+            "release_to_grant_samples": values["service_gap_samples"],
+            "avg_release_to_grant_cycles": ratio(
+                values["service_gap"], values["service_gap_samples"]
+            ),
+            "max_release_to_grant_cycles_p": values["max_service_gap"],
             "token_hold_cycles": token_hold,
             "token_hold_samples": values["token_samples"],
             "avg_token_hold_cycles": ratio(
@@ -189,6 +221,15 @@ def summarize(root):
             "observed_wcl_cycles": values["max_commit_wait"],
             "measured_bound_pass": int(
                 values["max_commit_wait"] <= measured_component_bound
+            ),
+            "registered_request_boundary_r_cycles": registered_boundary,
+            "observed_a_analytic_bound_cycles": observed_a_analytic_bound,
+            "observed_a_analytic_bound_pass": int(
+                values["max_commit_wait"] <= observed_a_analytic_bound
+            ),
+            "n_core_analytic_bound_cycles": n_core_analytic_bound,
+            "n_core_analytic_bound_pass": int(
+                values["max_commit_wait"] <= n_core_analytic_bound
             ),
         }
         runs.append(row)
@@ -231,6 +272,9 @@ def main():
             or not row["structural_bound_pass"]
             or not row["decomposition_pass"]
             or not row["measured_bound_pass"]
+            or row["release_to_grant_samples"] == 0
+            or not row["observed_a_analytic_bound_pass"]
+            or not row["n_core_analytic_bound_pass"]
         ):
             raise SystemExit(1)
     print(output)
