@@ -14,6 +14,13 @@
 #define WORKING_LINES 32
 #endif
 
+/*
+ * WORKING_LINES counts payload lines only.  The m5 pseudo-instruction call
+ * path also writes a live control-stack line before TCOMMIT, so validation
+ * must use m_tm_max_write_set_lines rather than equating this macro with the
+ * complete architectural transaction write set.
+ */
+
 #ifndef TRANSACTIONS
 #define TRANSACTIONS 64
 #endif

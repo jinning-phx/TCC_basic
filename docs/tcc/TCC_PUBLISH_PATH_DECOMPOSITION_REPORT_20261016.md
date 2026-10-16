@@ -140,8 +140,9 @@ Ruby network queues and directory-to-memory traffic.
 
 The next implementation priority is therefore:
 
-1. define explicit maximum write-set lines `W_max` from the write-buffer
-   capacity and line size;
+1. define an explicit maximum write-set-line parameter `W_max`, independent
+   of byte capacity (sparse byte stores invalidate a byte/line-size
+   derivation);
 2. bound or parameterize per-message network and memory service;
 3. replace per-line-per-L1 ACKs with transaction-level ACK aggregation where
    appropriate, reducing the L1 return fanout from `W*N` toward `N`;

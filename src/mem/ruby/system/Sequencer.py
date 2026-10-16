@@ -149,6 +149,10 @@ class TCCSequencer(RubySequencer):
     tcc_write_buffer_bytes = Param.Unsigned(
         8192, "private speculative write-buffer capacity"
     )
+    tcc_write_set_lines = Param.Unsigned(
+        128,
+        "distinct write-set lines before serialized overflow fallback",
+    )
     tcc_read_set_lines = Param.Unsigned(
         192, "hardware read-set line capacity"
     )

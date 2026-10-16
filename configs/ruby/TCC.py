@@ -16,6 +16,13 @@ class L1Cache(RubyCache):
 
 def define_options(parser):
     parser.add_argument("--tcc-write-buffer-bytes", type=int, default=8192)
+    parser.add_argument(
+        "--tcc-write-set-lines", type=int, default=128,
+        help=(
+            "maximum distinct cache lines before serialized overflow "
+            "fallback; non-overflow WCL analysis uses this as Wmax"
+        ),
+    )
     parser.add_argument("--tcc-read-set-lines", type=int, default=192)
     parser.add_argument("--tcc-commit-overhead-cycles", type=int, default=4)
     parser.add_argument("--tcc-commit-bytes-per-cycle", type=int, default=16)
@@ -152,6 +159,7 @@ def create_system(
             icache=l1i_cache,
             dcache=l1d_cache,
             tcc_write_buffer_bytes=options.tcc_write_buffer_bytes,
+            tcc_write_set_lines=options.tcc_write_set_lines,
             tcc_read_set_lines=options.tcc_read_set_lines,
             tcc_continuous_transactions=options.tcc_continuous_transactions,
             tcc_conflict_backoff_base_cycles=(

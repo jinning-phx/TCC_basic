@@ -36,6 +36,7 @@ TCCSequencer::TCCSequencer(const Params &p)
     : Sequencer(p),
       m_icache(p.icache), m_dcache(p.dcache),
       m_write_buffer_capacity(p.tcc_write_buffer_bytes),
+      m_write_set_capacity(p.tcc_write_set_lines),
       m_read_set_capacity(p.tcc_read_set_lines),
       m_continuous_transactions(p.tcc_continuous_transactions),
       m_conflict_backoff_base_cycles(p.tcc_conflict_backoff_base_cycles),
@@ -68,6 +69,8 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tm_max_read_set_lines, "maximum live TCC read-set size"),
       ADD_STAT(m_tm_max_write_buffer_bytes,
                "maximum live private write-buffer size"),
+      ADD_STAT(m_tm_max_write_set_lines,
+               "maximum live TCC write-set size in cache lines"),
       ADD_STAT(m_tm_commit_wait_cycles, "cycles waiting to commit"),
       ADD_STAT(m_tm_max_commit_wait_cycles,
                "maximum cycles one transaction waited to commit"),
@@ -122,7 +125,14 @@ TCCSequencer::TCCSequencer(const Params &p)
                "publish phases whose two acknowledgement paths tied"),
       ADD_STAT(m_tcc_observed_commits, "remote commit lines observed"),
       ADD_STAT(m_tcc_read_overflows, "read-set capacity overflows"),
-      ADD_STAT(m_tcc_write_overflows, "write-buffer capacity overflows"),
+      ADD_STAT(m_tcc_write_overflows,
+               "write-byte or write-line capacity overflows"),
+      ADD_STAT(m_tcc_write_byte_overflows,
+               "private write-buffer byte-capacity overflows"),
+      ADD_STAT(m_tcc_write_line_overflows,
+               "distinct write-set line-capacity overflows"),
+      ADD_STAT(m_tcc_oversize_commit_packets,
+               "commits exceeding the configured non-overflow line bound"),
       ADD_STAT(m_tcc_overflow_serialized_transactions,
                "transactions serialized after capacity overflow"),
       ADD_STAT(m_tcc_order_waits, "ordered-transaction commit waits"),
@@ -325,7 +335,8 @@ TCCSequencer::TCCSequencer(const Params &p)
                "length proxy")
 {
     fatal_if(!m_icache || !m_dcache, "TCC requires separate I/D cache refs");
-    fatal_if(!m_write_buffer_capacity || !m_read_set_capacity,
+    fatal_if(!m_write_buffer_capacity || !m_write_set_capacity ||
+                 !m_read_set_capacity,
              "TCC capacities must be non-zero");
     fatal_if(m_conflict_aware_commit_deferral &&
               !m_conflict_aware_commit_max_cycles,
@@ -412,9 +423,9 @@ TCCSequencer::readWouldOverflow(Addr address) const
 }
 
 bool
-TCCSequencer::writeWouldOverflow(PacketPtr pkt) const
+TCCSequencer::writeBytesWouldOverflow(PacketPtr pkt) const
 {
-    if (m_write_overflowed)
+    if (m_write_byte_overflowed)
         return false;
     size_t new_bytes = 0;
     for (unsigned i = 0; i < pkt->getSize(); ++i) {
@@ -422,6 +433,20 @@ TCCSequencer::writeWouldOverflow(PacketPtr pkt) const
             ++new_bytes;
     }
     return m_write_buffer.size() + new_bytes > m_write_buffer_capacity;
+}
+
+bool
+TCCSequencer::writeLinesWouldOverflow(PacketPtr pkt) const
+{
+    if (m_write_line_overflowed)
+        return false;
+    std::set<Addr> new_lines;
+    for (unsigned i = 0; i < pkt->getSize(); ++i) {
+        const Addr line = lineAddress(pkt->getAddr() + i);
+        if (!m_write_lines.count(line))
+            new_lines.insert(line);
+    }
+    return m_write_lines.size() + new_lines.size() > m_write_set_capacity;
 }
 
 bool
@@ -518,6 +543,8 @@ TCCSequencer::bufferStore(PacketPtr pkt)
     m_tm_write_bytes += pkt->getSize();
     if (m_write_buffer.size() > m_tm_max_write_buffer_bytes.value())
         m_tm_max_write_buffer_bytes = m_write_buffer.size();
+    if (m_write_lines.size() > m_tm_max_write_set_lines.value())
+        m_tm_max_write_set_lines = m_write_lines.size();
 }
 
 void
@@ -643,7 +670,11 @@ TCCSequencer::makeRequest(PacketPtr pkt)
              pkt->req->isSwap());
 
     const bool read_overflow = pkt->isRead() && readWouldOverflow(pkt->getAddr());
-    const bool write_overflow = pkt->isWrite() && writeWouldOverflow(pkt);
+    const bool write_byte_overflow =
+        pkt->isWrite() && writeBytesWouldOverflow(pkt);
+    const bool write_line_overflow =
+        pkt->isWrite() && writeLinesWouldOverflow(pkt);
+    const bool write_overflow = write_byte_overflow || write_line_overflow;
     if (read_overflow || write_overflow) {
         if (!acquireForOverflow()) {
             m_overflow_waiting = true;
@@ -655,8 +686,18 @@ TCCSequencer::makeRequest(PacketPtr pkt)
             ++m_tcc_read_overflows;
         }
         if (write_overflow) {
+            const bool first_write_overflow = !m_write_overflowed;
             m_write_overflowed = true;
-            ++m_tcc_write_overflows;
+            if (first_write_overflow)
+                ++m_tcc_write_overflows;
+            if (write_byte_overflow) {
+                m_write_byte_overflowed = true;
+                ++m_tcc_write_byte_overflows;
+            }
+            if (write_line_overflow) {
+                m_write_line_overflowed = true;
+                ++m_tcc_write_line_overflows;
+            }
         }
     }
 
@@ -762,6 +803,8 @@ TCCSequencer::tmBegin()
     m_overflow_waiting = false;
     m_read_overflowed = false;
     m_write_overflowed = false;
+    m_write_byte_overflowed = false;
+    m_write_line_overflowed = false;
     m_ordered = false;
     m_commit_data_sent = false;
     m_commit_data_source_retry_scheduled = false;
@@ -1199,6 +1242,11 @@ TCCSequencer::validateTransactionState(const char *where) const
              "disagree for context %u", where, m_version);
 
     if (m_tm_active) {
+        fatal_if(!m_write_overflowed &&
+                     m_write_lines.size() > m_write_set_capacity,
+                 "TCC invariant failure at %s: non-overflow write set "
+                 "exceeds configured line capacity for context %u",
+                 where, m_version);
         fatal_if(m_last_terminal_serial == m_transaction_serial,
                  "TCC invariant failure at %s: terminal transaction remains "
                  "active on context %u", where, m_version);
@@ -1285,6 +1333,8 @@ TCCSequencer::clearTransaction()
     m_overflow_waiting = false;
     m_read_overflowed = false;
     m_write_overflowed = false;
+    m_write_byte_overflowed = false;
+    m_write_line_overflowed = false;
     m_ordered = false;
     m_commit_data_sent = false;
     m_commit_data_source_retry_scheduled = false;
@@ -2071,6 +2121,8 @@ TCCSequencer::tmCommit()
     ++m_tcc_commit_packets;
     m_tcc_commit_packet_lines += m_write_lines.size();
     m_tcc_commit_packet_bytes += packet_bytes;
+    if (m_write_lines.size() > m_write_set_capacity)
+        ++m_tcc_oversize_commit_packets;
     m_ruby_system->tccReleaseCommit(m_version, true);
     finishCommitWait();
     clearTransaction();

@@ -100,7 +100,8 @@ class TCCSequencer : public Sequencer
 
     Addr lineAddress(Addr address) const;
     bool readWouldOverflow(Addr address) const;
-    bool writeWouldOverflow(PacketPtr pkt) const;
+    bool writeBytesWouldOverflow(PacketPtr pkt) const;
+    bool writeLinesWouldOverflow(PacketPtr pkt) const;
     bool acquireForOverflow();
     bool tryAcquireCommitToken();
     void rememberReadVersion(Addr address);
@@ -140,6 +141,7 @@ class TCCSequencer : public Sequencer
     CacheMemory *m_icache;
     CacheMemory *m_dcache;
     const unsigned m_write_buffer_capacity;
+    const unsigned m_write_set_capacity;
     const unsigned m_read_set_capacity;
     const bool m_continuous_transactions;
     const unsigned m_conflict_backoff_base_cycles;
@@ -177,6 +179,8 @@ class TCCSequencer : public Sequencer
     bool m_overflow_waiting = false;
     bool m_read_overflowed = false;
     bool m_write_overflowed = false;
+    bool m_write_byte_overflowed = false;
+    bool m_write_line_overflowed = false;
     bool m_ordered = false;
     bool m_commit_data_sent = false;
     bool m_commit_data_source_retry_scheduled = false;
@@ -247,6 +251,7 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tm_write_bytes;
     statistics::Scalar m_tm_max_read_set_lines;
     statistics::Scalar m_tm_max_write_buffer_bytes;
+    statistics::Scalar m_tm_max_write_set_lines;
     statistics::Scalar m_tm_commit_wait_cycles;
     statistics::Scalar m_tm_max_commit_wait_cycles;
     statistics::Scalar m_tm_commit_wait_transactions;
@@ -279,6 +284,9 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_observed_commits;
     statistics::Scalar m_tcc_read_overflows;
     statistics::Scalar m_tcc_write_overflows;
+    statistics::Scalar m_tcc_write_byte_overflows;
+    statistics::Scalar m_tcc_write_line_overflows;
+    statistics::Scalar m_tcc_oversize_commit_packets;
     statistics::Scalar m_tcc_overflow_serialized_transactions;
     statistics::Scalar m_tcc_order_waits;
     statistics::Scalar m_tcc_timestamp_order_waits;

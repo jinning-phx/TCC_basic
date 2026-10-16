@@ -13,7 +13,7 @@ M5LIB=${GEM5_ROOT}/util/m5/build/x86/out/libm5.a
 GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
 
 mkdir -p "${RESULT_ROOT}"
-printf 'test\trepetition\tcores\texit\tpass\tsim_ticks\tcommits\taborts\trestarts\n' > "${RESULT_ROOT}/summary.tsv"
+printf 'test\trepetition\tcores\texit\tpass\tsim_ticks\tcommits\taborts\trestarts\twrite_overflows\twrite_byte_overflows\twrite_line_overflows\tmax_write_lines\toversize_commits\n' > "${RESULT_ROOT}/summary.tsv"
 
 extra_args=()
 if [[ "${STRICT_COMMIT_BOUNDARY}" == 1 ]]; then
@@ -42,7 +42,7 @@ build tcc_atomic_snapshot_v25 tcc_atomic_snapshot.c
 build tcc_cross_dirty_line_v25 tcc_cross_dirty_line.c
 build tcc_compat_partial_write_v25 tcc_compat_partial_write.c
 build tcc_repeat_read_conflict_v25 tcc_repeat_read_conflict.c
-for lines in 127 128 129; do
+for lines in 126 127 128 129; do
     build "tcc_capacity_write_${lines}_v25" tcc_capacity_sweep.c \
         -DWORKING_LINES="${lines}" -DTRANSACTIONS=4 -DACCESS_MODE=1
 done
@@ -68,9 +68,17 @@ run_one()
     commits=$(awk '$1 ~ /m_tm_commits$/ {x += $2} END {print x + 0}' "${out}/stats.txt" 2>/dev/null)
     aborts=$(awk '$1 ~ /m_tm_aborts$/ {x += $2} END {print x + 0}' "${out}/stats.txt" 2>/dev/null)
     restarts=$(awk '$1 ~ /m_tm_restart_requests$/ {x += $2} END {print x + 0}' "${out}/stats.txt" 2>/dev/null)
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    write_overflows=$(awk '$1 ~ /m_tcc_write_overflows$/ {x += $2} END {print x + 0}' "${out}/stats.txt" 2>/dev/null)
+    write_byte_overflows=$(awk '$1 ~ /m_tcc_write_byte_overflows$/ {x += $2} END {print x + 0}' "${out}/stats.txt" 2>/dev/null)
+    write_line_overflows=$(awk '$1 ~ /m_tcc_write_line_overflows$/ {x += $2} END {print x + 0}' "${out}/stats.txt" 2>/dev/null)
+    max_write_lines=$(awk '$1 ~ /m_tm_max_write_set_lines$/ && $2 > x {x = $2} END {print x + 0}' "${out}/stats.txt" 2>/dev/null)
+    oversize_commits=$(awk '$1 ~ /m_tcc_oversize_commit_packets$/ {x += $2} END {print x + 0}' "${out}/stats.txt" 2>/dev/null)
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "${name}" "${repetition}" "${cores}" "${status}" "${pass}" \
-        "${ticks}" "${commits}" "${aborts}" "${restarts}" >> "${RESULT_ROOT}/summary.tsv"
+        "${ticks}" "${commits}" "${aborts}" "${restarts}" \
+        "${write_overflows}" "${write_byte_overflows}" \
+        "${write_line_overflows}" "${max_write_lines}" \
+        "${oversize_commits}" >> "${RESULT_ROOT}/summary.tsv"
 }
 
 for repetition in $(seq 1 "${REPETITIONS}"); do
@@ -87,6 +95,7 @@ for repetition in $(seq 1 "${REPETITIONS}"); do
     run_one cross_dirty_line "${repetition}" 2 tcc_cross_dirty_line_v25
     run_one compat_partial_write "${repetition}" 2 tcc_compat_partial_write_v25
     run_one repeat_read_conflict "${repetition}" 2 tcc_repeat_read_conflict_v25
+    run_one capacity_write_126 "${repetition}" 1 tcc_capacity_write_126_v25
     run_one capacity_write_127 "${repetition}" 1 tcc_capacity_write_127_v25
     run_one capacity_write_128 "${repetition}" 1 tcc_capacity_write_128_v25
     run_one capacity_write_129 "${repetition}" 1 tcc_capacity_write_129_v25
@@ -95,3 +104,11 @@ done
 cat "${RESULT_ROOT}/summary.tsv"
 awk -F '\t' 'NR > 1 && ($4 != 0 || $5 != 1) {failed = 1} END {exit failed}' \
     "${RESULT_ROOT}/summary.tsv"
+awk -F '\t' '
+    # The pseudo-instruction call path contributes one live stack line.
+    $1 == "capacity_write_126" && ($12 != 0 || $13 != 127 || $14 != 0) {failed = 1}
+    $1 == "capacity_write_127" && ($12 != 0 || $13 != 128 || $14 != 0) {failed = 1}
+    $1 == "capacity_write_128" && ($12 == 0 || $13 != 129 || $14 == 0) {failed = 1}
+    $1 == "capacity_write_129" && ($12 == 0 || $13 != 130 || $14 == 0) {failed = 1}
+    END {exit failed}
+' "${RESULT_ROOT}/summary.tsv"
