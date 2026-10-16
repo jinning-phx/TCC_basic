@@ -12,6 +12,7 @@ from model_check_tcc_phases import (
     Tx,
     check,
     check_invariants,
+    classify_publish_tail,
     fifo_cycle_can_grant,
     fifo_enqueue_cycle,
     fifo_release_to_grant_cycles,
@@ -81,6 +82,15 @@ class PhaseModelTest(unittest.TestCase):
     def test_fifo_service_gap_rejects_grant_before_release(self):
         with self.assertRaises(ModelError):
             fifo_release_to_grant_cycles(20, 19, True)
+
+    def test_publish_tail_classifies_both_paths_and_ties(self):
+        self.assertEqual(classify_publish_tail(11, 7), "install")
+        self.assertEqual(classify_publish_tail(7, 11), "l1")
+        self.assertEqual(classify_publish_tail(11, 11), "tied")
+
+    def test_publish_tail_rejects_negative_completion(self):
+        with self.assertRaises(ModelError):
+            classify_publish_tail(-1, 0)
 
 
 if __name__ == "__main__":

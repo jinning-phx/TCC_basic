@@ -44,7 +44,7 @@ if [[ -n $GEM5_PYTHON_LIB ]]; then
 fi
 
 mkdir -p "$OUT_ROOT" "$INPUT_ROOT"
-printf 'benchmark\tmode\tcores\tvalidation\toracle\tsimulator_status\tsimTicks\tcommits\taborts\tabort_rate\tcommit_wait_cycles\tcommit_wait_transactions\tavg_commit_wait_cycles\tp95_commit_wait_upper\tp99_commit_wait_upper\tmax_commit_wait_cycles\tcommit_data_wait_cycles\tmax_commit_data_wait_cycles\tcommit_publish_wait_cycles\tmax_commit_publish_wait_cycles\tcommit_release_wait_cycles\tmax_commit_release_wait_cycles\tnetwork_waits\ttimestamp_order_waits\ttimestamp_wait_cycles\ttimestamp_wait_transactions\ttimestamp_max_wait_cycles\ttoken_blocker_observations\ttoken_blocker_switches\tunknown_token_blocker_observations\ttoken_blocker_wait_cycles\tmax_token_blocker_wait_cycles\tconflict_recovery_samples\tconflict_recovery_max_cycles\tfifo_enqueues\tfifo_grants\tfifo_cancellations\tfifo_same_tick_reorders\tfifo_requests_ahead\tfifo_max_requests_ahead\tfifo_queue_wait_cycles\tfifo_max_queue_wait_cycles\ttoken_hold_cycles\ttoken_hold_transactions\tavg_token_hold_cycles\tmax_token_hold_cycles\tfifo_release_to_grant_cycles\tfifo_release_to_grant_samples\tfifo_max_release_to_grant_cycles\n' > "$OUT_ROOT/summary.tsv"
+printf 'benchmark\tmode\tcores\tvalidation\toracle\tsimulator_status\tsimTicks\tcommits\taborts\tabort_rate\tcommit_wait_cycles\tcommit_wait_transactions\tavg_commit_wait_cycles\tp95_commit_wait_upper\tp99_commit_wait_upper\tmax_commit_wait_cycles\tcommit_data_wait_cycles\tmax_commit_data_wait_cycles\tcommit_publish_wait_cycles\tmax_commit_publish_wait_cycles\tcommit_release_wait_cycles\tmax_commit_release_wait_cycles\tnetwork_waits\ttimestamp_order_waits\ttimestamp_wait_cycles\ttimestamp_wait_transactions\ttimestamp_max_wait_cycles\ttoken_blocker_observations\ttoken_blocker_switches\tunknown_token_blocker_observations\ttoken_blocker_wait_cycles\tmax_token_blocker_wait_cycles\tconflict_recovery_samples\tconflict_recovery_max_cycles\tfifo_enqueues\tfifo_grants\tfifo_cancellations\tfifo_same_tick_reorders\tfifo_requests_ahead\tfifo_max_requests_ahead\tfifo_queue_wait_cycles\tfifo_max_queue_wait_cycles\ttoken_hold_cycles\ttoken_hold_transactions\tavg_token_hold_cycles\tmax_token_hold_cycles\tfifo_release_to_grant_cycles\tfifo_release_to_grant_samples\tfifo_max_release_to_grant_cycles\tcommit_install_wait_cycles\tcommit_install_wait_transactions\tmax_commit_install_wait_cycles\tcommit_l1_publish_wait_cycles\tcommit_l1_publish_wait_transactions\tmax_commit_l1_publish_wait_cycles\tmax_commit_install_acks_per_transaction\tmax_commit_publish_acks_per_transaction\tpublish_install_tail_transactions\tpublish_l1_tail_transactions\tpublish_tied_tail_transactions\n' > "$OUT_ROOT/summary.tsv"
 
 prepare_kmeans_input() {
   local dst="$INPUT_ROOT/kmeans"
@@ -257,6 +257,17 @@ for app in $BENCHMARKS; do
       fifo_release_to_grant=$(sum_stat "$stats" m_tcc_fifo_release_to_grant_cycles)
       fifo_release_to_grant_samples=$(sum_stat "$stats" m_tcc_fifo_release_to_grant_samples)
       fifo_max_release_to_grant=$(max_stat "$stats" m_tcc_fifo_max_release_to_grant_cycles)
+      commit_install_wait=$(sum_stat "$stats" m_tcc_commit_install_wait_cycles)
+      commit_install_wait_transactions=$(sum_stat "$stats" m_tcc_commit_install_wait_transactions)
+      max_commit_install_wait=$(max_stat "$stats" m_tcc_max_commit_install_wait_cycles)
+      commit_l1_publish_wait=$(sum_stat "$stats" m_tcc_commit_l1_publish_wait_cycles)
+      commit_l1_publish_wait_transactions=$(sum_stat "$stats" m_tcc_commit_l1_publish_wait_transactions)
+      max_commit_l1_publish_wait=$(max_stat "$stats" m_tcc_max_commit_l1_publish_wait_cycles)
+      max_commit_install_acks=$(max_stat "$stats" m_tcc_max_commit_install_acks_per_transaction)
+      max_commit_publish_acks=$(max_stat "$stats" m_tcc_max_commit_publish_acks_per_transaction)
+      publish_install_tail=$(sum_stat "$stats" m_tcc_publish_install_tail_transactions)
+      publish_l1_tail=$(sum_stat "$stats" m_tcc_publish_l1_tail_transactions)
+      publish_tied_tail=$(sum_stat "$stats" m_tcc_publish_tied_tail_transactions)
       abort_rate=$(awk -v a="$aborts" -v c="$commits" 'BEGIN {if(a+c==0) printf "0.000000"; else printf "%.6f", a/(a+c)}')
     else
       sim_ticks=NA commits=NA aborts=NA abort_rate=NA commit_wait=NA
@@ -274,8 +285,13 @@ for app in $BENCHMARKS; do
       token_hold_transactions=NA avg_token_hold=NA max_token_hold=NA
       fifo_release_to_grant=NA fifo_release_to_grant_samples=NA
       fifo_max_release_to_grant=NA
+      commit_install_wait=NA commit_install_wait_transactions=NA
+      max_commit_install_wait=NA commit_l1_publish_wait=NA
+      commit_l1_publish_wait_transactions=NA max_commit_l1_publish_wait=NA
+      max_commit_install_acks=NA max_commit_publish_acks=NA
+      publish_install_tail=NA publish_l1_tail=NA publish_tied_tail=NA
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
       "$app" "$MODE" "$cores" "$validation" "$oracle" "$simulator_status" "$sim_ticks" \
       "$commits" "$aborts" "$abort_rate" "$commit_wait" "$commit_wait_transactions" \
       "$avg_commit_wait" "$p95_commit_wait" "$p99_commit_wait" "$max_wait" \
@@ -290,6 +306,11 @@ for app in $BENCHMARKS; do
       "$fifo_max_queue_wait" "$token_hold" "$token_hold_transactions" \
       "$avg_token_hold" "$max_token_hold" "$fifo_release_to_grant" \
       "$fifo_release_to_grant_samples" "$fifo_max_release_to_grant" \
+      "$commit_install_wait" "$commit_install_wait_transactions" \
+      "$max_commit_install_wait" "$commit_l1_publish_wait" \
+      "$commit_l1_publish_wait_transactions" "$max_commit_l1_publish_wait" \
+      "$max_commit_install_acks" "$max_commit_publish_acks" \
+      "$publish_install_tail" "$publish_l1_tail" "$publish_tied_tail" \
       >> "$OUT_ROOT/summary.tsv"
   done
 done

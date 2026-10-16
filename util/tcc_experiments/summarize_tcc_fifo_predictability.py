@@ -24,6 +24,19 @@ STAT_SUFFIXES = {
     "service_gap": "m_tcc_fifo_release_to_grant_cycles",
     "service_gap_samples": "m_tcc_fifo_release_to_grant_samples",
     "max_service_gap": "m_tcc_fifo_max_release_to_grant_cycles",
+    "combined_publish_wait": "m_tcc_commit_publish_wait_cycles",
+    "max_combined_publish_wait": "m_tcc_max_commit_publish_wait_cycles",
+    "install_wait": "m_tcc_commit_install_wait_cycles",
+    "install_wait_samples": "m_tcc_commit_install_wait_transactions",
+    "max_install_wait": "m_tcc_max_commit_install_wait_cycles",
+    "l1_publish_wait": "m_tcc_commit_l1_publish_wait_cycles",
+    "l1_publish_wait_samples": "m_tcc_commit_l1_publish_wait_transactions",
+    "max_l1_publish_wait": "m_tcc_max_commit_l1_publish_wait_cycles",
+    "max_install_acks": "m_tcc_max_commit_install_acks_per_transaction",
+    "max_publish_acks": "m_tcc_max_commit_publish_acks_per_transaction",
+    "install_tail": "m_tcc_publish_install_tail_transactions",
+    "l1_tail": "m_tcc_publish_l1_tail_transactions",
+    "tied_tail": "m_tcc_publish_tied_tail_transactions",
     "token_hold": "m_tcc_token_hold_cycles",
     "token_samples": "m_tcc_token_hold_transactions",
     "max_token_hold": "m_tcc_max_token_hold_cycles",
@@ -34,6 +47,11 @@ MAXIMUM_STATS = {
     "max_requests_ahead",
     "max_fifo_wait",
     "max_service_gap",
+    "max_combined_publish_wait",
+    "max_install_wait",
+    "max_l1_publish_wait",
+    "max_install_acks",
+    "max_publish_acks",
     "max_token_hold",
 }
 
@@ -68,6 +86,24 @@ FIELDS = [
     "release_to_grant_samples",
     "avg_release_to_grant_cycles",
     "max_release_to_grant_cycles_p",
+    "combined_publish_wait_cycles",
+    "max_combined_publish_wait_cycles",
+    "install_wait_cycles",
+    "install_wait_samples",
+    "avg_install_wait_cycles",
+    "max_install_wait_cycles",
+    "l1_publish_wait_cycles",
+    "l1_publish_wait_samples",
+    "avg_l1_publish_wait_cycles",
+    "max_l1_publish_wait_cycles",
+    "max_install_acks_per_transaction",
+    "max_publish_acks_per_transaction",
+    "install_tail_transactions",
+    "l1_tail_transactions",
+    "tied_tail_transactions",
+    "publish_tail_conservation_pass",
+    "publish_total_envelope_pass",
+    "publish_max_decomposition_pass",
     "token_hold_cycles",
     "token_hold_samples",
     "avg_token_hold_cycles",
@@ -207,6 +243,43 @@ def summarize(root):
                 values["service_gap"], values["service_gap_samples"]
             ),
             "max_release_to_grant_cycles_p": values["max_service_gap"],
+            "combined_publish_wait_cycles": values["combined_publish_wait"],
+            "max_combined_publish_wait_cycles":
+                values["max_combined_publish_wait"],
+            "install_wait_cycles": values["install_wait"],
+            "install_wait_samples": values["install_wait_samples"],
+            "avg_install_wait_cycles": ratio(
+                values["install_wait"], values["install_wait_samples"]
+            ),
+            "max_install_wait_cycles": values["max_install_wait"],
+            "l1_publish_wait_cycles": values["l1_publish_wait"],
+            "l1_publish_wait_samples": values["l1_publish_wait_samples"],
+            "avg_l1_publish_wait_cycles": ratio(
+                values["l1_publish_wait"],
+                values["l1_publish_wait_samples"],
+            ),
+            "max_l1_publish_wait_cycles": values["max_l1_publish_wait"],
+            "max_install_acks_per_transaction": values["max_install_acks"],
+            "max_publish_acks_per_transaction": values["max_publish_acks"],
+            "install_tail_transactions": values["install_tail"],
+            "l1_tail_transactions": values["l1_tail"],
+            "tied_tail_transactions": values["tied_tail"],
+            "publish_tail_conservation_pass": int(
+                values["install_wait_samples"] ==
+                    values["l1_publish_wait_samples"] ==
+                    values["install_tail"] + values["l1_tail"] +
+                    values["tied_tail"]
+            ),
+            "publish_total_envelope_pass": int(
+                max(values["install_wait"], values["l1_publish_wait"])
+                    <= values["combined_publish_wait"]
+                    <= values["install_wait"] + values["l1_publish_wait"]
+            ),
+            "publish_max_decomposition_pass": int(
+                max(values["max_install_wait"],
+                    values["max_l1_publish_wait"]) ==
+                    values["max_combined_publish_wait"]
+            ),
             "token_hold_cycles": token_hold,
             "token_hold_samples": values["token_samples"],
             "avg_token_hold_cycles": ratio(
@@ -273,6 +346,9 @@ def main():
             or not row["decomposition_pass"]
             or not row["measured_bound_pass"]
             or row["release_to_grant_samples"] == 0
+            or not row["publish_tail_conservation_pass"]
+            or not row["publish_total_envelope_pass"]
+            or not row["publish_max_decomposition_pass"]
             or not row["observed_a_analytic_bound_pass"]
             or not row["n_core_analytic_bound_pass"]
         ):

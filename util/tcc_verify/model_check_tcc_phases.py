@@ -125,6 +125,17 @@ def fifo_release_to_grant_cycles(release_cycle, grant_cycle, backlogged):
     return grant_cycle - release_cycle
 
 
+def classify_publish_tail(install_completion, l1_completion):
+    """Identify which concurrent acknowledgement path ends publish."""
+    if install_completion < 0 or l1_completion < 0:
+        raise ModelError("publish completion cycles must be non-negative")
+    if install_completion > l1_completion:
+        return "install"
+    if l1_completion > install_completion:
+        return "l1"
+    return "tied"
+
+
 def timestamp_can_commit(state, core):
     requester = state.txs[core]
     for other_core, other in enumerate(state.txs):

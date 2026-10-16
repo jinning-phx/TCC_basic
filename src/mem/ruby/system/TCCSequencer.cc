@@ -98,6 +98,28 @@ TCCSequencer::TCCSequencer(const Params &p)
                "cycles waiting for install and L1 publication"),
       ADD_STAT(m_tcc_commit_release_wait_cycles,
                "cycles waiting for atomic line release"),
+      ADD_STAT(m_tcc_commit_install_wait_cycles,
+               "cycles until all directory install acknowledgements arrive"),
+      ADD_STAT(m_tcc_commit_install_wait_transactions,
+               "publish phases with directory install acknowledgements"),
+      ADD_STAT(m_tcc_max_commit_install_wait_cycles,
+               "maximum directory install acknowledgement tail in cycles"),
+      ADD_STAT(m_tcc_commit_l1_publish_wait_cycles,
+               "cycles until all multicast L1 publish acknowledgements arrive"),
+      ADD_STAT(m_tcc_commit_l1_publish_wait_transactions,
+               "publish phases measured for multicast L1 acknowledgements"),
+      ADD_STAT(m_tcc_max_commit_l1_publish_wait_cycles,
+               "maximum multicast L1 acknowledgement tail in cycles"),
+      ADD_STAT(m_tcc_max_commit_install_acks_per_transaction,
+               "maximum directory install acknowledgements in one publish"),
+      ADD_STAT(m_tcc_max_commit_publish_acks_per_transaction,
+               "maximum multicast L1 acknowledgements in one publish"),
+      ADD_STAT(m_tcc_publish_install_tail_transactions,
+               "publish phases whose directory install path completed last"),
+      ADD_STAT(m_tcc_publish_l1_tail_transactions,
+               "publish phases whose multicast L1 path completed last"),
+      ADD_STAT(m_tcc_publish_tied_tail_transactions,
+               "publish phases whose two acknowledgement paths tied"),
       ADD_STAT(m_tcc_observed_commits, "remote commit lines observed"),
       ADD_STAT(m_tcc_read_overflows, "read-set capacity overflows"),
       ADD_STAT(m_tcc_write_overflows, "write-buffer capacity overflows"),
@@ -746,6 +768,8 @@ TCCSequencer::tmBegin()
     m_commit_data_source_retry_serial = 0;
     m_commit_publish_sent = false;
     m_commit_release_sent = false;
+    m_commit_install_wait_active = false;
+    m_commit_l1_publish_wait_active = false;
     m_commit_data_acks_pending = 0;
     m_commit_install_acks_pending = 0;
     m_commit_publish_acks_pending = 0;
@@ -754,6 +778,8 @@ TCCSequencer::tmBegin()
     m_commit_data_wait_start_tick = 0;
     m_commit_publish_wait_start_tick = 0;
     m_commit_release_wait_start_tick = 0;
+    m_commit_install_completion_tick = 0;
+    m_commit_l1_publish_completion_tick = 0;
     m_execution_phase_active = true;
     m_token_wait_active = false;
     m_token_hold_active = false;
@@ -1191,6 +1217,14 @@ TCCSequencer::validateTransactionState(const char *where) const
         fatal_if(m_commit_release_sent && !m_commit_publish_sent,
                  "TCC invariant failure at %s: release preceded publish",
                  where);
+        fatal_if(m_commit_install_wait_active !=
+                     (m_commit_install_acks_pending != 0),
+                 "TCC invariant failure at %s: install timer/ACK state "
+                 "disagree for context %u", where, m_version);
+        fatal_if(m_commit_l1_publish_wait_active !=
+                     (m_commit_publish_acks_pending != 0),
+                 "TCC invariant failure at %s: L1 publish timer/ACK state "
+                 "disagree for context %u", where, m_version);
         return;
     }
 
@@ -1200,6 +1234,8 @@ TCCSequencer::validateTransactionState(const char *where) const
              m_commit_publish_sent || m_commit_release_sent ||
              m_commit_data_acks_pending || m_commit_install_acks_pending ||
              m_commit_publish_acks_pending || m_commit_release_acks_pending ||
+             m_commit_install_wait_active ||
+             m_commit_l1_publish_wait_active ||
              m_fifo_queue_active || m_token_hold_active ||
              !m_read_versions.empty() || !m_write_buffer.empty() ||
              !m_write_lines.empty(),
@@ -1255,6 +1291,8 @@ TCCSequencer::clearTransaction()
     m_commit_data_source_retry_serial = 0;
     m_commit_publish_sent = false;
     m_commit_release_sent = false;
+    m_commit_install_wait_active = false;
+    m_commit_l1_publish_wait_active = false;
     m_commit_data_acks_pending = 0;
     m_commit_install_acks_pending = 0;
     m_commit_publish_acks_pending = 0;
@@ -1263,6 +1301,8 @@ TCCSequencer::clearTransaction()
     m_commit_data_wait_start_tick = 0;
     m_commit_publish_wait_start_tick = 0;
     m_commit_release_wait_start_tick = 0;
+    m_commit_install_completion_tick = 0;
+    m_commit_l1_publish_completion_tick = 0;
     m_token_wait_start_tick = 0;
     m_token_hold_start_tick = 0;
     m_packet_wait_start_tick = 0;
@@ -1579,6 +1619,67 @@ TCCSequencer::injectCommitRelease(Addr line, uint64_t order)
 }
 
 void
+TCCSequencer::finishCommitInstallWait()
+{
+    fatal_if(!m_commit_install_wait_active ||
+                 m_commit_install_acks_pending,
+             "Invalid TCC install-wait completion on context %u", m_version);
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_commit_publish_wait_start_tick));
+    m_tcc_commit_install_wait_cycles += cycles;
+    if (cycles > m_tcc_max_commit_install_wait_cycles.value())
+        m_tcc_max_commit_install_wait_cycles = cycles;
+    ++m_tcc_commit_install_wait_transactions;
+    m_commit_install_completion_tick = curTick();
+    m_commit_install_wait_active = false;
+}
+
+void
+TCCSequencer::finishCommitL1PublishWait()
+{
+    fatal_if(!m_commit_l1_publish_wait_active ||
+                 m_commit_publish_acks_pending,
+             "Invalid TCC L1-publish completion on context %u",
+             m_version);
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_commit_publish_wait_start_tick));
+    m_tcc_commit_l1_publish_wait_cycles += cycles;
+    if (cycles > m_tcc_max_commit_l1_publish_wait_cycles.value())
+        m_tcc_max_commit_l1_publish_wait_cycles = cycles;
+    ++m_tcc_commit_l1_publish_wait_transactions;
+    m_commit_l1_publish_completion_tick = curTick();
+    m_commit_l1_publish_wait_active = false;
+}
+
+void
+TCCSequencer::finishCommitPublishPhase()
+{
+    if (m_commit_install_acks_pending || m_commit_publish_acks_pending)
+        return;
+    fatal_if(m_commit_install_wait_active ||
+                 m_commit_l1_publish_wait_active,
+             "TCC publish phase completed with an active sub-path timer on "
+             "context %u", m_version);
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_commit_publish_wait_start_tick));
+    m_tcc_commit_publish_wait_cycles += cycles;
+    if (cycles > m_tcc_max_commit_publish_wait_cycles.value())
+        m_tcc_max_commit_publish_wait_cycles = cycles;
+    m_tcc_commit_publish_wait_distribution.sample(cycles);
+    if (m_commit_install_completion_tick >
+        m_commit_l1_publish_completion_tick) {
+        ++m_tcc_publish_install_tail_transactions;
+    } else if (m_commit_l1_publish_completion_tick >
+               m_commit_install_completion_tick) {
+        ++m_tcc_publish_l1_tail_transactions;
+    } else {
+        ++m_tcc_publish_tied_tail_transactions;
+    }
+    m_commit_publish_wait_start_tick = 0;
+    tccNotifyCommitReady();
+}
+
+void
 TCCSequencer::tccObserveCommitDataAck(Addr line, uint64_t order)
 {
     fatal_if(!m_tm_active || !m_commit_token_acquired ||
@@ -1621,15 +1722,9 @@ TCCSequencer::tccObserveCommitInstallAck(Addr line, uint64_t order)
             static_cast<unsigned long long>(line));
     --m_commit_install_acks_pending;
     ++m_tcc_commit_install_acks;
-    if (!m_commit_install_acks_pending && !m_commit_publish_acks_pending) {
-        const uint64_t cycles = static_cast<uint64_t>(
-            ticksToCycles(curTick() - m_commit_publish_wait_start_tick));
-        m_tcc_commit_publish_wait_cycles += cycles;
-        if (cycles > m_tcc_max_commit_publish_wait_cycles.value())
-            m_tcc_max_commit_publish_wait_cycles = cycles;
-        m_tcc_commit_publish_wait_distribution.sample(cycles);
-        m_commit_publish_wait_start_tick = 0;
-        tccNotifyCommitReady();
+    if (!m_commit_install_acks_pending) {
+        finishCommitInstallWait();
+        finishCommitPublishPhase();
     }
 }
 
@@ -1648,15 +1743,9 @@ TCCSequencer::tccObserveCommitPublishAck(Addr line, uint64_t order)
             static_cast<unsigned long long>(line));
     --m_commit_publish_acks_pending;
     ++m_tcc_commit_publish_acks;
-    if (!m_commit_install_acks_pending && !m_commit_publish_acks_pending) {
-        const uint64_t cycles = static_cast<uint64_t>(
-            ticksToCycles(curTick() - m_commit_publish_wait_start_tick));
-        m_tcc_commit_publish_wait_cycles += cycles;
-        if (cycles > m_tcc_max_commit_publish_wait_cycles.value())
-            m_tcc_max_commit_publish_wait_cycles = cycles;
-        m_tcc_commit_publish_wait_distribution.sample(cycles);
-        m_commit_publish_wait_start_tick = 0;
-        tccNotifyCommitReady();
+    if (!m_commit_publish_acks_pending) {
+        finishCommitL1PublishWait();
+        finishCommitPublishPhase();
     }
 }
 
@@ -1873,6 +1962,10 @@ TCCSequencer::tmCommit()
         m_commit_publish_sent = true;
         m_commit_install_acks_pending = m_write_lines.size();
         m_commit_publish_wait_start_tick = m_write_lines.empty() ? 0 : curTick();
+        m_commit_install_wait_active = !m_write_lines.empty();
+        m_commit_l1_publish_wait_active = !m_write_lines.empty();
+        m_commit_install_completion_tick = 0;
+        m_commit_l1_publish_completion_tick = 0;
         for (Addr line : m_write_lines) {
             if (m_dcache->isTagPresent(line))
                 m_dcache->deallocate(line);
@@ -1906,6 +1999,18 @@ TCCSequencer::tmCommit()
                     static_cast<unsigned long long>(recipients));
             injectCommitLine(line, m_commit_data_order, destinations);
         }
+        if (m_commit_install_acks_pending >
+            m_tcc_max_commit_install_acks_per_transaction.value()) {
+            m_tcc_max_commit_install_acks_per_transaction =
+                m_commit_install_acks_pending;
+        }
+        if (m_commit_publish_acks_pending >
+            m_tcc_max_commit_publish_acks_per_transaction.value()) {
+            m_tcc_max_commit_publish_acks_per_transaction =
+                m_commit_publish_acks_pending;
+        }
+        if (!m_write_lines.empty() && !m_commit_publish_acks_pending)
+            finishCommitL1PublishWait();
         DPRINTF(RubySequencer,
                 "TCC_COMMIT_PHASE core=%u tx=%llu phase=publish lines=%zu "
                 "l1_acks=%llu install_acks=%llu order=%llu\n", m_version,

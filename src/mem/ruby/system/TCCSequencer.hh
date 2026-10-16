@@ -120,6 +120,9 @@ class TCCSequencer : public Sequencer
     void finishTokenWait();
     void finishTokenHold();
     void finishPacketWait();
+    void finishCommitInstallWait();
+    void finishCommitL1PublishWait();
+    void finishCommitPublishPhase();
     void scheduleCommitDataSourceRetry();
     void recordRetryPriorityBlocker(int64_t blocker);
     uint64_t currentInstructionCount() const;
@@ -179,6 +182,8 @@ class TCCSequencer : public Sequencer
     bool m_commit_data_source_retry_scheduled = false;
     bool m_commit_publish_sent = false;
     bool m_commit_release_sent = false;
+    bool m_commit_install_wait_active = false;
+    bool m_commit_l1_publish_wait_active = false;
     uint64_t m_commit_data_acks_pending = 0;
     uint64_t m_commit_install_acks_pending = 0;
     uint64_t m_commit_publish_acks_pending = 0;
@@ -188,6 +193,8 @@ class TCCSequencer : public Sequencer
     Tick m_commit_data_wait_start_tick = 0;
     Tick m_commit_publish_wait_start_tick = 0;
     Tick m_commit_release_wait_start_tick = 0;
+    Tick m_commit_install_completion_tick = 0;
+    Tick m_commit_l1_publish_completion_tick = 0;
     uint64_t m_restart_sequence = 0;
     uint64_t m_restart_phase = 0;
     uint64_t m_sequence = 0;
@@ -258,6 +265,17 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_commit_data_wait_cycles;
     statistics::Scalar m_tcc_commit_publish_wait_cycles;
     statistics::Scalar m_tcc_commit_release_wait_cycles;
+    statistics::Scalar m_tcc_commit_install_wait_cycles;
+    statistics::Scalar m_tcc_commit_install_wait_transactions;
+    statistics::Scalar m_tcc_max_commit_install_wait_cycles;
+    statistics::Scalar m_tcc_commit_l1_publish_wait_cycles;
+    statistics::Scalar m_tcc_commit_l1_publish_wait_transactions;
+    statistics::Scalar m_tcc_max_commit_l1_publish_wait_cycles;
+    statistics::Scalar m_tcc_max_commit_install_acks_per_transaction;
+    statistics::Scalar m_tcc_max_commit_publish_acks_per_transaction;
+    statistics::Scalar m_tcc_publish_install_tail_transactions;
+    statistics::Scalar m_tcc_publish_l1_tail_transactions;
+    statistics::Scalar m_tcc_publish_tied_tail_transactions;
     statistics::Scalar m_tcc_observed_commits;
     statistics::Scalar m_tcc_read_overflows;
     statistics::Scalar m_tcc_write_overflows;
