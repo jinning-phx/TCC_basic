@@ -1002,13 +1002,15 @@ TCCSequencer::finishCommitWait(bool committed)
     ++m_tm_commit_wait_transactions;
     m_tm_commit_wait_distribution.sample(cycles);
     if (m_fifo_wcl_bound_check && committed) {
+        m_tcc_configured_release_to_grant_bound_cycles =
+            m_bound_release_to_grant_cycles;
+        const uint64_t bound = fifoWclBoundCycles();
+        m_tcc_configured_fifo_wcl_bound_cycles = bound;
         if (m_write_overflowed) {
             ++m_tcc_fifo_wcl_bound_overflow_exclusions;
         } else if (m_ordered) {
             ++m_tcc_fifo_wcl_bound_ordered_exclusions;
         } else {
-            const uint64_t bound = fifoWclBoundCycles();
-            m_tcc_configured_fifo_wcl_bound_cycles = bound;
             ++m_tcc_fifo_wcl_bound_checks;
             if (cycles > m_tcc_max_checked_fifo_wcl_cycles.value())
                 m_tcc_max_checked_fifo_wcl_cycles = cycles;

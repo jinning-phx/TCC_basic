@@ -19,9 +19,15 @@ BAYES_VARIABLES=${BAYES_VARIABLES:-4}
 BAYES_RECORDS=${BAYES_RECORDS:-16}
 VACATION_RELATIONS=${VACATION_RELATIONS:-256}
 VACATION_TRANSACTIONS=${VACATION_TRANSACTIONS:-64}
+SSCA2_SCALE=${SSCA2_SCALE:-13}
 GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
+EXTRA_GEM5_ARGS=${EXTRA_GEM5_ARGS:-}
 
 mode_args=()
+extra_gem5_args=()
+if [[ -n $EXTRA_GEM5_ARGS ]]; then
+  read -r -a extra_gem5_args <<< "$EXTRA_GEM5_ARGS"
+fi
 case $MODE in
   basic)
     GEM5_BIN=${GEM5_BIN:-$GEM5_ROOT/build/X86_TCC/gem5.opt}
@@ -89,7 +95,7 @@ params_for() {
     intruder) printf '%s' "-a$INTRUDER_ATTACK_PERCENT -l4 -n$INTRUDER_FLOWS -s1 -t$cores" ;;
     kmeans) printf '%s' "-m4 -n4 -t0.05 -r1 -i $(prepare_kmeans_input) -p$cores" ;;
     labyrinth) printf '%s' "-i $(prepare_labyrinth_input) -t$cores" ;;
-    ssca2) printf '%s' "-s13 -r0 -i1.0 -u1.0 -l3 -p3 -t$cores" ;;
+    ssca2) printf '%s' "-s$SSCA2_SCALE -r0 -i1.0 -u1.0 -l3 -p3 -t$cores" ;;
     vacation) printf '%s' "-n2 -q90 -u98 -r$VACATION_RELATIONS -t$VACATION_TRANSACTIONS -c$cores" ;;
     yada) printf '%s' "-a20 -i $(prepare_yada_input) -t$cores" ;;
     *) echo "unsupported benchmark: $app" >&2; return 2 ;;
@@ -182,7 +188,7 @@ for app in $BENCHMARKS; do
       printf 'cd %q && ' "$GEM5_ROOT" > "$out/command.txt"
       printf '%q ' "$GEM5_BIN" -d "$out" "$CONFIG" --ruby \
         --cpu-type=TimingSimpleCPU --num-cpus="$cores" \
-        --tcc-strict-commit-boundary --tcc-conflict-backoff-base-cycles="$BACKOFF_BASE" --tcc-conflict-backoff-max-cycles="$BACKOFF_MAX" --tcc-conflict-backoff-core-skew-cycles="$BACKOFF_SKEW" "${mode_args[@]}" --cmd="$binary" --options="$params" \
+        --tcc-strict-commit-boundary --tcc-conflict-backoff-base-cycles="$BACKOFF_BASE" --tcc-conflict-backoff-max-cycles="$BACKOFF_MAX" --tcc-conflict-backoff-core-skew-cycles="$BACKOFF_SKEW" "${mode_args[@]}" "${extra_gem5_args[@]}" --cmd="$binary" --options="$params" \
         >> "$out/command.txt"
       printf '\n' >> "$out/command.txt"
 
@@ -191,7 +197,7 @@ for app in $BENCHMARKS; do
       (cd "$GEM5_ROOT" &&
         /usr/bin/time -p timeout "$TIMEOUT" "$GEM5_BIN" -d "$out" "$CONFIG" \
           --ruby --cpu-type=TimingSimpleCPU --num-cpus="$cores" \
-          --tcc-strict-commit-boundary --tcc-conflict-backoff-base-cycles="$BACKOFF_BASE" --tcc-conflict-backoff-max-cycles="$BACKOFF_MAX" --tcc-conflict-backoff-core-skew-cycles="$BACKOFF_SKEW" "${mode_args[@]}" --cmd="$binary" --options="$params") \
+          --tcc-strict-commit-boundary --tcc-conflict-backoff-base-cycles="$BACKOFF_BASE" --tcc-conflict-backoff-max-cycles="$BACKOFF_MAX" --tcc-conflict-backoff-core-skew-cycles="$BACKOFF_SKEW" "${mode_args[@]}" "${extra_gem5_args[@]}" --cmd="$binary" --options="$params") \
           > "$out/console.log" 2>&1
       simulator_status=$?
       set -e
@@ -323,6 +329,7 @@ done
   echo "- Intruder bounded input: attacks=$INTRUDER_ATTACK_PERCENT% flows=$INTRUDER_FLOWS"
   echo "- Bayes bounded input: variables=$BAYES_VARIABLES records=$BAYES_RECORDS"
   echo "- Vacation bounded input: relations=$VACATION_RELATIONS transactions=$VACATION_TRANSACTIONS"
+  echo "- SSCA2 bounded input: scale=$SSCA2_SCALE"
   echo
   echo "- Commit boundary: strict"
   echo "- CPU: TimingSimpleCPU"
