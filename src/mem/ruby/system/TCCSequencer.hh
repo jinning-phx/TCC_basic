@@ -123,6 +123,15 @@ class TCCSequencer : public Sequencer
         uint64_t total = 0;
     };
 
+    enum class CommitControlGap
+    {
+        None,
+        DataSourceToCollect,
+        CollectToPublish,
+        PublishToRelease,
+        ReleaseToFinish,
+    };
+
     void finishCommitWait(bool committed);
     void finishTimestampOrderWait();
     void finishConflictCommitDeferral();
@@ -140,6 +149,8 @@ class TCCSequencer : public Sequencer
     void finishCommitL1PublishWait();
     void finishCommitPublishPhase();
     void scheduleCommitDataSourceRetry();
+    void startCommitControlGap(CommitControlGap gap);
+    void finishCommitControlGap(CommitControlGap expected);
     void recordRetryPriorityBlocker(int64_t blocker);
     uint64_t currentInstructionCount() const;
     void recordConflictProgress();
@@ -205,6 +216,8 @@ class TCCSequencer : public Sequencer
     bool m_write_byte_overflowed = false;
     bool m_write_line_overflowed = false;
     bool m_ordered = false;
+    bool m_commit_packet_ready = false;
+    uint64_t m_commit_packet_bytes = 0;
     bool m_commit_data_sent = false;
     bool m_commit_data_source_retry_scheduled = false;
     bool m_commit_publish_sent = false;
@@ -263,6 +276,10 @@ class TCCSequencer : public Sequencer
     uint64_t m_current_l1_publish_wait_cycles = 0;
     uint64_t m_current_publish_wait_cycles = 0;
     uint64_t m_current_release_wait_cycles = 0;
+    CommitControlGap m_commit_control_gap = CommitControlGap::None;
+    Tick m_commit_control_gap_start_tick = 0;
+    uint64_t m_current_control_gap_cycles = 0;
+    uint64_t m_current_data_source_waits = 0;
 
     std::map<Addr, uint64_t> m_read_versions;
     std::map<Addr, uint8_t> m_write_buffer;
@@ -338,6 +355,23 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_commit_suspends;
     statistics::Scalar m_tcc_commit_wakeups;
     statistics::Scalar m_tcc_event_commit_completions;
+    statistics::Scalar m_tcc_control_data_source_to_collect_cycles;
+    statistics::Scalar m_tcc_control_data_source_to_collect_transitions;
+    statistics::Scalar m_tcc_control_max_data_source_to_collect_cycles;
+    statistics::Scalar m_tcc_control_collect_to_publish_cycles;
+    statistics::Scalar m_tcc_control_collect_to_publish_transitions;
+    statistics::Scalar m_tcc_control_max_collect_to_publish_cycles;
+    statistics::Scalar m_tcc_control_publish_to_release_cycles;
+    statistics::Scalar m_tcc_control_publish_to_release_transitions;
+    statistics::Scalar m_tcc_control_max_publish_to_release_cycles;
+    statistics::Scalar m_tcc_control_release_to_finish_cycles;
+    statistics::Scalar m_tcc_control_release_to_finish_transitions;
+    statistics::Scalar m_tcc_control_max_release_to_finish_cycles;
+    statistics::Scalar m_tcc_checked_control_attributed_cycles;
+    statistics::Scalar m_tcc_checked_control_unattributed_cycles;
+    statistics::Scalar m_tcc_max_checked_control_attributed_cycles;
+    statistics::Scalar m_tcc_max_checked_control_unattributed_cycles;
+    statistics::Scalar m_tcc_control_accounting_checks;
     statistics::Scalar m_tcc_conflict_commit_deferral_checks;
     statistics::Scalar m_tcc_conflict_commit_deferred_transactions;
     statistics::Scalar m_tcc_conflict_commit_deferral_cycles;

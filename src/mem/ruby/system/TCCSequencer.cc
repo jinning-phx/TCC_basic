@@ -206,6 +206,48 @@ TCCSequencer::TCCSequencer(const Params &p)
                "event-driven commit waiters woken by state changes"),
       ADD_STAT(m_tcc_event_commit_completions,
                "transactions completed directly by commit wake events"),
+      ADD_STAT(m_tcc_control_data_source_to_collect_cycles,
+               "control cycles from data-source retry to collect retry "
+               "across all transaction attempts"),
+      ADD_STAT(m_tcc_control_data_source_to_collect_transitions,
+               "data-source retry to collect control transitions across all "
+               "transaction attempts"),
+      ADD_STAT(m_tcc_control_max_data_source_to_collect_cycles,
+               "maximum data-source retry to collect control gap"),
+      ADD_STAT(m_tcc_control_collect_to_publish_cycles,
+               "control cycles from final collect ACK to publish issue "
+               "across all transaction attempts"),
+      ADD_STAT(m_tcc_control_collect_to_publish_transitions,
+               "final collect ACK to publish issue transitions across all "
+               "transaction attempts"),
+      ADD_STAT(m_tcc_control_max_collect_to_publish_cycles,
+               "maximum final collect ACK to publish issue gap"),
+      ADD_STAT(m_tcc_control_publish_to_release_cycles,
+               "control cycles from final publish ACK to release issue "
+               "across all transaction attempts"),
+      ADD_STAT(m_tcc_control_publish_to_release_transitions,
+               "final publish ACK to release issue transitions across all "
+               "transaction attempts"),
+      ADD_STAT(m_tcc_control_max_publish_to_release_cycles,
+               "maximum final publish ACK to release issue gap"),
+      ADD_STAT(m_tcc_control_release_to_finish_cycles,
+               "control cycles from final release ACK to commit finish "
+               "across all transaction attempts"),
+      ADD_STAT(m_tcc_control_release_to_finish_transitions,
+               "final release ACK to commit finish transitions across all "
+               "transaction attempts"),
+      ADD_STAT(m_tcc_control_max_release_to_finish_cycles,
+               "maximum final release ACK to commit finish gap"),
+      ADD_STAT(m_tcc_checked_control_attributed_cycles,
+               "checked residual control cycles attributed to transitions"),
+      ADD_STAT(m_tcc_checked_control_unattributed_cycles,
+               "checked residual control cycles not attributed to transitions"),
+      ADD_STAT(m_tcc_max_checked_control_attributed_cycles,
+               "maximum attributed residual control cycles per commit"),
+      ADD_STAT(m_tcc_max_checked_control_unattributed_cycles,
+               "maximum unattributed residual control cycles per commit"),
+      ADD_STAT(m_tcc_control_accounting_checks,
+               "successful token holds with control-gap accounting"),
       ADD_STAT(m_tcc_conflict_commit_deferral_checks,
                "commit attempts deferred for an earlier commit-ready reader"),
       ADD_STAT(m_tcc_conflict_commit_deferred_transactions,
@@ -918,6 +960,8 @@ TCCSequencer::tmBegin()
     m_write_byte_overflowed = false;
     m_write_line_overflowed = false;
     m_ordered = false;
+    m_commit_packet_ready = false;
+    m_commit_packet_bytes = 0;
     m_commit_data_sent = false;
     m_commit_data_source_retry_scheduled = false;
     m_commit_data_source_retry_serial = 0;
@@ -959,6 +1003,10 @@ TCCSequencer::tmBegin()
     m_current_l1_publish_wait_cycles = 0;
     m_current_publish_wait_cycles = 0;
     m_current_release_wait_cycles = 0;
+    m_commit_control_gap = CommitControlGap::None;
+    m_commit_control_gap_start_tick = 0;
+    m_current_control_gap_cycles = 0;
+    m_current_data_source_waits = 0;
     m_transaction_timestamp = m_ruby_system->tccAllocateTimestamp();
     fatal_if(m_transaction_serial == std::numeric_limits<uint64_t>::max(),
              "TCC transaction serial space exhausted");
@@ -1280,6 +1328,58 @@ TCCSequencer::finishTokenHold(bool committed)
                      static_cast<unsigned long long>(accounted),
                      static_cast<unsigned long long>(cycles));
             const uint64_t control = cycles - accounted;
+            fatal_if(m_commit_control_gap != CommitControlGap::None,
+                     "TCC context %u transaction %llu completed with an "
+                     "active commit control gap",
+                     m_version,
+                     static_cast<unsigned long long>(m_transaction_serial));
+            fatal_if(m_current_control_gap_cycles > control,
+                     "TCC context %u transaction %llu attributed control "
+                     "%llu exceeds residual control %llu cycles",
+                     m_version,
+                     static_cast<unsigned long long>(m_transaction_serial),
+                     static_cast<unsigned long long>(
+                         m_current_control_gap_cycles),
+                     static_cast<unsigned long long>(control));
+            const uint64_t unattributed =
+                control - m_current_control_gap_cycles;
+            ++m_tcc_control_accounting_checks;
+            m_tcc_checked_control_attributed_cycles +=
+                m_current_control_gap_cycles;
+            m_tcc_checked_control_unattributed_cycles += unattributed;
+            if (m_current_control_gap_cycles >
+                m_tcc_max_checked_control_attributed_cycles.value()) {
+                m_tcc_max_checked_control_attributed_cycles =
+                    m_current_control_gap_cycles;
+            }
+            if (unattributed >
+                m_tcc_max_checked_control_unattributed_cycles.value()) {
+                m_tcc_max_checked_control_unattributed_cycles =
+                    unattributed;
+            }
+            DPRINTF(RubySequencer,
+                    "TCC_CONTROL core=%u tx=%llu hold=%llu packet=%llu "
+                    "collect=%llu publish=%llu release=%llu control=%llu "
+                    "attributed=%llu unattributed=%llu source_waits=%llu "
+                    "lines=%llu\n",
+                    m_version,
+                    static_cast<unsigned long long>(m_transaction_serial),
+                    static_cast<unsigned long long>(cycles),
+                    static_cast<unsigned long long>(
+                        m_current_packet_wait_cycles),
+                    static_cast<unsigned long long>(
+                        m_current_collect_wait_cycles),
+                    static_cast<unsigned long long>(
+                        m_current_publish_wait_cycles),
+                    static_cast<unsigned long long>(
+                        m_current_release_wait_cycles),
+                    static_cast<unsigned long long>(control),
+                    static_cast<unsigned long long>(
+                        m_current_control_gap_cycles),
+                    static_cast<unsigned long long>(unattributed),
+                    static_cast<unsigned long long>(
+                        m_current_data_source_waits),
+                    static_cast<unsigned long long>(m_write_lines.size()));
 
             auto check_phase = [this](const char *name, uint64_t actual,
                                       uint64_t bound,
@@ -1343,13 +1443,83 @@ TCCSequencer::finishPacketWait()
 }
 
 void
+TCCSequencer::startCommitControlGap(CommitControlGap gap)
+{
+    fatal_if(gap == CommitControlGap::None,
+             "TCC context %u cannot start an empty control gap", m_version);
+    fatal_if(m_commit_control_gap != CommitControlGap::None,
+             "TCC context %u started overlapping commit control gaps",
+             m_version);
+    m_commit_control_gap = gap;
+    m_commit_control_gap_start_tick = curTick();
+}
+
+void
+TCCSequencer::finishCommitControlGap(CommitControlGap expected)
+{
+    fatal_if(m_commit_control_gap == CommitControlGap::None,
+             "TCC context %u finished a commit control gap that was never "
+             "started", m_version);
+    fatal_if(m_commit_control_gap != expected,
+             "TCC context %u advanced the wrong commit control gap",
+             m_version);
+
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_commit_control_gap_start_tick));
+    m_current_control_gap_cycles = checkedBoundAdd(
+        m_current_control_gap_cycles, cycles,
+        "observed commit control gaps");
+
+    auto record = [cycles](statistics::Scalar &total,
+                           statistics::Scalar &transitions,
+                           statistics::Scalar &maximum) {
+        total += cycles;
+        ++transitions;
+        if (cycles > maximum.value())
+            maximum = cycles;
+    };
+    switch (expected) {
+      case CommitControlGap::DataSourceToCollect:
+        record(m_tcc_control_data_source_to_collect_cycles,
+               m_tcc_control_data_source_to_collect_transitions,
+               m_tcc_control_max_data_source_to_collect_cycles);
+        break;
+      case CommitControlGap::CollectToPublish:
+        record(m_tcc_control_collect_to_publish_cycles,
+               m_tcc_control_collect_to_publish_transitions,
+               m_tcc_control_max_collect_to_publish_cycles);
+        break;
+      case CommitControlGap::PublishToRelease:
+        record(m_tcc_control_publish_to_release_cycles,
+               m_tcc_control_publish_to_release_transitions,
+               m_tcc_control_max_publish_to_release_cycles);
+        break;
+      case CommitControlGap::ReleaseToFinish:
+        record(m_tcc_control_release_to_finish_cycles,
+               m_tcc_control_release_to_finish_transitions,
+               m_tcc_control_max_release_to_finish_cycles);
+        break;
+      case CommitControlGap::None:
+        panic("TCC context %u finished an empty control gap", m_version);
+    }
+
+    m_commit_control_gap = CommitControlGap::None;
+    m_commit_control_gap_start_tick = 0;
+}
+
+void
 TCCSequencer::scheduleCommitDataSourceRetry()
 {
-    if (m_commit_data_source_retry_scheduled)
+    if (m_commit_data_source_retry_scheduled) {
+        if (m_commit_control_gap == CommitControlGap::None) {
+            startCommitControlGap(CommitControlGap::DataSourceToCollect);
+        }
         return;
+    }
 
     m_commit_data_source_retry_scheduled = true;
     m_commit_data_source_retry_serial = m_transaction_serial;
+    startCommitControlGap(CommitControlGap::DataSourceToCollect);
     const uint64_t serial = m_transaction_serial;
     schedule(new EventFunctionWrapper(
         [this, serial] {
@@ -1547,6 +1717,16 @@ TCCSequencer::validateTransactionState(const char *where) const
         fatal_if(m_commit_publish_sent && !m_commit_data_sent,
                  "TCC invariant failure at %s: publish preceded data collect",
                  where);
+        fatal_if(m_commit_data_sent && !m_commit_packet_ready,
+                 "TCC invariant failure at %s: commit data preceded packet "
+                 "readiness", where);
+        fatal_if(m_commit_packet_ready &&
+                     m_commit_packet_bytes !=
+                         m_write_lines.size() *
+                             (m_ruby_system->getBlockSizeBytes() +
+                              sizeof(Addr)),
+                 "TCC invariant failure at %s: write-set packet size changed "
+                 "after commit readiness on context %u", where, m_version);
         fatal_if(m_commit_release_sent && !m_commit_publish_sent,
                  "TCC invariant failure at %s: release preceded publish",
                  where);
@@ -1558,12 +1738,19 @@ TCCSequencer::validateTransactionState(const char *where) const
                      (m_commit_publish_acks_pending != 0),
                  "TCC invariant failure at %s: L1 publish timer/ACK state "
                  "disagree for context %u", where, m_version);
+        fatal_if(m_commit_control_gap != CommitControlGap::None &&
+                     (!m_commit_waiting || !m_commit_token_acquired),
+                 "TCC invariant failure at %s: context %u has a commit "
+                 "control gap without owning the commit path",
+                 where, m_version);
         return;
     }
 
     fatal_if(m_commit_waiting || m_commit_token_acquired || m_doomed ||
              m_doomed_by_conflict || m_overflow_serialized ||
-             m_overflow_waiting || m_commit_data_sent ||
+             m_overflow_waiting || m_commit_packet_ready ||
+             m_commit_packet_bytes ||
+             m_commit_data_sent ||
              m_commit_publish_sent || m_commit_release_sent ||
              m_commit_data_acks_pending || m_commit_install_acks_pending ||
              m_commit_publish_acks_pending || m_commit_release_acks_pending ||
@@ -1621,6 +1808,8 @@ TCCSequencer::clearTransaction(bool committed)
     m_write_byte_overflowed = false;
     m_write_line_overflowed = false;
     m_ordered = false;
+    m_commit_packet_ready = false;
+    m_commit_packet_bytes = 0;
     m_commit_data_sent = false;
     m_commit_data_source_retry_scheduled = false;
     m_commit_data_source_retry_serial = 0;
@@ -1655,6 +1844,10 @@ TCCSequencer::clearTransaction(bool committed)
     m_current_l1_publish_wait_cycles = 0;
     m_current_publish_wait_cycles = 0;
     m_current_release_wait_cycles = 0;
+    m_commit_control_gap = CommitControlGap::None;
+    m_commit_control_gap_start_tick = 0;
+    m_current_control_gap_cycles = 0;
+    m_current_data_source_waits = 0;
     m_read_versions.clear();
     m_write_buffer.clear();
     m_write_lines.clear();
@@ -2036,6 +2229,7 @@ TCCSequencer::finishCommitPublishPhase()
         ++m_tcc_publish_tied_tail_transactions;
     }
     m_commit_publish_wait_start_tick = 0;
+    startCommitControlGap(CommitControlGap::PublishToRelease);
     tccNotifyCommitReady();
 }
 
@@ -2064,6 +2258,7 @@ TCCSequencer::tccObserveCommitDataAck(Addr line, uint64_t order)
         m_tcc_commit_data_wait_distribution.sample(cycles);
         m_current_collect_wait_cycles = cycles;
         m_commit_data_wait_start_tick = 0;
+        startCommitControlGap(CommitControlGap::CollectToPublish);
         tccNotifyCommitReady();
     }
 }
@@ -2134,6 +2329,7 @@ TCCSequencer::tccObserveCommitReleaseAck(Addr line, uint64_t order)
         m_tcc_commit_release_wait_distribution.sample(cycles);
         m_current_release_wait_cycles = cycles;
         m_commit_release_wait_start_tick = 0;
+        startCommitControlGap(CommitControlGap::ReleaseToFinish);
         tccNotifyCommitReady();
     }
 }
@@ -2249,7 +2445,14 @@ TCCSequencer::tmCommit()
         m_write_lines.size() * (block_size + sizeof(Addr));
     if (!tryAcquireCommitToken())
         return false;
-    if (!m_commit_data_sent) {
+    fatal_if(m_commit_packet_ready && packet_bytes != m_commit_packet_bytes,
+             "TCC context %u transaction %llu changed commit packet size "
+             "after packet readiness (%llu -> %llu bytes)",
+             m_version,
+             static_cast<unsigned long long>(m_transaction_serial),
+             static_cast<unsigned long long>(m_commit_packet_bytes),
+             static_cast<unsigned long long>(packet_bytes));
+    if (!m_commit_data_sent && !m_commit_packet_ready) {
         if (!m_packet_wait_active) {
             m_packet_wait_active = true;
             m_packet_wait_start_tick = curTick();
@@ -2259,9 +2462,13 @@ TCCSequencer::tmCommit()
             return false;
         }
         finishPacketWait();
+        m_commit_packet_bytes = packet_bytes;
+        m_commit_packet_ready = true;
     }
 
     if (!m_commit_data_sent) {
+        if (m_current_data_source_waits)
+            finishCommitControlGap(CommitControlGap::DataSourceToCollect);
         for (const auto &[line, version] : m_read_versions) {
             if (m_ruby_system->tccVersion(line) != version) {
                 tmAbort(true);
@@ -2275,6 +2482,7 @@ TCCSequencer::tmCommit()
             DataBlock data(block_size);
             if (!buildCommitLine(line, data)) {
                 ++m_tcc_commit_data_source_waits;
+                ++m_current_data_source_waits;
                 scheduleCommitDataSourceRetry();
                 return false;
             }
@@ -2300,16 +2508,18 @@ TCCSequencer::tmCommit()
             m_tcc_commit_data_bytes += block_size;
         }
         DPRINTF(RubySequencer,
-                "TCC_COMMIT_PHASE core=%u tx=%llu phase=collect lines=%zu "
+                "TCC_COMMIT_PHASE core=%u tx=%llu phase=collect lines=%llu "
                 "order=%llu\n", m_version,
                 static_cast<unsigned long long>(m_transaction_serial),
-                m_write_lines.size(),
+                static_cast<unsigned long long>(m_write_lines.size()),
                 static_cast<unsigned long long>(m_commit_data_order));
     }
     if (m_commit_data_acks_pending) {
         ++m_tcc_network_waits;
         return false;
     }
+    if (!m_commit_publish_sent && !m_write_lines.empty())
+        finishCommitControlGap(CommitControlGap::CollectToPublish);
 
     if (!m_commit_publish_sent) {
         const bool selective_commit = m_selective_commit_broadcast &&
@@ -2374,10 +2584,10 @@ TCCSequencer::tmCommit()
         if (!m_write_lines.empty() && !m_commit_publish_acks_pending)
             finishCommitL1PublishWait();
         DPRINTF(RubySequencer,
-                "TCC_COMMIT_PHASE core=%u tx=%llu phase=publish lines=%zu "
+                "TCC_COMMIT_PHASE core=%u tx=%llu phase=publish lines=%llu "
                 "l1_acks=%llu install_acks=%llu order=%llu\n", m_version,
                 static_cast<unsigned long long>(m_transaction_serial),
-                m_write_lines.size(),
+                static_cast<unsigned long long>(m_write_lines.size()),
                 static_cast<unsigned long long>(
                     m_commit_publish_acks_pending),
                 static_cast<unsigned long long>(
@@ -2388,6 +2598,8 @@ TCCSequencer::tmCommit()
         ++m_tcc_network_waits;
         return false;
     }
+    if (!m_commit_release_sent && !m_write_lines.empty())
+        finishCommitControlGap(CommitControlGap::PublishToRelease);
 
     if (!m_commit_release_sent) {
         m_commit_release_sent = true;
@@ -2412,16 +2624,18 @@ TCCSequencer::tmCommit()
             injectCommitRelease(line, m_commit_data_order);
         }
         DPRINTF(RubySequencer,
-                "TCC_COMMIT_PHASE core=%u tx=%llu phase=release lines=%zu "
+                "TCC_COMMIT_PHASE core=%u tx=%llu phase=release lines=%llu "
                 "order=%llu\n", m_version,
                 static_cast<unsigned long long>(m_transaction_serial),
-                m_write_lines.size(),
+                static_cast<unsigned long long>(m_write_lines.size()),
                 static_cast<unsigned long long>(m_commit_data_order));
     }
     if (m_commit_release_acks_pending) {
         ++m_tcc_network_waits;
         return false;
     }
+    if (!m_write_lines.empty())
+        finishCommitControlGap(CommitControlGap::ReleaseToFinish);
 
     DPRINTF(RubySequencer,
             "TCC_TRACE {\"event\":\"COMMIT_END\",\"core\":%u,\"tx\":%llu}\n",
