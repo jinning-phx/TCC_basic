@@ -40,6 +40,12 @@ STAT_SUFFIXES = {
     "token_hold": "m_tcc_token_hold_cycles",
     "token_samples": "m_tcc_token_hold_transactions",
     "max_token_hold": "m_tcc_max_token_hold_cycles",
+    "configured_h_bound": "m_tcc_configured_token_hold_bound_cycles",
+    "h_bound_checks": "m_tcc_token_hold_bound_checks",
+    "h_bound_violations": "m_tcc_token_hold_bound_violations",
+    "h_bound_overflow_exclusions":
+        "m_tcc_token_hold_bound_overflow_exclusions",
+    "max_checked_token_hold": "m_tcc_max_checked_token_hold_cycles",
 }
 
 MAXIMUM_STATS = {
@@ -53,6 +59,8 @@ MAXIMUM_STATS = {
     "max_install_acks",
     "max_publish_acks",
     "max_token_hold",
+    "configured_h_bound",
+    "max_checked_token_hold",
 }
 
 FIELDS = [
@@ -108,6 +116,14 @@ FIELDS = [
     "token_hold_samples",
     "avg_token_hold_cycles",
     "max_token_hold_cycles",
+    "configured_h_bound_cycles",
+    "h_bound_checks",
+    "h_bound_violations",
+    "h_bound_overflow_exclusions",
+    "h_bound_coverage_pass",
+    "static_h_bound_pass",
+    "max_checked_token_hold_cycles",
+    "min_h_bound_slack_cycles",
     "decomposition_delta_cycles",
     "decomposition_pass",
     "measured_component_bound_cycles",
@@ -286,6 +302,24 @@ def summarize(root):
                 token_hold, values["token_samples"]
             ),
             "max_token_hold_cycles": values["max_token_hold"],
+            "configured_h_bound_cycles": values["configured_h_bound"],
+            "h_bound_checks": values["h_bound_checks"],
+            "h_bound_violations": values["h_bound_violations"],
+            "h_bound_overflow_exclusions":
+                values["h_bound_overflow_exclusions"],
+            "h_bound_coverage_pass": int(
+                commits == values["h_bound_checks"] +
+                    values["h_bound_overflow_exclusions"]
+            ),
+            "static_h_bound_pass": int(
+                values["h_bound_checks"] > 0 and
+                values["h_bound_violations"] == 0
+            ),
+            "max_checked_token_hold_cycles":
+                values["max_checked_token_hold"],
+            "min_h_bound_slack_cycles":
+                values["configured_h_bound"] -
+                values["max_checked_token_hold"],
             "decomposition_delta_cycles": decomposition_delta,
             "decomposition_pass": int(
                 cancellations == 0 and decomposition_delta == 0
@@ -344,6 +378,8 @@ def main():
             or not row["fifo_conservation_pass"]
             or not row["structural_bound_pass"]
             or not row["decomposition_pass"]
+            or not row["h_bound_coverage_pass"]
+            or not row["static_h_bound_pass"]
             or not row["measured_bound_pass"]
             or row["release_to_grant_samples"] == 0
             or not row["publish_tail_conservation_pass"]

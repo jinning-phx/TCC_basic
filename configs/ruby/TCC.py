@@ -102,6 +102,33 @@ def define_options(parser):
         type=int, default=0,
         help="instructions beyond the prior conflict point protected on retry",
     )
+    parser.add_argument(
+        "--tcc-token-hold-bound-check", action="store_true",
+        help=(
+            "check each successful non-overflow token hold against a static "
+            "bound derived from the configured service assumptions"
+        ),
+    )
+    parser.add_argument(
+        "--tcc-bound-collect-cycles-per-line", type=int, default=0,
+        help="worst-case collect service assumption per write-set line",
+    )
+    parser.add_argument(
+        "--tcc-bound-install-cycles-per-line", type=int, default=0,
+        help="worst-case directory-install assumption per write-set line",
+    )
+    parser.add_argument(
+        "--tcc-bound-l1-ack-cycles-per-message", type=int, default=0,
+        help="worst-case L1 publication assumption per acknowledgement",
+    )
+    parser.add_argument(
+        "--tcc-bound-release-cycles-per-line", type=int, default=0,
+        help="worst-case atomic-release assumption per write-set line",
+    )
+    parser.add_argument(
+        "--tcc-bound-control-cycles", type=int, default=0,
+        help="fixed control margin included in the token-hold bound",
+    )
     parser.add_argument("--tcc-adaptive-enqueue-threshold", type=int, default=1)
     parser.add_argument("--tcc-adaptive-bypass-limit", type=int, default=0)
     parser.add_argument("--tcc-adaptive-min-contenders", type=int, default=2)
@@ -202,6 +229,24 @@ def create_system(
             ),
             tcc_retry_priority_progress_margin_instructions=(
                 options.tcc_retry_priority_progress_margin_instructions
+            ),
+            tcc_token_hold_bound_check=(
+                options.tcc_token_hold_bound_check
+            ),
+            tcc_bound_collect_cycles_per_line=(
+                options.tcc_bound_collect_cycles_per_line
+            ),
+            tcc_bound_install_cycles_per_line=(
+                options.tcc_bound_install_cycles_per_line
+            ),
+            tcc_bound_l1_ack_cycles_per_message=(
+                options.tcc_bound_l1_ack_cycles_per_message
+            ),
+            tcc_bound_release_cycles_per_line=(
+                options.tcc_bound_release_cycles_per_line
+            ),
+            tcc_bound_control_cycles=(
+                options.tcc_bound_control_cycles
             ),
             clk_domain=clk_domain,
             ruby_system=ruby_system,

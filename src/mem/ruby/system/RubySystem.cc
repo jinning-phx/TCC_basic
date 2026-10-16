@@ -629,17 +629,25 @@ RubySystem::tccCancelCommit(uint32_t id)
         notifyTCCWaiters(id);
 }
 
+uint64_t
+RubySystem::tccCommitPacketSerializationCycles(uint64_t packet_bytes) const
+{
+    const uint64_t transfer = packet_bytes / m_tcc_commit_bytes_per_cycle +
+        (packet_bytes % m_tcc_commit_bytes_per_cycle != 0);
+    fatal_if(transfer > std::numeric_limits<uint64_t>::max() -
+                 m_tcc_commit_overhead_cycles,
+             "TCC commit-packet serialization bound overflow");
+    return m_tcc_commit_overhead_cycles + transfer;
+}
+
 bool
 RubySystem::tccCommitPacketReady(uint32_t id, uint64_t packet_bytes)
 {
     fatal_if(m_tcc_commit_owner != static_cast<int64_t>(id),
              "TCC context %u does not own the commit token", id);
     if (!m_tcc_commit_ready_tick) {
-        const uint64_t transfer =
-            (packet_bytes + m_tcc_commit_bytes_per_cycle - 1) /
-            m_tcc_commit_bytes_per_cycle;
         m_tcc_commit_ready_tick = clockEdge(
-            Cycles(m_tcc_commit_overhead_cycles + transfer));
+            Cycles(tccCommitPacketSerializationCycles(packet_bytes)));
         const Tick ready_tick = m_tcc_commit_ready_tick;
         schedule(new EventFunctionWrapper(
             [this, id, ready_tick] {

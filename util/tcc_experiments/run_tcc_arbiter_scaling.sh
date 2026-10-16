@@ -6,6 +6,8 @@ RESULT_ROOT=${RESULT_ROOT:-/home/bxcui/gem5/benchmarks/results/tcc_arbiter_pthre
 RUN_TIMEOUT=${RUN_TIMEOUT:-2m}
 MODES=${MODES:-"basic fifo adaptive"}
 CORES=${CORES:-"2 4 8 16"}
+EXTRA_GEM5_ARGS=${EXTRA_GEM5_ARGS:-}
+read -r -a extra_gem5_args <<< "${EXTRA_GEM5_ARGS}"
 
 binary=${GEM5_ROOT}/tests/tm/tcc_arbiter_pthread_v25
 source=${GEM5_ROOT}/tests/tm/tcc_arbiter_pthread_v25.c
@@ -37,6 +39,7 @@ for mode in ${MODES}; do
             "${GEM5_ROOT}/build/${build}/gem5.opt" -d "${out}" "${config}" \
             --ruby --cpu-type=TimingSimpleCPU --num-cpus="${cores}" \
             --cmd="${binary}" --options="${cores}" \
+            "${extra_gem5_args[@]}" \
             > "${out}/console.log" 2>&1
         status=$?
         pass=0

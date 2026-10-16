@@ -28,6 +28,24 @@ std::map<Addr, TCCSequencer *> TCCSequencer::s_compat_locked_rmw;
 namespace
 {
 std::set<Addr> protocolAuthoritativeLines;
+
+uint64_t
+checkedBoundAdd(uint64_t lhs, uint64_t rhs, const char *component)
+{
+    fatal_if(lhs > std::numeric_limits<uint64_t>::max() - rhs,
+             "TCC static token-hold bound overflow while adding %s",
+             component);
+    return lhs + rhs;
+}
+
+uint64_t
+checkedBoundMultiply(uint64_t lhs, uint64_t rhs, const char *component)
+{
+    fatal_if(lhs && rhs > std::numeric_limits<uint64_t>::max() / lhs,
+             "TCC static token-hold bound overflow while multiplying %s",
+             component);
+    return lhs * rhs;
+}
 }
 std::unordered_set<PacketPtr> immediateBackingStoreBypass;
 
@@ -57,6 +75,16 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_retry_priority_max_cycles(p.tcc_retry_priority_max_cycles),
       m_retry_priority_progress_margin_instructions(
           p.tcc_retry_priority_progress_margin_instructions),
+      m_token_hold_bound_check(p.tcc_token_hold_bound_check),
+      m_bound_collect_cycles_per_line(
+          p.tcc_bound_collect_cycles_per_line),
+      m_bound_install_cycles_per_line(
+          p.tcc_bound_install_cycles_per_line),
+      m_bound_l1_ack_cycles_per_message(
+          p.tcc_bound_l1_ack_cycles_per_message),
+      m_bound_release_cycles_per_line(
+          p.tcc_bound_release_cycles_per_line),
+      m_bound_control_cycles(p.tcc_bound_control_cycles),
       ADD_STAT(m_tm_begins, "TCC transaction begin operations"),
       ADD_STAT(m_tm_commits, "successfully committed TCC transactions"),
       ADD_STAT(m_tm_aborts, "aborted TCC transactions"),
@@ -219,6 +247,16 @@ TCCSequencer::TCCSequencer(const Params &p)
                "maximum commit-token hold time in cycles"),
       ADD_STAT(m_tcc_token_hold_transactions,
                "transaction attempts that released an acquired token"),
+      ADD_STAT(m_tcc_configured_token_hold_bound_cycles,
+               "configured static upper bound for a non-overflow token hold"),
+      ADD_STAT(m_tcc_token_hold_bound_checks,
+               "successful non-overflow token holds checked against H_bound"),
+      ADD_STAT(m_tcc_token_hold_bound_violations,
+               "checked token holds that exceeded configured H_bound"),
+      ADD_STAT(m_tcc_token_hold_bound_overflow_exclusions,
+               "successful overflow transactions excluded from H_bound"),
+      ADD_STAT(m_tcc_max_checked_token_hold_cycles,
+               "maximum non-overflow successful token hold checked"),
       ADD_STAT(m_tcc_fifo_enqueues,
                "commit requests admitted to the strict FIFO"),
       ADD_STAT(m_tcc_fifo_grants,
@@ -349,6 +387,13 @@ TCCSequencer::TCCSequencer(const Params &p)
              "Exclusive retry-priority protection requires retry deferral");
     fatal_if(m_conflict_aware_commit_deferral && m_retry_priority_deferral,
              "Commit-ready and retry-priority deferral cannot both be enabled");
+    fatal_if(m_token_hold_bound_check &&
+                 (!m_bound_collect_cycles_per_line ||
+                  !m_bound_install_cycles_per_line ||
+                  !m_bound_l1_ack_cycles_per_message ||
+                  !m_bound_release_cycles_per_line),
+             "TCC token-hold bound checking requires non-zero collect, "
+             "install, L1-ack, and release service assumptions");
     fatal_if(s_by_context.count(m_version),
              "Multiple TCC sequencers registered for context %u", m_version);
 
@@ -1020,8 +1065,43 @@ TCCSequencer::finishTokenWait()
     m_token_wait_start_tick = 0;
 }
 
+uint64_t
+TCCSequencer::tokenHoldBoundCycles() const
+{
+    const uint64_t lines = m_write_set_capacity;
+    const uint64_t cores = m_ruby_system->tccSequencerCount();
+    fatal_if(!cores, "TCC token-hold bound requires a registered sequencer");
+
+    const uint64_t bytes_per_line = checkedBoundAdd(
+        m_ruby_system->getBlockSizeBytes(), sizeof(Addr),
+        "commit-packet bytes per line");
+    const uint64_t packet_bytes = checkedBoundMultiply(
+        lines, bytes_per_line, "commit-packet capacity");
+    const uint64_t packet =
+        m_ruby_system->tccCommitPacketSerializationCycles(packet_bytes);
+    const uint64_t collect = checkedBoundMultiply(
+        lines, m_bound_collect_cycles_per_line, "collect service");
+    const uint64_t install = checkedBoundMultiply(
+        lines, m_bound_install_cycles_per_line, "directory install service");
+    const uint64_t l1_messages = checkedBoundMultiply(
+        lines, cores, "L1 acknowledgement count");
+    const uint64_t l1_publish = checkedBoundMultiply(
+        l1_messages, m_bound_l1_ack_cycles_per_message,
+        "L1 publication service");
+    const uint64_t release = checkedBoundMultiply(
+        lines, m_bound_release_cycles_per_line, "atomic release service");
+
+    uint64_t bound = packet;
+    bound = checkedBoundAdd(bound, collect, "collect phase");
+    bound = checkedBoundAdd(
+        bound, std::max(install, l1_publish), "parallel publish phase");
+    bound = checkedBoundAdd(bound, release, "release phase");
+    return checkedBoundAdd(bound, m_bound_control_cycles,
+                           "fixed control margin");
+}
+
 void
-TCCSequencer::finishTokenHold()
+TCCSequencer::finishTokenHold(bool committed)
 {
     if (!m_token_hold_active)
         return;
@@ -1032,6 +1112,26 @@ TCCSequencer::finishTokenHold()
         m_tcc_max_token_hold_cycles = cycles;
     ++m_tcc_token_hold_transactions;
     m_tcc_token_hold_cycle_distribution.sample(cycles);
+    if (m_token_hold_bound_check && committed) {
+        if (m_write_overflowed) {
+            ++m_tcc_token_hold_bound_overflow_exclusions;
+        } else {
+            const uint64_t bound = tokenHoldBoundCycles();
+            m_tcc_configured_token_hold_bound_cycles = bound;
+            ++m_tcc_token_hold_bound_checks;
+            if (cycles > m_tcc_max_checked_token_hold_cycles.value())
+                m_tcc_max_checked_token_hold_cycles = cycles;
+            if (cycles > bound) {
+                ++m_tcc_token_hold_bound_violations;
+                warn("TCC context %u transaction %llu token hold %llu "
+                     "cycles exceeds configured H_bound %llu cycles",
+                     m_version,
+                     static_cast<unsigned long long>(m_transaction_serial),
+                     static_cast<unsigned long long>(cycles),
+                     static_cast<unsigned long long>(bound));
+            }
+        }
+    }
     DPRINTF(RubySequencer,
             "TCC_FIFO event=token_release core=%u tx=%llu hold_cycles=%llu\n",
             m_version,
@@ -1305,11 +1405,11 @@ TCCSequencer::recordTerminalEvent()
 }
 
 void
-TCCSequencer::clearTransaction()
+TCCSequencer::clearTransaction(bool committed)
 {
     finishExecutionPhase();
     finishTokenWait();
-    finishTokenHold();
+    finishTokenHold(committed);
     finishPacketWait();
     finishTimestampOrderWait();
     finishConflictCommitDeferral();
@@ -1451,7 +1551,7 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding, bool restart)
             m_restart_pending = false;
         }
     }
-    clearTransaction();
+    clearTransaction(false);
 }
 
 bool
@@ -2125,7 +2225,7 @@ TCCSequencer::tmCommit()
         ++m_tcc_oversize_commit_packets;
     m_ruby_system->tccReleaseCommit(m_version, true);
     finishCommitWait();
-    clearTransaction();
+    clearTransaction(true);
     m_consecutive_conflict_aborts = 0;
     m_restart_backoff_cycles = Cycles(1);
     if (m_continuous_transactions) {

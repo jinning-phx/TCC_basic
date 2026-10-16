@@ -149,6 +149,7 @@ class RubySystem : public ClockedObject
         const std::set<Addr> &write_lines) const;
     int64_t tccCommitBlocker(uint32_t context_id) const;
     void tccCancelCommit(uint32_t context_id);
+    uint64_t tccCommitPacketSerializationCycles(uint64_t packet_bytes) const;
     bool tccCommitPacketReady(uint32_t context_id, uint64_t packet_bytes);
     void tccReleaseCommit(uint32_t context_id, bool committed);
     void tccRegisterOrdered(uint64_t sequence, uint64_t phase);

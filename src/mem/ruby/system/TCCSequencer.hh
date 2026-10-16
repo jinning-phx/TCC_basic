@@ -119,7 +119,8 @@ class TCCSequencer : public Sequencer
     void recordTokenBlocker(int64_t blocker);
     void finishTokenBlockerSegment();
     void finishTokenWait();
-    void finishTokenHold();
+    void finishTokenHold(bool committed);
+    uint64_t tokenHoldBoundCycles() const;
     void finishPacketWait();
     void finishCommitInstallWait();
     void finishCommitL1PublishWait();
@@ -131,7 +132,7 @@ class TCCSequencer : public Sequencer
     void recordCommitProgress();
     void validateTransactionState(const char *where) const;
     void recordTerminalEvent();
-    void clearTransaction();
+    void clearTransaction(bool committed);
     bool buildCommitLine(Addr line, DataBlock &data) const;
     void injectCommitData(Addr line, uint64_t order, const DataBlock &data);
     void injectCommitLine(
@@ -158,6 +159,12 @@ class TCCSequencer : public Sequencer
     const unsigned m_retry_priority_min_aborts;
     const unsigned m_retry_priority_max_cycles;
     const unsigned m_retry_priority_progress_margin_instructions;
+    const bool m_token_hold_bound_check;
+    const unsigned m_bound_collect_cycles_per_line;
+    const unsigned m_bound_install_cycles_per_line;
+    const unsigned m_bound_l1_ack_cycles_per_message;
+    const unsigned m_bound_release_cycles_per_line;
+    const unsigned m_bound_control_cycles;
 
     bool m_tm_active = false;
     bool m_doomed = false;
@@ -331,6 +338,11 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_token_hold_cycles;
     statistics::Scalar m_tcc_max_token_hold_cycles;
     statistics::Scalar m_tcc_token_hold_transactions;
+    statistics::Scalar m_tcc_configured_token_hold_bound_cycles;
+    statistics::Scalar m_tcc_token_hold_bound_checks;
+    statistics::Scalar m_tcc_token_hold_bound_violations;
+    statistics::Scalar m_tcc_token_hold_bound_overflow_exclusions;
+    statistics::Scalar m_tcc_max_checked_token_hold_cycles;
     statistics::Scalar m_tcc_fifo_enqueues;
     statistics::Scalar m_tcc_fifo_grants;
     statistics::Scalar m_tcc_fifo_cancellations;

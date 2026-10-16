@@ -202,6 +202,26 @@ class TCCSequencer(RubySequencer):
     tcc_retry_priority_progress_margin_instructions = Param.Unsigned(
         0, "instructions beyond the prior conflict point protected on retry"
     )
+    tcc_token_hold_bound_check = Param.Bool(
+        False,
+        "check successful non-overflow token holds against a configured "
+        "static service bound",
+    )
+    tcc_bound_collect_cycles_per_line = Param.Unsigned(
+        0, "assumed worst-case collect service cycles per write-set line"
+    )
+    tcc_bound_install_cycles_per_line = Param.Unsigned(
+        0, "assumed worst-case directory install cycles per write-set line"
+    )
+    tcc_bound_l1_ack_cycles_per_message = Param.Unsigned(
+        0, "assumed worst-case L1 publication cycles per acknowledgement"
+    )
+    tcc_bound_release_cycles_per_line = Param.Unsigned(
+        0, "assumed worst-case atomic release cycles per write-set line"
+    )
+    tcc_bound_control_cycles = Param.Unsigned(
+        0, "fixed control margin included in the static token-hold bound"
+    )
 
 
 class DMASequencer(RubyPort):
