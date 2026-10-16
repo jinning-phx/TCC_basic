@@ -129,6 +129,17 @@ def define_options(parser):
         "--tcc-bound-control-cycles", type=int, default=0,
         help="fixed control margin included in the token-hold bound",
     )
+    parser.add_argument(
+        "--tcc-fifo-wcl-bound-check", action="store_true",
+        help=(
+            "check FIFO release-to-grant gaps and successful commit waits "
+            "against static P and WCL bounds"
+        ),
+    )
+    parser.add_argument(
+        "--tcc-bound-release-to-grant-cycles", type=int, default=0,
+        help="worst-case backlogged FIFO release-to-next-grant assumption",
+    )
     parser.add_argument("--tcc-adaptive-enqueue-threshold", type=int, default=1)
     parser.add_argument("--tcc-adaptive-bypass-limit", type=int, default=0)
     parser.add_argument("--tcc-adaptive-min-contenders", type=int, default=2)
@@ -247,6 +258,12 @@ def create_system(
             ),
             tcc_bound_control_cycles=(
                 options.tcc_bound_control_cycles
+            ),
+            tcc_fifo_wcl_bound_check=(
+                options.tcc_fifo_wcl_bound_check
+            ),
+            tcc_bound_release_to_grant_cycles=(
+                options.tcc_bound_release_to_grant_cycles
             ),
             clk_domain=clk_domain,
             ruby_system=ruby_system,

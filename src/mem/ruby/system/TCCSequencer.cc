@@ -85,6 +85,9 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_bound_release_cycles_per_line(
           p.tcc_bound_release_cycles_per_line),
       m_bound_control_cycles(p.tcc_bound_control_cycles),
+      m_fifo_wcl_bound_check(p.tcc_fifo_wcl_bound_check),
+      m_bound_release_to_grant_cycles(
+          p.tcc_bound_release_to_grant_cycles),
       ADD_STAT(m_tm_begins, "TCC transaction begin operations"),
       ADD_STAT(m_tm_commits, "successfully committed TCC transactions"),
       ADD_STAT(m_tm_aborts, "aborted TCC transactions"),
@@ -257,6 +260,38 @@ TCCSequencer::TCCSequencer(const Params &p)
                "successful overflow transactions excluded from H_bound"),
       ADD_STAT(m_tcc_max_checked_token_hold_cycles,
                "maximum non-overflow successful token hold checked"),
+      ADD_STAT(m_tcc_configured_packet_bound_cycles,
+               "configured commit-packet serialization bound"),
+      ADD_STAT(m_tcc_configured_collect_bound_cycles,
+               "configured commit-data collection bound"),
+      ADD_STAT(m_tcc_configured_install_bound_cycles,
+               "configured directory installation bound"),
+      ADD_STAT(m_tcc_configured_l1_publish_bound_cycles,
+               "configured multicast L1 publication bound"),
+      ADD_STAT(m_tcc_configured_publish_bound_cycles,
+               "configured parallel publication bound"),
+      ADD_STAT(m_tcc_configured_release_bound_cycles,
+               "configured atomic-release bound"),
+      ADD_STAT(m_tcc_configured_control_bound_cycles,
+               "configured residual control bound"),
+      ADD_STAT(m_tcc_token_hold_phase_bound_checks,
+               "individual token-hold phases checked against bounds"),
+      ADD_STAT(m_tcc_token_hold_phase_bound_violations,
+               "individual token-hold phases exceeding their bounds"),
+      ADD_STAT(m_tcc_max_checked_packet_cycles,
+               "maximum checked commit-packet serialization time"),
+      ADD_STAT(m_tcc_max_checked_collect_cycles,
+               "maximum checked commit-data collection time"),
+      ADD_STAT(m_tcc_max_checked_install_cycles,
+               "maximum checked directory installation time"),
+      ADD_STAT(m_tcc_max_checked_l1_publish_cycles,
+               "maximum checked multicast L1 publication time"),
+      ADD_STAT(m_tcc_max_checked_publish_cycles,
+               "maximum checked parallel publication time"),
+      ADD_STAT(m_tcc_max_checked_release_cycles,
+               "maximum checked atomic-release time"),
+      ADD_STAT(m_tcc_max_checked_control_cycles,
+               "maximum checked residual control time"),
       ADD_STAT(m_tcc_fifo_enqueues,
                "commit requests admitted to the strict FIFO"),
       ADD_STAT(m_tcc_fifo_grants,
@@ -279,6 +314,26 @@ TCCSequencer::TCCSequencer(const Params &p)
                "maximum backlogged release-to-next-grant gap in cycles"),
       ADD_STAT(m_tcc_fifo_release_to_grant_samples,
                "FIFO grants preceded by a backlogged token release"),
+      ADD_STAT(m_tcc_configured_release_to_grant_bound_cycles,
+               "configured FIFO backlogged release-to-grant bound"),
+      ADD_STAT(m_tcc_release_to_grant_bound_checks,
+               "FIFO release-to-grant gaps checked against P_bound"),
+      ADD_STAT(m_tcc_release_to_grant_bound_violations,
+               "FIFO release-to-grant gaps exceeding P_bound"),
+      ADD_STAT(m_tcc_max_checked_release_to_grant_cycles,
+               "maximum FIFO release-to-grant gap checked"),
+      ADD_STAT(m_tcc_configured_fifo_wcl_bound_cycles,
+               "configured FIFO commit-wait worst-case latency bound"),
+      ADD_STAT(m_tcc_fifo_wcl_bound_checks,
+               "successful FIFO commits checked against WCL_bound"),
+      ADD_STAT(m_tcc_fifo_wcl_bound_violations,
+               "successful FIFO commits exceeding WCL_bound"),
+      ADD_STAT(m_tcc_fifo_wcl_bound_overflow_exclusions,
+               "overflow transactions excluded from FIFO WCL_bound"),
+      ADD_STAT(m_tcc_fifo_wcl_bound_ordered_exclusions,
+               "ordered transactions excluded from FIFO WCL_bound"),
+      ADD_STAT(m_tcc_max_checked_fifo_wcl_cycles,
+               "maximum successful FIFO commit wait checked"),
       ADD_STAT(m_tcc_packet_wait_cycles,
                "cycles spent on modeled commit-packet serialization"),
       ADD_STAT(m_tcc_max_packet_wait_cycles,
@@ -394,6 +449,18 @@ TCCSequencer::TCCSequencer(const Params &p)
                   !m_bound_release_cycles_per_line),
              "TCC token-hold bound checking requires non-zero collect, "
              "install, L1-ack, and release service assumptions");
+    fatal_if(m_fifo_wcl_bound_check && !m_token_hold_bound_check,
+             "FIFO WCL checking requires token-hold bound checking");
+    fatal_if(m_fifo_wcl_bound_check &&
+                 !m_ruby_system->tccFairCommitArbiter(),
+             "FIFO WCL checking requires the strict fair FIFO arbiter");
+    fatal_if(m_fifo_wcl_bound_check &&
+                 !m_bound_release_to_grant_cycles,
+             "FIFO WCL checking requires a non-zero release-to-grant bound");
+    fatal_if(m_fifo_wcl_bound_check &&
+                 (m_conflict_aware_commit_deferral ||
+                  m_retry_priority_deferral),
+             "FIFO WCL checking does not cover pre-FIFO commit deferral");
     fatal_if(s_by_context.count(m_version),
              "Multiple TCC sequencers registered for context %u", m_version);
 
@@ -886,6 +953,12 @@ TCCSequencer::tmBegin()
     m_retry_priority_blocker_transaction = 0;
     m_retry_priority_budget_exhausted = false;
     m_retry_priority_consumed_cycles = 0;
+    m_current_packet_wait_cycles = 0;
+    m_current_collect_wait_cycles = 0;
+    m_current_install_wait_cycles = 0;
+    m_current_l1_publish_wait_cycles = 0;
+    m_current_publish_wait_cycles = 0;
+    m_current_release_wait_cycles = 0;
     m_transaction_timestamp = m_ruby_system->tccAllocateTimestamp();
     fatal_if(m_transaction_serial == std::numeric_limits<uint64_t>::max(),
              "TCC transaction serial space exhausted");
@@ -917,7 +990,7 @@ TCCSequencer::tmBeginOrdered(uint64_t sequence, uint64_t phase)
 }
 
 void
-TCCSequencer::finishCommitWait()
+TCCSequencer::finishCommitWait(bool committed)
 {
     if (!m_commit_waiting)
         return;
@@ -928,6 +1001,28 @@ TCCSequencer::finishCommitWait()
         m_tm_max_commit_wait_cycles = cycles;
     ++m_tm_commit_wait_transactions;
     m_tm_commit_wait_distribution.sample(cycles);
+    if (m_fifo_wcl_bound_check && committed) {
+        if (m_write_overflowed) {
+            ++m_tcc_fifo_wcl_bound_overflow_exclusions;
+        } else if (m_ordered) {
+            ++m_tcc_fifo_wcl_bound_ordered_exclusions;
+        } else {
+            const uint64_t bound = fifoWclBoundCycles();
+            m_tcc_configured_fifo_wcl_bound_cycles = bound;
+            ++m_tcc_fifo_wcl_bound_checks;
+            if (cycles > m_tcc_max_checked_fifo_wcl_cycles.value())
+                m_tcc_max_checked_fifo_wcl_cycles = cycles;
+            if (cycles > bound) {
+                ++m_tcc_fifo_wcl_bound_violations;
+                warn("TCC context %u transaction %llu commit wait %llu "
+                     "cycles exceeds configured FIFO WCL_bound %llu cycles",
+                     m_version,
+                     static_cast<unsigned long long>(m_transaction_serial),
+                     static_cast<unsigned long long>(cycles),
+                     static_cast<unsigned long long>(bound));
+            }
+        }
+    }
     m_commit_waiting = false;
 }
 
@@ -1065,8 +1160,8 @@ TCCSequencer::finishTokenWait()
     m_token_wait_start_tick = 0;
 }
 
-uint64_t
-TCCSequencer::tokenHoldBoundCycles() const
+TCCSequencer::TokenHoldBudget
+TCCSequencer::tokenHoldBudget() const
 {
     const uint64_t lines = m_write_set_capacity;
     const uint64_t cores = m_ruby_system->tccSequencerCount();
@@ -1077,27 +1172,54 @@ TCCSequencer::tokenHoldBoundCycles() const
         "commit-packet bytes per line");
     const uint64_t packet_bytes = checkedBoundMultiply(
         lines, bytes_per_line, "commit-packet capacity");
-    const uint64_t packet =
+    TokenHoldBudget budget;
+    budget.packet =
         m_ruby_system->tccCommitPacketSerializationCycles(packet_bytes);
-    const uint64_t collect = checkedBoundMultiply(
+    budget.collect = checkedBoundMultiply(
         lines, m_bound_collect_cycles_per_line, "collect service");
-    const uint64_t install = checkedBoundMultiply(
+    budget.install = checkedBoundMultiply(
         lines, m_bound_install_cycles_per_line, "directory install service");
     const uint64_t l1_messages = checkedBoundMultiply(
         lines, cores, "L1 acknowledgement count");
-    const uint64_t l1_publish = checkedBoundMultiply(
+    budget.l1Publish = checkedBoundMultiply(
         l1_messages, m_bound_l1_ack_cycles_per_message,
         "L1 publication service");
-    const uint64_t release = checkedBoundMultiply(
+    budget.publish = std::max(budget.install, budget.l1Publish);
+    budget.release = checkedBoundMultiply(
         lines, m_bound_release_cycles_per_line, "atomic release service");
+    budget.control = m_bound_control_cycles;
 
-    uint64_t bound = packet;
-    bound = checkedBoundAdd(bound, collect, "collect phase");
-    bound = checkedBoundAdd(
-        bound, std::max(install, l1_publish), "parallel publish phase");
-    bound = checkedBoundAdd(bound, release, "release phase");
-    return checkedBoundAdd(bound, m_bound_control_cycles,
-                           "fixed control margin");
+    budget.total = budget.packet;
+    budget.total = checkedBoundAdd(
+        budget.total, budget.collect, "collect phase");
+    budget.total = checkedBoundAdd(
+        budget.total, budget.publish, "parallel publish phase");
+    budget.total = checkedBoundAdd(
+        budget.total, budget.release, "release phase");
+    budget.total = checkedBoundAdd(
+        budget.total, budget.control, "fixed control margin");
+    return budget;
+}
+
+uint64_t
+TCCSequencer::tokenHoldBoundCycles() const
+{
+    return tokenHoldBudget().total;
+}
+
+uint64_t
+TCCSequencer::fifoWclBoundCycles() const
+{
+    const uint64_t cores = m_ruby_system->tccSequencerCount();
+    fatal_if(!cores, "TCC FIFO WCL bound requires a registered sequencer");
+    const uint64_t hold = tokenHoldBoundCycles();
+    const uint64_t service = checkedBoundAdd(
+        hold, m_bound_release_to_grant_cycles, "H_bound + P_bound");
+    const uint64_t requests_ahead = checkedBoundMultiply(
+        cores - 1, service, "FIFO requests ahead");
+    uint64_t bound = checkedBoundAdd(1, requests_ahead,
+                                     "commit-attempt admission cycle");
+    return checkedBoundAdd(bound, hold, "target token hold");
 }
 
 void
@@ -1116,20 +1238,80 @@ TCCSequencer::finishTokenHold(bool committed)
         if (m_write_overflowed) {
             ++m_tcc_token_hold_bound_overflow_exclusions;
         } else {
-            const uint64_t bound = tokenHoldBoundCycles();
-            m_tcc_configured_token_hold_bound_cycles = bound;
+            const TokenHoldBudget budget = tokenHoldBudget();
+            m_tcc_configured_token_hold_bound_cycles = budget.total;
+            m_tcc_configured_packet_bound_cycles = budget.packet;
+            m_tcc_configured_collect_bound_cycles = budget.collect;
+            m_tcc_configured_install_bound_cycles = budget.install;
+            m_tcc_configured_l1_publish_bound_cycles = budget.l1Publish;
+            m_tcc_configured_publish_bound_cycles = budget.publish;
+            m_tcc_configured_release_bound_cycles = budget.release;
+            m_tcc_configured_control_bound_cycles = budget.control;
             ++m_tcc_token_hold_bound_checks;
             if (cycles > m_tcc_max_checked_token_hold_cycles.value())
                 m_tcc_max_checked_token_hold_cycles = cycles;
-            if (cycles > bound) {
+            if (cycles > budget.total) {
                 ++m_tcc_token_hold_bound_violations;
                 warn("TCC context %u transaction %llu token hold %llu "
                      "cycles exceeds configured H_bound %llu cycles",
                      m_version,
                      static_cast<unsigned long long>(m_transaction_serial),
                      static_cast<unsigned long long>(cycles),
-                     static_cast<unsigned long long>(bound));
+                     static_cast<unsigned long long>(budget.total));
             }
+
+            uint64_t accounted = checkedBoundAdd(
+                m_current_packet_wait_cycles,
+                m_current_collect_wait_cycles,
+                "observed packet and collect phases");
+            accounted = checkedBoundAdd(
+                accounted, m_current_publish_wait_cycles,
+                "observed publish phase");
+            accounted = checkedBoundAdd(
+                accounted, m_current_release_wait_cycles,
+                "observed release phase");
+            fatal_if(accounted > cycles,
+                     "TCC context %u transaction %llu phase sum %llu "
+                     "exceeds token hold %llu cycles",
+                     m_version,
+                     static_cast<unsigned long long>(m_transaction_serial),
+                     static_cast<unsigned long long>(accounted),
+                     static_cast<unsigned long long>(cycles));
+            const uint64_t control = cycles - accounted;
+
+            auto check_phase = [this](const char *name, uint64_t actual,
+                                      uint64_t bound,
+                                      statistics::Scalar &maximum) {
+                ++m_tcc_token_hold_phase_bound_checks;
+                if (actual > maximum.value())
+                    maximum = actual;
+                if (actual > bound) {
+                    ++m_tcc_token_hold_phase_bound_violations;
+                    warn("TCC context %u transaction %llu %s phase %llu "
+                         "cycles exceeds configured bound %llu cycles",
+                         m_version,
+                         static_cast<unsigned long long>(
+                             m_transaction_serial),
+                         name,
+                         static_cast<unsigned long long>(actual),
+                         static_cast<unsigned long long>(bound));
+                }
+            };
+            check_phase("packet", m_current_packet_wait_cycles,
+                        budget.packet, m_tcc_max_checked_packet_cycles);
+            check_phase("collect", m_current_collect_wait_cycles,
+                        budget.collect, m_tcc_max_checked_collect_cycles);
+            check_phase("install", m_current_install_wait_cycles,
+                        budget.install, m_tcc_max_checked_install_cycles);
+            check_phase("l1-publish", m_current_l1_publish_wait_cycles,
+                        budget.l1Publish,
+                        m_tcc_max_checked_l1_publish_cycles);
+            check_phase("publish", m_current_publish_wait_cycles,
+                        budget.publish, m_tcc_max_checked_publish_cycles);
+            check_phase("release", m_current_release_wait_cycles,
+                        budget.release, m_tcc_max_checked_release_cycles);
+            check_phase("control", control, budget.control,
+                        m_tcc_max_checked_control_cycles);
         }
     }
     DPRINTF(RubySequencer,
@@ -1153,6 +1335,7 @@ TCCSequencer::finishPacketWait()
         m_tcc_max_packet_wait_cycles = cycles;
     ++m_tcc_packet_wait_transactions;
     m_tcc_packet_wait_cycle_distribution.sample(cycles);
+    m_current_packet_wait_cycles = cycles;
     m_packet_wait_active = false;
     m_packet_wait_start_tick = 0;
 }
@@ -1464,6 +1647,12 @@ TCCSequencer::clearTransaction(bool committed)
     m_token_blocker_start_tick = 0;
     m_retry_priority_blocker_context = -1;
     m_retry_priority_blocker_transaction = 0;
+    m_current_packet_wait_cycles = 0;
+    m_current_collect_wait_cycles = 0;
+    m_current_install_wait_cycles = 0;
+    m_current_l1_publish_wait_cycles = 0;
+    m_current_publish_wait_cycles = 0;
+    m_current_release_wait_cycles = 0;
     m_read_versions.clear();
     m_write_buffer.clear();
     m_write_lines.clear();
@@ -1485,7 +1674,7 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding, bool restart)
             static_cast<unsigned long long>(m_transaction_serial),
             conflict ? "conflict" : (restart ? "restart" : "explicit"));
     recordTerminalEvent();
-    finishCommitWait();
+    finishCommitWait(false);
     finishExecutionPhase();
     const uint64_t aborted_cycles = static_cast<uint64_t>(
         ticksToCycles(curTick() - m_begin_tick));
@@ -1694,6 +1883,22 @@ TCCSequencer::tccRecordFifoReleaseToGrant(Tick release_tick)
         m_tcc_fifo_max_release_to_grant_cycles = cycles;
     ++m_tcc_fifo_release_to_grant_samples;
     m_tcc_fifo_release_to_grant_distribution.sample(cycles);
+    if (m_fifo_wcl_bound_check) {
+        m_tcc_configured_release_to_grant_bound_cycles =
+            m_bound_release_to_grant_cycles;
+        ++m_tcc_release_to_grant_bound_checks;
+        if (cycles > m_tcc_max_checked_release_to_grant_cycles.value())
+            m_tcc_max_checked_release_to_grant_cycles = cycles;
+        if (cycles > m_bound_release_to_grant_cycles) {
+            ++m_tcc_release_to_grant_bound_violations;
+            warn("TCC context %u transaction %llu release-to-grant gap "
+                 "%llu cycles exceeds configured P_bound %u cycles",
+                 m_version,
+                 static_cast<unsigned long long>(m_transaction_serial),
+                 static_cast<unsigned long long>(cycles),
+                 m_bound_release_to_grant_cycles);
+        }
+    }
     DPRINTF(RubySequencer,
             "TCC_FIFO event=service_gap core=%u tx=%llu release=%llu "
             "grant=%llu gap_cycles=%llu\n",
@@ -1780,6 +1985,7 @@ TCCSequencer::finishCommitInstallWait()
     if (cycles > m_tcc_max_commit_install_wait_cycles.value())
         m_tcc_max_commit_install_wait_cycles = cycles;
     ++m_tcc_commit_install_wait_transactions;
+    m_current_install_wait_cycles = cycles;
     m_commit_install_completion_tick = curTick();
     m_commit_install_wait_active = false;
 }
@@ -1797,6 +2003,7 @@ TCCSequencer::finishCommitL1PublishWait()
     if (cycles > m_tcc_max_commit_l1_publish_wait_cycles.value())
         m_tcc_max_commit_l1_publish_wait_cycles = cycles;
     ++m_tcc_commit_l1_publish_wait_transactions;
+    m_current_l1_publish_wait_cycles = cycles;
     m_commit_l1_publish_completion_tick = curTick();
     m_commit_l1_publish_wait_active = false;
 }
@@ -1816,6 +2023,7 @@ TCCSequencer::finishCommitPublishPhase()
     if (cycles > m_tcc_max_commit_publish_wait_cycles.value())
         m_tcc_max_commit_publish_wait_cycles = cycles;
     m_tcc_commit_publish_wait_distribution.sample(cycles);
+    m_current_publish_wait_cycles = cycles;
     if (m_commit_install_completion_tick >
         m_commit_l1_publish_completion_tick) {
         ++m_tcc_publish_install_tail_transactions;
@@ -1852,6 +2060,7 @@ TCCSequencer::tccObserveCommitDataAck(Addr line, uint64_t order)
         if (cycles > m_tcc_max_commit_data_wait_cycles.value())
             m_tcc_max_commit_data_wait_cycles = cycles;
         m_tcc_commit_data_wait_distribution.sample(cycles);
+        m_current_collect_wait_cycles = cycles;
         m_commit_data_wait_start_tick = 0;
         tccNotifyCommitReady();
     }
@@ -1921,6 +2130,7 @@ TCCSequencer::tccObserveCommitReleaseAck(Addr line, uint64_t order)
         if (cycles > m_tcc_max_commit_release_wait_cycles.value())
             m_tcc_max_commit_release_wait_cycles = cycles;
         m_tcc_commit_release_wait_distribution.sample(cycles);
+        m_current_release_wait_cycles = cycles;
         m_commit_release_wait_start_tick = 0;
         tccNotifyCommitReady();
     }
@@ -2224,7 +2434,7 @@ TCCSequencer::tmCommit()
     if (m_write_lines.size() > m_write_set_capacity)
         ++m_tcc_oversize_commit_packets;
     m_ruby_system->tccReleaseCommit(m_version, true);
-    finishCommitWait();
+    finishCommitWait(true);
     clearTransaction(true);
     m_consecutive_conflict_aborts = 0;
     m_restart_backoff_cycles = Cycles(1);

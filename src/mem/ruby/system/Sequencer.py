@@ -222,6 +222,13 @@ class TCCSequencer(RubySequencer):
     tcc_bound_control_cycles = Param.Unsigned(
         0, "fixed control margin included in the static token-hold bound"
     )
+    tcc_fifo_wcl_bound_check = Param.Bool(
+        False,
+        "check FIFO service gaps and successful commit waits against static bounds",
+    )
+    tcc_bound_release_to_grant_cycles = Param.Unsigned(
+        0, "assumed worst-case cycles from a backlogged release to next grant"
+    )
 
 
 class DMASequencer(RubyPort):

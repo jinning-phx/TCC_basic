@@ -111,7 +111,19 @@ class TCCSequencer : public Sequencer
     void tracePacketBytes(const char *event, PacketPtr pkt) const;
     void traceNonTransactionalStore(PacketPtr pkt) const;
     void markImmediate(PacketPtr pkt);
-    void finishCommitWait();
+    struct TokenHoldBudget
+    {
+        uint64_t packet = 0;
+        uint64_t collect = 0;
+        uint64_t install = 0;
+        uint64_t l1Publish = 0;
+        uint64_t publish = 0;
+        uint64_t release = 0;
+        uint64_t control = 0;
+        uint64_t total = 0;
+    };
+
+    void finishCommitWait(bool committed);
     void finishTimestampOrderWait();
     void finishConflictCommitDeferral();
     void finishRetryPriorityDeferral();
@@ -120,7 +132,9 @@ class TCCSequencer : public Sequencer
     void finishTokenBlockerSegment();
     void finishTokenWait();
     void finishTokenHold(bool committed);
+    TokenHoldBudget tokenHoldBudget() const;
     uint64_t tokenHoldBoundCycles() const;
+    uint64_t fifoWclBoundCycles() const;
     void finishPacketWait();
     void finishCommitInstallWait();
     void finishCommitL1PublishWait();
@@ -165,6 +179,8 @@ class TCCSequencer : public Sequencer
     const unsigned m_bound_l1_ack_cycles_per_message;
     const unsigned m_bound_release_cycles_per_line;
     const unsigned m_bound_control_cycles;
+    const bool m_fifo_wcl_bound_check;
+    const unsigned m_bound_release_to_grant_cycles;
 
     bool m_tm_active = false;
     bool m_doomed = false;
@@ -241,6 +257,12 @@ class TCCSequencer : public Sequencer
     uint64_t m_first_conflict_age_instructions = 0;
     Cycles m_restart_backoff_cycles = Cycles(1);
     uint64_t m_consecutive_conflict_aborts = 0;
+    uint64_t m_current_packet_wait_cycles = 0;
+    uint64_t m_current_collect_wait_cycles = 0;
+    uint64_t m_current_install_wait_cycles = 0;
+    uint64_t m_current_l1_publish_wait_cycles = 0;
+    uint64_t m_current_publish_wait_cycles = 0;
+    uint64_t m_current_release_wait_cycles = 0;
 
     std::map<Addr, uint64_t> m_read_versions;
     std::map<Addr, uint8_t> m_write_buffer;
@@ -343,6 +365,22 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_token_hold_bound_violations;
     statistics::Scalar m_tcc_token_hold_bound_overflow_exclusions;
     statistics::Scalar m_tcc_max_checked_token_hold_cycles;
+    statistics::Scalar m_tcc_configured_packet_bound_cycles;
+    statistics::Scalar m_tcc_configured_collect_bound_cycles;
+    statistics::Scalar m_tcc_configured_install_bound_cycles;
+    statistics::Scalar m_tcc_configured_l1_publish_bound_cycles;
+    statistics::Scalar m_tcc_configured_publish_bound_cycles;
+    statistics::Scalar m_tcc_configured_release_bound_cycles;
+    statistics::Scalar m_tcc_configured_control_bound_cycles;
+    statistics::Scalar m_tcc_token_hold_phase_bound_checks;
+    statistics::Scalar m_tcc_token_hold_phase_bound_violations;
+    statistics::Scalar m_tcc_max_checked_packet_cycles;
+    statistics::Scalar m_tcc_max_checked_collect_cycles;
+    statistics::Scalar m_tcc_max_checked_install_cycles;
+    statistics::Scalar m_tcc_max_checked_l1_publish_cycles;
+    statistics::Scalar m_tcc_max_checked_publish_cycles;
+    statistics::Scalar m_tcc_max_checked_release_cycles;
+    statistics::Scalar m_tcc_max_checked_control_cycles;
     statistics::Scalar m_tcc_fifo_enqueues;
     statistics::Scalar m_tcc_fifo_grants;
     statistics::Scalar m_tcc_fifo_cancellations;
@@ -354,6 +392,16 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_fifo_release_to_grant_cycles;
     statistics::Scalar m_tcc_fifo_max_release_to_grant_cycles;
     statistics::Scalar m_tcc_fifo_release_to_grant_samples;
+    statistics::Scalar m_tcc_configured_release_to_grant_bound_cycles;
+    statistics::Scalar m_tcc_release_to_grant_bound_checks;
+    statistics::Scalar m_tcc_release_to_grant_bound_violations;
+    statistics::Scalar m_tcc_max_checked_release_to_grant_cycles;
+    statistics::Scalar m_tcc_configured_fifo_wcl_bound_cycles;
+    statistics::Scalar m_tcc_fifo_wcl_bound_checks;
+    statistics::Scalar m_tcc_fifo_wcl_bound_violations;
+    statistics::Scalar m_tcc_fifo_wcl_bound_overflow_exclusions;
+    statistics::Scalar m_tcc_fifo_wcl_bound_ordered_exclusions;
+    statistics::Scalar m_tcc_max_checked_fifo_wcl_cycles;
     statistics::Scalar m_tcc_packet_wait_cycles;
     statistics::Scalar m_tcc_max_packet_wait_cycles;
     statistics::Scalar m_tcc_packet_wait_transactions;

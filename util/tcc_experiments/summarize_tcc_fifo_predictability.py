@@ -46,6 +46,36 @@ STAT_SUFFIXES = {
     "h_bound_overflow_exclusions":
         "m_tcc_token_hold_bound_overflow_exclusions",
     "max_checked_token_hold": "m_tcc_max_checked_token_hold_cycles",
+    "configured_packet_bound": "m_tcc_configured_packet_bound_cycles",
+    "configured_collect_bound": "m_tcc_configured_collect_bound_cycles",
+    "configured_install_bound": "m_tcc_configured_install_bound_cycles",
+    "configured_l1_publish_bound":
+        "m_tcc_configured_l1_publish_bound_cycles",
+    "configured_publish_bound": "m_tcc_configured_publish_bound_cycles",
+    "configured_release_bound": "m_tcc_configured_release_bound_cycles",
+    "configured_control_bound": "m_tcc_configured_control_bound_cycles",
+    "phase_bound_checks": "m_tcc_token_hold_phase_bound_checks",
+    "phase_bound_violations": "m_tcc_token_hold_phase_bound_violations",
+    "max_checked_packet": "m_tcc_max_checked_packet_cycles",
+    "max_checked_collect": "m_tcc_max_checked_collect_cycles",
+    "max_checked_install": "m_tcc_max_checked_install_cycles",
+    "max_checked_l1_publish": "m_tcc_max_checked_l1_publish_cycles",
+    "max_checked_publish": "m_tcc_max_checked_publish_cycles",
+    "max_checked_release": "m_tcc_max_checked_release_cycles",
+    "max_checked_control": "m_tcc_max_checked_control_cycles",
+    "configured_p_bound":
+        "m_tcc_configured_release_to_grant_bound_cycles",
+    "p_bound_checks": "m_tcc_release_to_grant_bound_checks",
+    "p_bound_violations": "m_tcc_release_to_grant_bound_violations",
+    "max_checked_p": "m_tcc_max_checked_release_to_grant_cycles",
+    "configured_wcl_bound": "m_tcc_configured_fifo_wcl_bound_cycles",
+    "wcl_bound_checks": "m_tcc_fifo_wcl_bound_checks",
+    "wcl_bound_violations": "m_tcc_fifo_wcl_bound_violations",
+    "wcl_overflow_exclusions":
+        "m_tcc_fifo_wcl_bound_overflow_exclusions",
+    "wcl_ordered_exclusions":
+        "m_tcc_fifo_wcl_bound_ordered_exclusions",
+    "max_checked_wcl": "m_tcc_max_checked_fifo_wcl_cycles",
 }
 
 MAXIMUM_STATS = {
@@ -61,6 +91,24 @@ MAXIMUM_STATS = {
     "max_token_hold",
     "configured_h_bound",
     "max_checked_token_hold",
+    "configured_packet_bound",
+    "configured_collect_bound",
+    "configured_install_bound",
+    "configured_l1_publish_bound",
+    "configured_publish_bound",
+    "configured_release_bound",
+    "configured_control_bound",
+    "max_checked_packet",
+    "max_checked_collect",
+    "max_checked_install",
+    "max_checked_l1_publish",
+    "max_checked_publish",
+    "max_checked_release",
+    "max_checked_control",
+    "configured_p_bound",
+    "max_checked_p",
+    "configured_wcl_bound",
+    "max_checked_wcl",
 }
 
 FIELDS = [
@@ -124,6 +172,40 @@ FIELDS = [
     "static_h_bound_pass",
     "max_checked_token_hold_cycles",
     "min_h_bound_slack_cycles",
+    "configured_packet_bound_cycles",
+    "configured_collect_bound_cycles",
+    "configured_install_bound_cycles",
+    "configured_l1_publish_bound_cycles",
+    "configured_publish_bound_cycles",
+    "configured_release_bound_cycles",
+    "configured_control_bound_cycles",
+    "max_checked_packet_cycles",
+    "max_checked_collect_cycles",
+    "max_checked_install_cycles",
+    "max_checked_l1_publish_cycles",
+    "max_checked_publish_cycles",
+    "max_checked_release_cycles",
+    "max_checked_control_cycles",
+    "phase_bound_checks",
+    "phase_bound_violations",
+    "phase_bound_coverage_pass",
+    "phase_component_formula_pass",
+    "static_phase_bounds_pass",
+    "configured_p_bound_cycles",
+    "p_bound_checks",
+    "p_bound_violations",
+    "max_checked_p_cycles",
+    "p_bound_coverage_pass",
+    "static_p_bound_pass",
+    "configured_wcl_bound_cycles",
+    "wcl_bound_checks",
+    "wcl_bound_violations",
+    "wcl_overflow_exclusions",
+    "wcl_ordered_exclusions",
+    "max_checked_wcl_cycles",
+    "wcl_bound_coverage_pass",
+    "static_wcl_formula_pass",
+    "static_wcl_bound_pass",
     "decomposition_delta_cycles",
     "decomposition_pass",
     "measured_component_bound_cycles",
@@ -219,6 +301,29 @@ def summarize(root):
             + (cores - 1)
             * (values["max_token_hold"] + values["max_service_gap"])
             + values["max_token_hold"]
+        )
+        configured_component_total = (
+            values["configured_packet_bound"]
+            + values["configured_collect_bound"]
+            + values["configured_publish_bound"]
+            + values["configured_release_bound"]
+            + values["configured_control_bound"]
+        )
+        configured_wcl_formula = (
+            registered_boundary
+            + (cores - 1)
+            * (values["configured_h_bound"] +
+               values["configured_p_bound"])
+            + values["configured_h_bound"]
+        )
+        phase_pairs = (
+            ("max_checked_packet", "configured_packet_bound"),
+            ("max_checked_collect", "configured_collect_bound"),
+            ("max_checked_install", "configured_install_bound"),
+            ("max_checked_l1_publish", "configured_l1_publish_bound"),
+            ("max_checked_publish", "configured_publish_bound"),
+            ("max_checked_release", "configured_release_bound"),
+            ("max_checked_control", "configured_control_bound"),
         )
 
         row = {
@@ -320,6 +425,78 @@ def summarize(root):
             "min_h_bound_slack_cycles":
                 values["configured_h_bound"] -
                 values["max_checked_token_hold"],
+            "configured_packet_bound_cycles":
+                values["configured_packet_bound"],
+            "configured_collect_bound_cycles":
+                values["configured_collect_bound"],
+            "configured_install_bound_cycles":
+                values["configured_install_bound"],
+            "configured_l1_publish_bound_cycles":
+                values["configured_l1_publish_bound"],
+            "configured_publish_bound_cycles":
+                values["configured_publish_bound"],
+            "configured_release_bound_cycles":
+                values["configured_release_bound"],
+            "configured_control_bound_cycles":
+                values["configured_control_bound"],
+            "max_checked_packet_cycles": values["max_checked_packet"],
+            "max_checked_collect_cycles": values["max_checked_collect"],
+            "max_checked_install_cycles": values["max_checked_install"],
+            "max_checked_l1_publish_cycles":
+                values["max_checked_l1_publish"],
+            "max_checked_publish_cycles": values["max_checked_publish"],
+            "max_checked_release_cycles": values["max_checked_release"],
+            "max_checked_control_cycles": values["max_checked_control"],
+            "phase_bound_checks": values["phase_bound_checks"],
+            "phase_bound_violations": values["phase_bound_violations"],
+            "phase_bound_coverage_pass": int(
+                values["phase_bound_checks"] == 7 * values["h_bound_checks"]
+            ),
+            "phase_component_formula_pass": int(
+                values["configured_publish_bound"] ==
+                    max(values["configured_install_bound"],
+                        values["configured_l1_publish_bound"])
+                and configured_component_total ==
+                    values["configured_h_bound"]
+            ),
+            "static_phase_bounds_pass": int(
+                values["phase_bound_checks"] > 0
+                and values["phase_bound_violations"] == 0
+                and all(values[actual] <= values[bound]
+                        for actual, bound in phase_pairs)
+            ),
+            "configured_p_bound_cycles": values["configured_p_bound"],
+            "p_bound_checks": values["p_bound_checks"],
+            "p_bound_violations": values["p_bound_violations"],
+            "max_checked_p_cycles": values["max_checked_p"],
+            "p_bound_coverage_pass": int(
+                values["p_bound_checks"] == values["service_gap_samples"]
+            ),
+            "static_p_bound_pass": int(
+                values["p_bound_checks"] > 0
+                and values["p_bound_violations"] == 0
+                and values["max_checked_p"] <= values["configured_p_bound"]
+            ),
+            "configured_wcl_bound_cycles": values["configured_wcl_bound"],
+            "wcl_bound_checks": values["wcl_bound_checks"],
+            "wcl_bound_violations": values["wcl_bound_violations"],
+            "wcl_overflow_exclusions": values["wcl_overflow_exclusions"],
+            "wcl_ordered_exclusions": values["wcl_ordered_exclusions"],
+            "max_checked_wcl_cycles": values["max_checked_wcl"],
+            "wcl_bound_coverage_pass": int(
+                commits == values["wcl_bound_checks"]
+                    + values["wcl_overflow_exclusions"]
+                    + values["wcl_ordered_exclusions"]
+            ),
+            "static_wcl_formula_pass": int(
+                values["configured_wcl_bound"] == configured_wcl_formula
+            ),
+            "static_wcl_bound_pass": int(
+                values["wcl_bound_checks"] > 0
+                and values["wcl_bound_violations"] == 0
+                and values["max_checked_wcl"] <=
+                    values["configured_wcl_bound"]
+            ),
             "decomposition_delta_cycles": decomposition_delta,
             "decomposition_pass": int(
                 cancellations == 0 and decomposition_delta == 0
@@ -380,6 +557,14 @@ def main():
             or not row["decomposition_pass"]
             or not row["h_bound_coverage_pass"]
             or not row["static_h_bound_pass"]
+            or not row["phase_bound_coverage_pass"]
+            or not row["phase_component_formula_pass"]
+            or not row["static_phase_bounds_pass"]
+            or not row["p_bound_coverage_pass"]
+            or not row["static_p_bound_pass"]
+            or not row["wcl_bound_coverage_pass"]
+            or not row["static_wcl_formula_pass"]
+            or not row["static_wcl_bound_pass"]
             or not row["measured_bound_pass"]
             or row["release_to_grant_samples"] == 0
             or not row["publish_tail_conservation_pass"]
