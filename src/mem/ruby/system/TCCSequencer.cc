@@ -88,6 +88,8 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_fifo_wcl_bound_check(p.tcc_fifo_wcl_bound_check),
       m_bound_release_to_grant_cycles(
           p.tcc_bound_release_to_grant_cycles),
+      m_test_pretoken_delay_cycles(
+          p.tcc_test_pretoken_delay_cycles),
       ADD_STAT(m_tm_begins, "TCC transaction begin operations"),
       ADD_STAT(m_tm_commits, "successfully committed TCC transactions"),
       ADD_STAT(m_tm_aborts, "aborted TCC transactions"),
@@ -208,6 +210,9 @@ TCCSequencer::TCCSequencer(const Params &p)
                "maximum pre-token commit-data preparation wait"),
       ADD_STAT(m_tcc_commit_data_reprepares,
                "prepared commit snapshots rebuilt after version changes"),
+      ADD_STAT(m_tcc_test_pretoken_delay_activations,
+               "verification-only pauses after snapshot preparation and "
+               "before arbitration"),
       ADD_STAT(m_tcc_continuous_begins,
                "automatic begins after continuous commits"),
       ADD_STAT(m_tcc_conflict_backoff_events,
@@ -533,6 +538,9 @@ TCCSequencer::TCCSequencer(const Params &p)
                  (m_conflict_aware_commit_deferral ||
                   m_retry_priority_deferral),
              "FIFO WCL checking does not cover pre-FIFO commit deferral");
+    fatal_if(m_test_pretoken_delay_cycles && !m_event_driven_commit,
+             "The verification-only pre-token delay requires event-driven "
+             "commit wakeup");
     fatal_if(s_by_context.count(m_version),
              "Multiple TCC sequencers registered for context %u", m_version);
 
@@ -1001,6 +1009,8 @@ TCCSequencer::tmBegin()
     m_commit_packet_ready = false;
     m_commit_packet_bytes = 0;
     m_commit_data_prepared = false;
+    m_test_pretoken_delay_active = false;
+    m_test_pretoken_delay_consumed = false;
     m_prepared_commit_sequence = 0;
     m_prepared_packet_bytes = 0;
     m_commit_data_sent = false;
@@ -1807,6 +1817,12 @@ TCCSequencer::validateTransactionState(const char *where) const
                      (!m_commit_waiting || m_commit_data_prepared),
                  "TCC invariant failure at %s: context %u has an invalid "
                  "commit-data preparation wait", where, m_version);
+        fatal_if(m_test_pretoken_delay_active &&
+                     (!m_commit_waiting || !m_commit_data_prepared ||
+                      m_commit_token_acquired || m_commit_data_sent ||
+                      !m_test_pretoken_delay_consumed),
+                 "TCC invariant failure at %s: context %u has an invalid "
+                 "verification pre-token delay", where, m_version);
         fatal_if(m_commit_prepare_waiting_for_owner &&
                      (!m_commit_waiting || m_commit_data_prepared ||
                       m_commit_data_source_retry_scheduled),
@@ -1894,6 +1910,8 @@ TCCSequencer::validateTransactionState(const char *where) const
              m_commit_packet_bytes ||
              m_commit_data_prepared || m_prepared_commit_sequence ||
              m_prepared_packet_bytes || m_commit_data_sent ||
+             m_test_pretoken_delay_active ||
+             m_test_pretoken_delay_consumed ||
              m_commit_data_source_retry_scheduled ||
              m_commit_data_prepare_wait_active ||
              m_commit_prepare_waiting_for_owner ||
@@ -1960,6 +1978,8 @@ TCCSequencer::clearTransaction(bool committed)
     m_commit_packet_ready = false;
     m_commit_packet_bytes = 0;
     m_commit_data_prepared = false;
+    m_test_pretoken_delay_active = false;
+    m_test_pretoken_delay_consumed = false;
     m_prepared_commit_sequence = 0;
     m_prepared_packet_bytes = 0;
     m_commit_data_sent = false;
@@ -2755,6 +2775,40 @@ TCCSequencer::tmCommit()
             m_commit_prepare_waiting_for_owner = false;
             scheduleCommitDataSourceRetry();
             return false;
+        }
+        if (m_test_pretoken_delay_cycles) {
+            if (!m_test_pretoken_delay_consumed) {
+                const uint64_t serial = m_transaction_serial;
+                m_test_pretoken_delay_consumed = true;
+                m_test_pretoken_delay_active = true;
+                ++m_tcc_test_pretoken_delay_activations;
+                DPRINTF(RubySequencer,
+                        "TCC_TRACE {\"event\":\"PRETOKEN_TEST_PAUSE\","
+                        "\"core\":%u,\"tx\":%llu,\"cycles\":%u}\n",
+                        m_version,
+                        static_cast<unsigned long long>(serial),
+                        m_test_pretoken_delay_cycles);
+                schedule(new EventFunctionWrapper(
+                    [this, serial] {
+                        if (!m_test_pretoken_delay_active ||
+                            m_transaction_serial != serial) {
+                            return;
+                        }
+                        m_test_pretoken_delay_active = false;
+                        DPRINTF(RubySequencer,
+                                "TCC_TRACE {\"event\":"
+                                "\"PRETOKEN_TEST_RELEASE\",\"core\":%u,"
+                                "\"tx\":%llu}\n",
+                                m_version,
+                                static_cast<unsigned long long>(serial));
+                        tccNotifyCommitReady();
+                    }, "TCC verification pre-token delay"),
+                    clockEdge(Cycles(m_test_pretoken_delay_cycles)));
+                validateTransactionState("verification pre-token delay");
+                return false;
+            }
+            if (m_test_pretoken_delay_active)
+                return false;
         }
         for (const auto &[line, version] : m_read_versions) {
             if (m_ruby_system->tccVersion(line) != version) {

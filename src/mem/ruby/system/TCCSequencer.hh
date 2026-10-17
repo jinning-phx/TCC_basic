@@ -50,6 +50,9 @@ class TCCSequencer : public Sequencer
     bool tmCommitWaiting() const
     { return m_tm_active && m_commit_waiting; }
     bool tmCommitTokenAcquired() const { return m_commit_token_acquired; }
+    /** Verification-only observation of the prepared-before-token gate. */
+    bool tccTestPretokenDelayActive() const
+    { return m_test_pretoken_delay_active; }
     Tick tmCommitAttemptTick() const { return m_commit_attempt_tick; }
     Tick tmBeginTick() const { return m_begin_tick; }
     uint64_t tmTimestamp() const
@@ -197,6 +200,7 @@ class TCCSequencer : public Sequencer
     const unsigned m_bound_control_cycles;
     const bool m_fifo_wcl_bound_check;
     const unsigned m_bound_release_to_grant_cycles;
+    const unsigned m_test_pretoken_delay_cycles;
 
     bool m_tm_active = false;
     bool m_doomed = false;
@@ -225,6 +229,8 @@ class TCCSequencer : public Sequencer
     bool m_commit_packet_ready = false;
     uint64_t m_commit_packet_bytes = 0;
     bool m_commit_data_prepared = false;
+    bool m_test_pretoken_delay_active = false;
+    bool m_test_pretoken_delay_consumed = false;
     uint64_t m_prepared_commit_sequence = 0;
     uint64_t m_prepared_packet_bytes = 0;
     bool m_commit_data_sent = false;
@@ -368,6 +374,7 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_commit_data_prepare_wait_transactions;
     statistics::Scalar m_tcc_max_commit_data_prepare_wait_cycles;
     statistics::Scalar m_tcc_commit_data_reprepares;
+    statistics::Scalar m_tcc_test_pretoken_delay_activations;
     statistics::Scalar m_tcc_continuous_begins;
     statistics::Scalar m_tcc_conflict_backoff_events;
     statistics::Scalar m_tcc_conflict_backoff_cycles;

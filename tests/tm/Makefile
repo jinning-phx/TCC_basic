@@ -21,7 +21,8 @@ V25_TESTS := tm_smoke_v25 tcc_visibility_v25 tcc_clone_conflict_v25 \
 		tcc_ifetch_commit_collision_v25 tcc_ifetch_write_collision_v25 \
 		tcc_repeat_read_conflict_v25 \
 		tcc_blocking_commit_boundary_v25 \
-		tcc_empty_commit_v25
+		tcc_empty_commit_v25 \
+		tcc_pretoken_partial_reprepare_v25
 
 .PHONY: all clean m5
 
@@ -106,6 +107,9 @@ tcc_blocking_commit_boundary_v25: tcc_blocking_commit_boundary.c m5op.h $(M5_LIB
 	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
 
 tcc_empty_commit_v25: tcc_empty_commit.c m5op.h $(M5_LIB)
+	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
+
+tcc_pretoken_partial_reprepare_v25: tcc_pretoken_partial_reprepare.c m5op.h $(M5_LIB)
 	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
 
 clean:

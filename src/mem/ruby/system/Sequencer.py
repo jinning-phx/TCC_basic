@@ -229,6 +229,11 @@ class TCCSequencer(RubySequencer):
     tcc_bound_release_to_grant_cycles = Param.Unsigned(
         0, "assumed worst-case cycles from a backlogged release to next grant"
     )
+    tcc_test_pretoken_delay_cycles = Param.Unsigned(
+        0,
+        "verification-only delay after commit snapshot preparation and "
+        "before arbitration; zero disables the test gate",
+    )
 
 
 class DMASequencer(RubyPort):

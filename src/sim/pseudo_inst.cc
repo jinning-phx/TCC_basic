@@ -446,6 +446,14 @@ tmbeginordered(ThreadContext *tc, uint64_t sequence, uint64_t phase)
 }
 
 uint64_t
+tcctestpretokenready(ThreadContext *, uint64_t context_id)
+{
+    auto *sequencer = ruby::TCCSequencer::forContext(
+        static_cast<ContextID>(context_id));
+    return sequencer && sequencer->tccTestPretokenDelayActive();
+}
+
+uint64_t
 tmcommit(ThreadContext *tc)
 {
     auto *sequencer = ruby::TCCSequencer::forContext(tc->contextId());

@@ -140,6 +140,13 @@ def define_options(parser):
         "--tcc-bound-release-to-grant-cycles", type=int, default=0,
         help="worst-case backlogged FIFO release-to-next-grant assumption",
     )
+    parser.add_argument(
+        "--tcc-test-pretoken-delay-cycles", type=int, default=0,
+        help=(
+            "verification only: pause after preparing the commit snapshot "
+            "and before requesting arbitration"
+        ),
+    )
     parser.add_argument("--tcc-adaptive-enqueue-threshold", type=int, default=1)
     parser.add_argument("--tcc-adaptive-bypass-limit", type=int, default=0)
     parser.add_argument("--tcc-adaptive-min-contenders", type=int, default=2)
@@ -264,6 +271,9 @@ def create_system(
             ),
             tcc_bound_release_to_grant_cycles=(
                 options.tcc_bound_release_to_grant_cycles
+            ),
+            tcc_test_pretoken_delay_cycles=(
+                options.tcc_test_pretoken_delay_cycles
             ),
             clk_domain=clk_domain,
             ruby_system=ruby_system,

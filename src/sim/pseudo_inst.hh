@@ -115,6 +115,7 @@ uint64_t tmcommit(ThreadContext *tc);
 void tmabort(ThreadContext *tc);
 void tmrestart(ThreadContext *tc);
 void tmbeginordered(ThreadContext *tc, uint64_t sequence, uint64_t phase);
+uint64_t tcctestpretokenready(ThreadContext *tc, uint64_t context_id);
 void scheduleTmConflictRestart(ContextID id, bool suspend_now = false);
 bool notifyTmCommitReady(ContextID id);
 void m5Syscall(ThreadContext *tc);
@@ -260,7 +261,11 @@ pseudoInstWork(ThreadContext *tc, uint8_t func, uint64_t &result)
         invokeSimcall<ABI>(tc, tmbeginordered);
         return true;
 
+      /* Reserved user slot used only by deterministic TCC verification. */
       case M5OP_RESERVED1:
+        result = invokeSimcall<ABI, store_ret>(tc, tcctestpretokenready);
+        return true;
+
       case M5OP_RESERVED2:
       case M5OP_RESERVED3:
       case M5OP_RESERVED4:
