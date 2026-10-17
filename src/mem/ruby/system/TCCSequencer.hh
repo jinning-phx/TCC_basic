@@ -230,6 +230,7 @@ class TCCSequencer : public Sequencer
     bool m_commit_data_sent = false;
     bool m_commit_data_source_retry_scheduled = false;
     bool m_commit_data_prepare_wait_active = false;
+    bool m_commit_prepare_waiting_for_owner = false;
     bool m_commit_publish_sent = false;
     bool m_commit_release_sent = false;
     bool m_commit_install_wait_active = false;
@@ -358,6 +359,11 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_timestamp_max_wait_cycles;
     statistics::Scalar m_tcc_network_waits;
     statistics::Scalar m_tcc_commit_data_source_waits;
+    statistics::Scalar m_tcc_commit_prepare_owner_busy_waits;
+    statistics::Scalar m_tcc_commit_prepare_line_source_waits;
+    statistics::Scalar m_tcc_commit_prepare_snapshot_races;
+    statistics::Scalar m_tcc_commit_prepare_owner_event_suspends;
+    statistics::Scalar m_tcc_commit_prepare_poll_fallbacks;
     statistics::Scalar m_tcc_commit_data_prepare_wait_cycles;
     statistics::Scalar m_tcc_commit_data_prepare_wait_transactions;
     statistics::Scalar m_tcc_max_commit_data_prepare_wait_cycles;

@@ -185,6 +185,21 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_commit_data_source_waits,
                "pre-token retries waiting for a stable Ruby commit-data "
                "snapshot"),
+      ADD_STAT(m_tcc_commit_prepare_owner_busy_waits,
+               "commit-data preparation retries while another owner holds "
+               "the commit path"),
+      ADD_STAT(m_tcc_commit_prepare_line_source_waits,
+               "commit-data preparation retries because a baseline line "
+               "was unavailable or changed during its read"),
+      ADD_STAT(m_tcc_commit_prepare_snapshot_races,
+               "commit-data preparation retries because the global or "
+               "per-line snapshot changed during the build"),
+      ADD_STAT(m_tcc_commit_prepare_owner_event_suspends,
+               "commit-data preparation suspensions awaiting commit-path "
+               "release notification"),
+      ADD_STAT(m_tcc_commit_prepare_poll_fallbacks,
+               "commit-data preparation failures using one-cycle polling "
+               "fallback"),
       ADD_STAT(m_tcc_commit_data_prepare_wait_cycles,
                "cycles waiting to prepare commit data before token request"),
       ADD_STAT(m_tcc_commit_data_prepare_wait_transactions,
@@ -991,6 +1006,7 @@ TCCSequencer::tmBegin()
     m_commit_data_sent = false;
     m_commit_data_source_retry_scheduled = false;
     m_commit_data_prepare_wait_active = false;
+    m_commit_prepare_waiting_for_owner = false;
     m_commit_data_source_retry_serial = 0;
     m_commit_data_prepare_wait_start_tick = 0;
     m_commit_publish_sent = false;
@@ -1791,6 +1807,11 @@ TCCSequencer::validateTransactionState(const char *where) const
                      (!m_commit_waiting || m_commit_data_prepared),
                  "TCC invariant failure at %s: context %u has an invalid "
                  "commit-data preparation wait", where, m_version);
+        fatal_if(m_commit_prepare_waiting_for_owner &&
+                     (!m_commit_waiting || m_commit_data_prepared ||
+                      m_commit_data_source_retry_scheduled),
+                 "TCC invariant failure at %s: context %u has an invalid "
+                 "event-driven owner wait", where, m_version);
         fatal_if(m_commit_data_source_retry_scheduled &&
                      (m_commit_data_prepared || m_commit_data_sent),
                  "TCC invariant failure at %s: context %u retained a stale "
@@ -1875,6 +1896,7 @@ TCCSequencer::validateTransactionState(const char *where) const
              m_prepared_packet_bytes || m_commit_data_sent ||
              m_commit_data_source_retry_scheduled ||
              m_commit_data_prepare_wait_active ||
+             m_commit_prepare_waiting_for_owner ||
              m_commit_publish_sent || m_commit_release_sent ||
              m_commit_data_acks_pending || m_commit_install_acks_pending ||
              m_commit_publish_acks_pending || m_commit_release_acks_pending ||
@@ -1943,6 +1965,7 @@ TCCSequencer::clearTransaction(bool committed)
     m_commit_data_sent = false;
     m_commit_data_source_retry_scheduled = false;
     m_commit_data_prepare_wait_active = false;
+    m_commit_prepare_waiting_for_owner = false;
     m_commit_data_source_retry_serial = 0;
     m_commit_data_prepare_wait_start_tick = 0;
     m_commit_publish_sent = false;
@@ -2265,6 +2288,7 @@ TCCSequencer::prepareCommitData()
     fatal_if(!m_tm_active || !m_commit_waiting || m_commit_data_sent,
              "TCC context %u prepared commit data in an invalid state",
              m_version);
+    m_commit_prepare_waiting_for_owner = false;
 
     const uint64_t block_size = m_ruby_system->getBlockSizeBytes();
     const uint64_t packet_bytes =
@@ -2314,8 +2338,11 @@ TCCSequencer::prepareCommitData()
         m_prepared_commit_versions.clear();
     }
 
-    if (!m_ruby_system->tccCommitDataStable(m_version))
+    if (!m_ruby_system->tccCommitDataStable(m_version)) {
+        ++m_tcc_commit_prepare_owner_busy_waits;
+        m_commit_prepare_waiting_for_owner = true;
         return false;
+    }
 
     const uint64_t sequence_before = m_ruby_system->tccCommitSequence();
     std::map<Addr, DataBlock> prepared_lines;
@@ -2326,6 +2353,7 @@ TCCSequencer::prepareCommitData()
         bool uses_baseline = false;
         if (!buildCommitLine(
                 line, data, baseline_version, uses_baseline)) {
+            ++m_tcc_commit_prepare_line_source_waits;
             return false;
         }
         prepared_lines.emplace(line, data);
@@ -2335,11 +2363,14 @@ TCCSequencer::prepareCommitData()
 
     if (!m_ruby_system->tccCommitDataStable(m_version) ||
         m_ruby_system->tccCommitSequence() != sequence_before) {
+        ++m_tcc_commit_prepare_snapshot_races;
         return false;
     }
     for (const auto &[line, version] : prepared_versions) {
-        if (m_ruby_system->tccVersion(line) != version)
+        if (m_ruby_system->tccVersion(line) != version) {
+            ++m_tcc_commit_prepare_snapshot_races;
             return false;
+        }
     }
 
     m_prepared_commit_lines.swap(prepared_lines);
@@ -2349,6 +2380,7 @@ TCCSequencer::prepareCommitData()
     m_commit_data_prepared = true;
     m_commit_data_source_retry_scheduled = false;
     m_commit_data_source_retry_serial = 0;
+    m_commit_prepare_waiting_for_owner = false;
     finishCommitDataPrepareWait();
     validateTransactionState("prepareCommitData");
     DPRINTF(RubySequencer,
@@ -2709,6 +2741,18 @@ TCCSequencer::tmCommit()
                 return false;
             ++m_tcc_commit_data_source_waits;
             ++m_current_data_source_waits;
+            if (m_commit_prepare_waiting_for_owner &&
+                m_event_driven_commit) {
+                if (!m_commit_data_prepare_wait_active) {
+                    m_commit_data_prepare_wait_active = true;
+                    m_commit_data_prepare_wait_start_tick = curTick();
+                }
+                ++m_tcc_commit_prepare_owner_event_suspends;
+                validateTransactionState("commit owner event wait");
+                return false;
+            }
+            ++m_tcc_commit_prepare_poll_fallbacks;
+            m_commit_prepare_waiting_for_owner = false;
             scheduleCommitDataSourceRetry();
             return false;
         }
