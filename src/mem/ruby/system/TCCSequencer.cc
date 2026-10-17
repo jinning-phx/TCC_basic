@@ -109,6 +109,12 @@ TCCSequencer::TCCSequencer(const Params &p)
                "transactions that entered commit wait"),
       ADD_STAT(m_tm_commit_wait_distribution,
                "fixed-bin distribution of cycles waiting to commit"),
+      ADD_STAT(m_tcc_commit_service_wait_cycles,
+               "cycles in ready-to-finish commit service segments"),
+      ADD_STAT(m_tcc_max_commit_service_wait_cycles,
+               "maximum ready-to-finish commit service segment"),
+      ADD_STAT(m_tcc_commit_service_wait_transactions,
+               "ready-to-finish commit service segments"),
       ADD_STAT(m_tcc_commit_retries, "failed commit-token attempts"),
       ADD_STAT(m_tcc_commit_grants, "commit-token grants"),
       ADD_STAT(m_tcc_commit_packets, "transaction commit packets"),
@@ -177,7 +183,16 @@ TCCSequencer::TCCSequencer(const Params &p)
                "maximum cycles blocked by an older transaction timestamp"),
       ADD_STAT(m_tcc_network_waits, "commit packet transmission waits"),
       ADD_STAT(m_tcc_commit_data_source_waits,
-               "commit attempts waiting for a readable Ruby baseline line"),
+               "pre-token retries waiting for a stable Ruby commit-data "
+               "snapshot"),
+      ADD_STAT(m_tcc_commit_data_prepare_wait_cycles,
+               "cycles waiting to prepare commit data before token request"),
+      ADD_STAT(m_tcc_commit_data_prepare_wait_transactions,
+               "pre-token commit-data preparation wait segments"),
+      ADD_STAT(m_tcc_max_commit_data_prepare_wait_cycles,
+               "maximum pre-token commit-data preparation wait"),
+      ADD_STAT(m_tcc_commit_data_reprepares,
+               "prepared commit snapshots rebuilt after version changes"),
       ADD_STAT(m_tcc_continuous_begins,
                "automatic begins after continuous commits"),
       ADD_STAT(m_tcc_conflict_backoff_events,
@@ -810,6 +825,13 @@ TCCSequencer::makeRequest(PacketPtr pkt)
     if (!m_tm_active || pkt->req->isInstFetch())
         return Sequencer::makeRequest(pkt);
 
+    fatal_if(m_commit_waiting,
+             "Transactional data access after TCOMMIT: core=%u tx=%llu "
+             "addr=%#llx",
+             m_version,
+             static_cast<unsigned long long>(m_transaction_serial),
+             static_cast<unsigned long long>(pkt->getAddr()));
+
     fatal_if(pkt->isLLSC() || pkt->isAtomicOp() || pkt->req->isLockedRMW() ||
              pkt->req->isSwap(),
              "Atomic/locked request inside basic TCC transaction: "
@@ -952,6 +974,7 @@ TCCSequencer::tmBegin()
     m_doomed = false;
     m_doomed_by_conflict = false;
     m_commit_waiting = false;
+    m_commit_service_wait_active = false;
     m_commit_token_acquired = false;
     m_overflow_serialized = false;
     m_overflow_waiting = false;
@@ -962,9 +985,14 @@ TCCSequencer::tmBegin()
     m_ordered = false;
     m_commit_packet_ready = false;
     m_commit_packet_bytes = 0;
+    m_commit_data_prepared = false;
+    m_prepared_commit_sequence = 0;
+    m_prepared_packet_bytes = 0;
     m_commit_data_sent = false;
     m_commit_data_source_retry_scheduled = false;
+    m_commit_data_prepare_wait_active = false;
     m_commit_data_source_retry_serial = 0;
+    m_commit_data_prepare_wait_start_tick = 0;
     m_commit_publish_sent = false;
     m_commit_release_sent = false;
     m_commit_install_wait_active = false;
@@ -1007,6 +1035,7 @@ TCCSequencer::tmBegin()
     m_commit_control_gap_start_tick = 0;
     m_current_control_gap_cycles = 0;
     m_current_data_source_waits = 0;
+    m_commit_service_wait_start_tick = 0;
     m_transaction_timestamp = m_ruby_system->tccAllocateTimestamp();
     fatal_if(m_transaction_serial == std::numeric_limits<uint64_t>::max(),
              "TCC transaction serial space exhausted");
@@ -1020,6 +1049,8 @@ TCCSequencer::tmBegin()
     m_read_versions.clear();
     m_write_buffer.clear();
     m_write_lines.clear();
+    m_prepared_commit_lines.clear();
+    m_prepared_commit_versions.clear();
     ++m_tm_begins;
     validateTransactionState("tmBegin");
     return true;
@@ -1038,7 +1069,7 @@ TCCSequencer::tmBeginOrdered(uint64_t sequence, uint64_t phase)
 }
 
 void
-TCCSequencer::finishCommitWait(bool committed)
+TCCSequencer::finishCommitWait(bool)
 {
     if (!m_commit_waiting)
         return;
@@ -1049,12 +1080,26 @@ TCCSequencer::finishCommitWait(bool committed)
         m_tm_max_commit_wait_cycles = cycles;
     ++m_tm_commit_wait_transactions;
     m_tm_commit_wait_distribution.sample(cycles);
+    m_commit_waiting = false;
+}
+
+void
+TCCSequencer::finishCommitServiceWait(bool committed)
+{
+    if (!m_commit_service_wait_active)
+        return;
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_commit_service_wait_start_tick));
+    m_tcc_commit_service_wait_cycles += cycles;
+    if (cycles > m_tcc_max_commit_service_wait_cycles.value())
+        m_tcc_max_commit_service_wait_cycles = cycles;
+    ++m_tcc_commit_service_wait_transactions;
     if (m_fifo_wcl_bound_check && committed) {
         m_tcc_configured_release_to_grant_bound_cycles =
             m_bound_release_to_grant_cycles;
         const uint64_t bound = fifoWclBoundCycles();
         m_tcc_configured_fifo_wcl_bound_cycles = bound;
-        if (m_write_overflowed) {
+        if (m_overflow_serialized) {
             ++m_tcc_fifo_wcl_bound_overflow_exclusions;
         } else if (m_ordered) {
             ++m_tcc_fifo_wcl_bound_ordered_exclusions;
@@ -1064,7 +1109,8 @@ TCCSequencer::finishCommitWait(bool committed)
                 m_tcc_max_checked_fifo_wcl_cycles = cycles;
             if (cycles > bound) {
                 ++m_tcc_fifo_wcl_bound_violations;
-                warn("TCC context %u transaction %llu commit wait %llu "
+                warn("TCC context %u transaction %llu ready-to-finish "
+                     "service wait %llu "
                      "cycles exceeds configured FIFO WCL_bound %llu cycles",
                      m_version,
                      static_cast<unsigned long long>(m_transaction_serial),
@@ -1073,7 +1119,8 @@ TCCSequencer::finishCommitWait(bool committed)
             }
         }
     }
-    m_commit_waiting = false;
+    m_commit_service_wait_active = false;
+    m_commit_service_wait_start_tick = 0;
 }
 
 void
@@ -1285,7 +1332,7 @@ TCCSequencer::finishTokenHold(bool committed)
     ++m_tcc_token_hold_transactions;
     m_tcc_token_hold_cycle_distribution.sample(cycles);
     if (m_token_hold_bound_check && committed) {
-        if (m_write_overflowed) {
+        if (m_overflow_serialized) {
             ++m_tcc_token_hold_bound_overflow_exclusions;
         } else {
             const TokenHoldBudget budget = tokenHoldBudget();
@@ -1508,10 +1555,30 @@ TCCSequencer::finishCommitControlGap(CommitControlGap expected)
 }
 
 void
+TCCSequencer::finishCommitDataPrepareWait()
+{
+    if (!m_commit_data_prepare_wait_active)
+        return;
+    const uint64_t cycles = static_cast<uint64_t>(ticksToCycles(
+        curTick() - m_commit_data_prepare_wait_start_tick));
+    m_tcc_commit_data_prepare_wait_cycles += cycles;
+    if (cycles > m_tcc_max_commit_data_prepare_wait_cycles.value())
+        m_tcc_max_commit_data_prepare_wait_cycles = cycles;
+    ++m_tcc_commit_data_prepare_wait_transactions;
+    m_commit_data_prepare_wait_active = false;
+    m_commit_data_prepare_wait_start_tick = 0;
+}
+
+void
 TCCSequencer::scheduleCommitDataSourceRetry()
 {
+    if (!m_commit_data_prepare_wait_active) {
+        m_commit_data_prepare_wait_active = true;
+        m_commit_data_prepare_wait_start_tick = curTick();
+    }
     if (m_commit_data_source_retry_scheduled) {
-        if (m_commit_control_gap == CommitControlGap::None) {
+        if (m_commit_token_acquired &&
+            m_commit_control_gap == CommitControlGap::None) {
             startCommitControlGap(CommitControlGap::DataSourceToCollect);
         }
         return;
@@ -1519,7 +1586,8 @@ TCCSequencer::scheduleCommitDataSourceRetry()
 
     m_commit_data_source_retry_scheduled = true;
     m_commit_data_source_retry_serial = m_transaction_serial;
-    startCommitControlGap(CommitControlGap::DataSourceToCollect);
+    if (m_commit_token_acquired)
+        startCommitControlGap(CommitControlGap::DataSourceToCollect);
     const uint64_t serial = m_transaction_serial;
     schedule(new EventFunctionWrapper(
         [this, serial] {
@@ -1530,7 +1598,7 @@ TCCSequencer::scheduleCommitDataSourceRetry()
             m_commit_data_source_retry_scheduled = false;
             m_commit_data_source_retry_serial = 0;
             if (m_tm_active && m_commit_waiting &&
-                m_commit_token_acquired && !m_commit_data_sent &&
+                !m_commit_data_prepared && !m_commit_data_sent &&
                 m_transaction_serial == serial) {
                 tccNotifyCommitReady();
             }
@@ -1710,6 +1778,54 @@ TCCSequencer::validateTransactionState(const char *where) const
                  "TCC invariant failure at %s: context %u owns commit token "
                  "outside commit wait or overflow serialization",
                  where, m_version);
+        fatal_if(m_commit_token_acquired && m_commit_waiting &&
+                     !m_overflow_serialized && !m_commit_data_prepared,
+                 "TCC invariant failure at %s: non-overflow context %u owns "
+                 "the token before commit data is prepared", where,
+                 m_version);
+        fatal_if(m_commit_service_wait_active &&
+                     (!m_commit_waiting || !m_commit_data_prepared),
+                 "TCC invariant failure at %s: context %u has service wait "
+                 "without ready commit data", where, m_version);
+        fatal_if(m_commit_data_prepare_wait_active &&
+                     (!m_commit_waiting || m_commit_data_prepared),
+                 "TCC invariant failure at %s: context %u has an invalid "
+                 "commit-data preparation wait", where, m_version);
+        fatal_if(m_commit_data_source_retry_scheduled &&
+                     (m_commit_data_prepared || m_commit_data_sent),
+                 "TCC invariant failure at %s: context %u retained a stale "
+                 "commit-data retry", where, m_version);
+        fatal_if(m_commit_data_prepared &&
+                     (!m_commit_waiting ||
+                      m_prepared_commit_lines.size() != m_write_lines.size() ||
+                      m_prepared_packet_bytes !=
+                          m_write_lines.size() *
+                              (m_ruby_system->getBlockSizeBytes() +
+                               sizeof(Addr))),
+                 "TCC invariant failure at %s: context %u has an incomplete "
+                 "prepared commit snapshot", where, m_version);
+        fatal_if(!m_commit_data_prepared &&
+                     (m_prepared_commit_sequence ||
+                      m_prepared_packet_bytes ||
+                      !m_prepared_commit_lines.empty() ||
+                      !m_prepared_commit_versions.empty()),
+                 "TCC invariant failure at %s: context %u retained a "
+                 "snapshot without commit-data readiness", where,
+                 m_version);
+        for (Addr line : m_write_lines) {
+            fatal_if(m_commit_data_prepared &&
+                         !m_prepared_commit_lines.count(line),
+                     "TCC invariant failure at %s: context %u prepared "
+                     "snapshot is missing line %#llx", where, m_version,
+                     static_cast<unsigned long long>(line));
+        }
+        for (const auto &entry : m_prepared_commit_versions) {
+            const Addr line = entry.first;
+            fatal_if(!m_prepared_commit_lines.count(line),
+                     "TCC invariant failure at %s: context %u retained a "
+                     "version for unprepared line %#llx", where, m_version,
+                     static_cast<unsigned long long>(line));
+        }
         fatal_if((m_commit_data_sent || m_commit_publish_sent ||
                   m_commit_release_sent) && !m_commit_token_acquired,
                  "TCC invariant failure at %s: context %u has an active "
@@ -1720,6 +1836,10 @@ TCCSequencer::validateTransactionState(const char *where) const
         fatal_if(m_commit_data_sent && !m_commit_packet_ready,
                  "TCC invariant failure at %s: commit data preceded packet "
                  "readiness", where);
+        fatal_if((m_commit_packet_ready || m_commit_data_sent) &&
+                     !m_commit_data_prepared,
+                 "TCC invariant failure at %s: commit path preceded data "
+                 "preparation", where);
         fatal_if(m_commit_packet_ready &&
                      m_commit_packet_bytes !=
                          m_write_lines.size() *
@@ -1746,11 +1866,15 @@ TCCSequencer::validateTransactionState(const char *where) const
         return;
     }
 
-    fatal_if(m_commit_waiting || m_commit_token_acquired || m_doomed ||
+    fatal_if(m_commit_waiting || m_commit_service_wait_active ||
+             m_commit_token_acquired || m_doomed ||
              m_doomed_by_conflict || m_overflow_serialized ||
              m_overflow_waiting || m_commit_packet_ready ||
              m_commit_packet_bytes ||
-             m_commit_data_sent ||
+             m_commit_data_prepared || m_prepared_commit_sequence ||
+             m_prepared_packet_bytes || m_commit_data_sent ||
+             m_commit_data_source_retry_scheduled ||
+             m_commit_data_prepare_wait_active ||
              m_commit_publish_sent || m_commit_release_sent ||
              m_commit_data_acks_pending || m_commit_install_acks_pending ||
              m_commit_publish_acks_pending || m_commit_release_acks_pending ||
@@ -1758,7 +1882,8 @@ TCCSequencer::validateTransactionState(const char *where) const
              m_commit_l1_publish_wait_active ||
              m_fifo_queue_active || m_token_hold_active ||
              !m_read_versions.empty() || !m_write_buffer.empty() ||
-             !m_write_lines.empty(),
+             !m_write_lines.empty() || !m_prepared_commit_lines.empty() ||
+             !m_prepared_commit_versions.empty(),
              "TCC invariant failure at %s: inactive context %u retains "
              "transaction state", where, m_version);
 }
@@ -1786,6 +1911,7 @@ TCCSequencer::clearTransaction(bool committed)
     finishTimestampOrderWait();
     finishConflictCommitDeferral();
     finishRetryPriorityDeferral();
+    finishCommitDataPrepareWait();
     m_ruby_system->tccCancelCommit(m_version);
     if (m_ordered)
         m_ruby_system->tccUnregisterOrdered(m_sequence, m_phase);
@@ -1793,6 +1919,7 @@ TCCSequencer::clearTransaction(bool committed)
     m_doomed = false;
     m_doomed_by_conflict = false;
     m_commit_waiting = false;
+    m_commit_service_wait_active = false;
     m_commit_token_acquired = false;
     m_conflict_commit_deferral_active = false;
     m_retry_priority_deferral_active = false;
@@ -1810,9 +1937,14 @@ TCCSequencer::clearTransaction(bool committed)
     m_ordered = false;
     m_commit_packet_ready = false;
     m_commit_packet_bytes = 0;
+    m_commit_data_prepared = false;
+    m_prepared_commit_sequence = 0;
+    m_prepared_packet_bytes = 0;
     m_commit_data_sent = false;
     m_commit_data_source_retry_scheduled = false;
+    m_commit_data_prepare_wait_active = false;
     m_commit_data_source_retry_serial = 0;
+    m_commit_data_prepare_wait_start_tick = 0;
     m_commit_publish_sent = false;
     m_commit_release_sent = false;
     m_commit_install_wait_active = false;
@@ -1830,6 +1962,7 @@ TCCSequencer::clearTransaction(bool committed)
     m_token_wait_start_tick = 0;
     m_token_hold_start_tick = 0;
     m_packet_wait_start_tick = 0;
+    m_commit_service_wait_start_tick = 0;
     m_fifo_enqueue_tick = 0;
     m_fifo_grant_ready_tick = 0;
     m_fifo_requests_ahead = 0;
@@ -1851,6 +1984,8 @@ TCCSequencer::clearTransaction(bool committed)
     m_read_versions.clear();
     m_write_buffer.clear();
     m_write_lines.clear();
+    m_prepared_commit_lines.clear();
+    m_prepared_commit_versions.clear();
     m_ruby_system->tccTransactionStateChanged(m_version);
     validateTransactionState("clearTransaction");
 }
@@ -1869,6 +2004,7 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding, bool restart)
             static_cast<unsigned long long>(m_transaction_serial),
             conflict ? "conflict" : (restart ? "restart" : "explicit"));
     recordTerminalEvent();
+    finishCommitServiceWait(false);
     finishCommitWait(false);
     finishExecutionPhase();
     const uint64_t aborted_cycles = static_cast<uint64_t>(
@@ -2124,16 +2260,141 @@ TCCSequencer::tccRecordFifoCancel()
 }
 
 bool
-TCCSequencer::buildCommitLine(Addr line, DataBlock &data) const
+TCCSequencer::prepareCommitData()
+{
+    fatal_if(!m_tm_active || !m_commit_waiting || m_commit_data_sent,
+             "TCC context %u prepared commit data in an invalid state",
+             m_version);
+
+    const uint64_t block_size = m_ruby_system->getBlockSizeBytes();
+    const uint64_t packet_bytes =
+        m_write_lines.size() * (block_size + sizeof(Addr));
+
+    bool snapshot_valid = m_commit_data_prepared &&
+        m_prepared_packet_bytes == packet_bytes &&
+        m_prepared_commit_lines.size() == m_write_lines.size();
+    if (snapshot_valid) {
+        for (Addr line : m_write_lines) {
+            if (!m_prepared_commit_lines.count(line)) {
+                snapshot_valid = false;
+                break;
+            }
+        }
+    }
+    if (snapshot_valid) {
+        for (const auto &[line, version] : m_prepared_commit_versions) {
+            if (m_ruby_system->tccVersion(line) != version) {
+                snapshot_valid = false;
+                break;
+            }
+        }
+    }
+    if (snapshot_valid)
+        return true;
+
+    if (m_commit_data_prepared) {
+        ++m_tcc_commit_data_reprepares;
+        if (m_commit_token_acquired && !m_overflow_serialized) {
+            // A non-transactional writer can invalidate a partial-line
+            // baseline while this transaction owns the token but is still
+            // waiting to send commit data.  No data has escaped yet, so this
+            // is a recoverable conflict rather than a simulator failure.
+            tmAbort(true);
+            return false;
+        }
+        if (!m_commit_token_acquired) {
+            m_ruby_system->tccCancelCommit(m_version);
+            finishTokenWait();
+        }
+        finishCommitServiceWait(false);
+        m_commit_data_prepared = false;
+        m_prepared_commit_sequence = 0;
+        m_prepared_packet_bytes = 0;
+        m_prepared_commit_lines.clear();
+        m_prepared_commit_versions.clear();
+    }
+
+    if (!m_ruby_system->tccCommitDataStable(m_version))
+        return false;
+
+    const uint64_t sequence_before = m_ruby_system->tccCommitSequence();
+    std::map<Addr, DataBlock> prepared_lines;
+    std::map<Addr, uint64_t> prepared_versions;
+    for (Addr line : m_write_lines) {
+        DataBlock data(block_size);
+        uint64_t baseline_version = 0;
+        bool uses_baseline = false;
+        if (!buildCommitLine(
+                line, data, baseline_version, uses_baseline)) {
+            return false;
+        }
+        prepared_lines.emplace(line, data);
+        if (uses_baseline)
+            prepared_versions.emplace(line, baseline_version);
+    }
+
+    if (!m_ruby_system->tccCommitDataStable(m_version) ||
+        m_ruby_system->tccCommitSequence() != sequence_before) {
+        return false;
+    }
+    for (const auto &[line, version] : prepared_versions) {
+        if (m_ruby_system->tccVersion(line) != version)
+            return false;
+    }
+
+    m_prepared_commit_lines.swap(prepared_lines);
+    m_prepared_commit_versions.swap(prepared_versions);
+    m_prepared_commit_sequence = sequence_before;
+    m_prepared_packet_bytes = packet_bytes;
+    m_commit_data_prepared = true;
+    m_commit_data_source_retry_scheduled = false;
+    m_commit_data_source_retry_serial = 0;
+    finishCommitDataPrepareWait();
+    validateTransactionState("prepareCommitData");
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"PREP_READY\",\"core\":%u,"
+            "\"tx\":%llu,\"sequence\":%llu,\"lines\":%llu,"
+            "\"bytes\":%llu}\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(m_prepared_commit_sequence),
+            static_cast<unsigned long long>(m_prepared_commit_lines.size()),
+            static_cast<unsigned long long>(m_prepared_packet_bytes));
+    return true;
+}
+
+bool
+TCCSequencer::buildCommitLine(
+    Addr line, DataBlock &data, uint64_t &baseline_version,
+    bool &uses_baseline) const
 {
     const unsigned block_size = m_ruby_system->getBlockSizeBytes();
     std::vector<uint8_t> bytes(block_size);
-    auto req = std::make_shared<Request>(
-        line, block_size, 0, m_controller->getRequestorId());
-    Packet pkt(req, MemCmd::ReadReq);
-    pkt.dataStatic(bytes.data());
-    if (!m_ruby_system->functionalRead(&pkt))
-        return false;
+    bool fully_buffered = true;
+    for (unsigned i = 0; i < block_size; ++i) {
+        auto it = m_write_buffer.find(line + i);
+        if (it == m_write_buffer.end()) {
+            fully_buffered = false;
+            break;
+        }
+        bytes[i] = it->second;
+    }
+
+    uses_baseline = !fully_buffered;
+    baseline_version = 0;
+    if (!fully_buffered) {
+        const uint64_t version_before = m_ruby_system->tccVersion(line);
+        auto req = std::make_shared<Request>(
+            line, block_size, 0, m_controller->getRequestorId());
+        Packet pkt(req, MemCmd::ReadReq);
+        pkt.dataStatic(bytes.data());
+        if (!m_ruby_system->functionalRead(&pkt))
+            return false;
+        const uint64_t version_after = m_ruby_system->tccVersion(line);
+        if (version_before != version_after)
+            return false;
+        baseline_version = version_after;
+    }
 
     auto it = m_write_buffer.lower_bound(line);
     while (it != m_write_buffer.end() && it->first < line + block_size) {
@@ -2440,11 +2701,52 @@ TCCSequencer::tmCommit()
         finishRetryPriorityDeferral();
     }
 
+    if (!m_commit_data_sent) {
+        if (m_commit_control_gap == CommitControlGap::DataSourceToCollect)
+            finishCommitControlGap(CommitControlGap::DataSourceToCollect);
+        if (!prepareCommitData()) {
+            if (!m_tm_active)
+                return false;
+            ++m_tcc_commit_data_source_waits;
+            ++m_current_data_source_waits;
+            scheduleCommitDataSourceRetry();
+            return false;
+        }
+        for (const auto &[line, version] : m_read_versions) {
+            if (m_ruby_system->tccVersion(line) != version) {
+                tmAbort(true);
+                return false;
+            }
+        }
+        if (!m_commit_service_wait_active) {
+            m_commit_service_wait_active = true;
+            m_commit_service_wait_start_tick = curTick();
+        }
+        if (!tryAcquireCommitToken())
+            return false;
+        fatal_if(!m_commit_data_prepared ||
+                     m_prepared_commit_lines.size() != m_write_lines.size(),
+                 "TCC context %u acquired token without complete commit data",
+                 m_version);
+        for (const auto &[line, version] : m_prepared_commit_versions) {
+            fatal_if(m_ruby_system->tccVersion(line) != version,
+                     "TCC context %u acquired token with stale baseline line "
+                     "%#llx", m_version,
+                     static_cast<unsigned long long>(line));
+        }
+        for (const auto &[line, version] : m_read_versions) {
+            fatal_if(m_ruby_system->tccVersion(line) != version,
+                     "TCC context %u read-set changed during token grant",
+                     m_version);
+        }
+        validateTransactionState("commit token grant");
+    } else {
+        fatal_if(!m_commit_token_acquired || !m_commit_data_prepared,
+                 "TCC context %u lost commit state after data collection",
+                 m_version);
+    }
     const uint64_t block_size = m_ruby_system->getBlockSizeBytes();
-    const uint64_t packet_bytes =
-        m_write_lines.size() * (block_size + sizeof(Addr));
-    if (!tryAcquireCommitToken())
-        return false;
+    const uint64_t packet_bytes = m_prepared_packet_bytes;
     fatal_if(m_commit_packet_ready && packet_bytes != m_commit_packet_bytes,
              "TCC context %u transaction %llu changed commit packet size "
              "after packet readiness (%llu -> %llu bytes)",
@@ -2464,37 +2766,16 @@ TCCSequencer::tmCommit()
         finishPacketWait();
         m_commit_packet_bytes = packet_bytes;
         m_commit_packet_ready = true;
+        validateTransactionState("commit packet ready");
     }
 
     if (!m_commit_data_sent) {
-        if (m_current_data_source_waits)
-            finishCommitControlGap(CommitControlGap::DataSourceToCollect);
-        for (const auto &[line, version] : m_read_versions) {
-            if (m_ruby_system->tccVersion(line) != version) {
-                tmAbort(true);
-                return false;
-            }
-        }
-
-        std::vector<std::pair<Addr, DataBlock>> commit_lines;
-        commit_lines.reserve(m_write_lines.size());
-        for (Addr line : m_write_lines) {
-            DataBlock data(block_size);
-            if (!buildCommitLine(line, data)) {
-                ++m_tcc_commit_data_source_waits;
-                ++m_current_data_source_waits;
-                scheduleCommitDataSourceRetry();
-                return false;
-            }
-            commit_lines.emplace_back(line, data);
-        }
-
         m_commit_data_order = m_ruby_system->tccCommitSequence() + 1;
-        m_commit_data_acks_pending = m_write_lines.size();
+        m_commit_data_acks_pending = m_prepared_commit_lines.size();
         m_commit_data_sent = true;
         if (m_commit_data_acks_pending)
             m_commit_data_wait_start_tick = curTick();
-        for (const auto &[line, data] : commit_lines) {
+        for (const auto &[line, data] : m_prepared_commit_lines) {
             DPRINTF(RubySequencer,
                     "TCC_TRACE {\"event\":\"COMMIT_COLLECT\","
                     "\"core\":%u,\"tx\":%llu,\"order\":%llu,"
@@ -2513,6 +2794,7 @@ TCCSequencer::tmCommit()
                 static_cast<unsigned long long>(m_transaction_serial),
                 static_cast<unsigned long long>(m_write_lines.size()),
                 static_cast<unsigned long long>(m_commit_data_order));
+        validateTransactionState("commit data sent");
     }
     if (m_commit_data_acks_pending) {
         ++m_tcc_network_waits;
@@ -2650,6 +2932,7 @@ TCCSequencer::tmCommit()
     if (m_write_lines.size() > m_write_set_capacity)
         ++m_tcc_oversize_commit_packets;
     m_ruby_system->tccReleaseCommit(m_version, true);
+    finishCommitServiceWait(true);
     finishCommitWait(true);
     clearTransaction(true);
     m_consecutive_conflict_aborts = 0;

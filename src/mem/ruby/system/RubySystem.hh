@@ -156,6 +156,11 @@ class RubySystem : public ClockedObject
     void tccUnregisterOrdered(uint64_t sequence, uint64_t phase);
     bool tccOrderedCanCommit(uint64_t sequence, uint64_t phase) const;
     uint64_t tccCommitSequence() const { return m_tcc_commit_sequence; }
+    bool tccCommitDataStable(uint32_t context_id) const
+    {
+        return m_tcc_commit_owner == -1 ||
+               m_tcc_commit_owner == static_cast<int64_t>(context_id);
+    }
     bool tmEnabled() const { return m_tm_enabled; }
     bool tccProtocolEnabled() const { return m_tcc_protocol_enabled; }
     bool tccFairCommitArbiter() const { return m_tcc_fair_commit_arbiter; }

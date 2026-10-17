@@ -133,6 +133,7 @@ class TCCSequencer : public Sequencer
     };
 
     void finishCommitWait(bool committed);
+    void finishCommitServiceWait(bool committed);
     void finishTimestampOrderWait();
     void finishConflictCommitDeferral();
     void finishRetryPriorityDeferral();
@@ -148,7 +149,9 @@ class TCCSequencer : public Sequencer
     void finishCommitInstallWait();
     void finishCommitL1PublishWait();
     void finishCommitPublishPhase();
+    void finishCommitDataPrepareWait();
     void scheduleCommitDataSourceRetry();
+    bool prepareCommitData();
     void startCommitControlGap(CommitControlGap gap);
     void finishCommitControlGap(CommitControlGap expected);
     void recordRetryPriorityBlocker(int64_t blocker);
@@ -158,7 +161,9 @@ class TCCSequencer : public Sequencer
     void validateTransactionState(const char *where) const;
     void recordTerminalEvent();
     void clearTransaction(bool committed);
-    bool buildCommitLine(Addr line, DataBlock &data) const;
+    bool buildCommitLine(
+        Addr line, DataBlock &data, uint64_t &baseline_version,
+        bool &uses_baseline) const;
     void injectCommitData(Addr line, uint64_t order, const DataBlock &data);
     void injectCommitLine(
         Addr line, uint64_t order, const NetDest &destinations);
@@ -199,6 +204,7 @@ class TCCSequencer : public Sequencer
     bool m_restart_pending = false;
     bool m_restart_ordered = false;
     bool m_commit_waiting = false;
+    bool m_commit_service_wait_active = false;
     bool m_commit_token_acquired = false;
     bool m_timestamp_order_wait_active = false;
     bool m_conflict_commit_deferral_active = false;
@@ -218,8 +224,12 @@ class TCCSequencer : public Sequencer
     bool m_ordered = false;
     bool m_commit_packet_ready = false;
     uint64_t m_commit_packet_bytes = 0;
+    bool m_commit_data_prepared = false;
+    uint64_t m_prepared_commit_sequence = 0;
+    uint64_t m_prepared_packet_bytes = 0;
     bool m_commit_data_sent = false;
     bool m_commit_data_source_retry_scheduled = false;
+    bool m_commit_data_prepare_wait_active = false;
     bool m_commit_publish_sent = false;
     bool m_commit_release_sent = false;
     bool m_commit_install_wait_active = false;
@@ -230,6 +240,7 @@ class TCCSequencer : public Sequencer
     uint64_t m_commit_release_acks_pending = 0;
     uint64_t m_commit_data_order = 0;
     uint64_t m_commit_data_source_retry_serial = 0;
+    Tick m_commit_data_prepare_wait_start_tick = 0;
     Tick m_commit_data_wait_start_tick = 0;
     Tick m_commit_publish_wait_start_tick = 0;
     Tick m_commit_release_wait_start_tick = 0;
@@ -247,6 +258,7 @@ class TCCSequencer : public Sequencer
     Tick m_begin_tick = 0;
     uint64_t m_begin_instruction = 0;
     Tick m_commit_attempt_tick = 0;
+    Tick m_commit_service_wait_start_tick = 0;
     Tick m_timestamp_order_wait_start_tick = 0;
     Tick m_conflict_commit_deferral_start_tick = 0;
     Tick m_retry_priority_deferral_start_tick = 0;
@@ -284,6 +296,8 @@ class TCCSequencer : public Sequencer
     std::map<Addr, uint64_t> m_read_versions;
     std::map<Addr, uint8_t> m_write_buffer;
     std::set<Addr> m_write_lines;
+    std::map<Addr, DataBlock> m_prepared_commit_lines;
+    std::map<Addr, uint64_t> m_prepared_commit_versions;
     std::unordered_set<PacketPtr> m_immediate_packets;
 
     statistics::Scalar m_tm_begins;
@@ -302,6 +316,9 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tm_max_commit_wait_cycles;
     statistics::Scalar m_tm_commit_wait_transactions;
     statistics::Distribution m_tm_commit_wait_distribution;
+    statistics::Scalar m_tcc_commit_service_wait_cycles;
+    statistics::Scalar m_tcc_max_commit_service_wait_cycles;
+    statistics::Scalar m_tcc_commit_service_wait_transactions;
     statistics::Scalar m_tcc_commit_retries;
     statistics::Scalar m_tcc_commit_grants;
     statistics::Scalar m_tcc_commit_packets;
@@ -341,6 +358,10 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_timestamp_max_wait_cycles;
     statistics::Scalar m_tcc_network_waits;
     statistics::Scalar m_tcc_commit_data_source_waits;
+    statistics::Scalar m_tcc_commit_data_prepare_wait_cycles;
+    statistics::Scalar m_tcc_commit_data_prepare_wait_transactions;
+    statistics::Scalar m_tcc_max_commit_data_prepare_wait_cycles;
+    statistics::Scalar m_tcc_commit_data_reprepares;
     statistics::Scalar m_tcc_continuous_begins;
     statistics::Scalar m_tcc_conflict_backoff_events;
     statistics::Scalar m_tcc_conflict_backoff_cycles;
