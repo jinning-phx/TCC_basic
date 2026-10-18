@@ -158,6 +158,7 @@ class TCCSequencer : public Sequencer
     void finishCommitPublishPhase();
     void finishCommitDataPrepareWait();
     void scheduleCommitDataSourceRetry();
+    bool recordCommitPrepareFailure(const char *reason);
     bool prepareCommitData();
     void startCommitControlGap(CommitControlGap gap);
     void finishCommitControlGap(CommitControlGap expected);
@@ -206,6 +207,8 @@ class TCCSequencer : public Sequencer
     const unsigned m_bound_release_to_grant_cycles;
     const bool m_fifo_end_to_end_bound_check;
     const unsigned m_bound_idle_head_to_grant_cycles;
+    const bool m_bounded_commit_prepare;
+    const unsigned m_commit_prepare_retry_budget;
     const unsigned m_test_pretoken_delay_cycles;
 
     bool m_tm_active = false;
@@ -308,6 +311,7 @@ class TCCSequencer : public Sequencer
     Tick m_commit_control_gap_start_tick = 0;
     uint64_t m_current_control_gap_cycles = 0;
     uint64_t m_current_data_source_waits = 0;
+    uint64_t m_current_commit_prepare_failures = 0;
 
     std::map<Addr, uint64_t> m_read_versions;
     std::map<Addr, uint8_t> m_write_buffer;
@@ -383,6 +387,9 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_commit_data_prepare_wait_transactions;
     statistics::Scalar m_tcc_max_commit_data_prepare_wait_cycles;
     statistics::Scalar m_tcc_commit_data_reprepares;
+    statistics::Scalar m_tcc_commit_prepare_failures;
+    statistics::Scalar m_tcc_max_commit_prepare_failures_per_transaction;
+    statistics::Scalar m_tcc_commit_prepare_budget_aborts;
     statistics::Scalar m_tcc_test_pretoken_delay_activations;
     statistics::Scalar m_tcc_continuous_begins;
     statistics::Scalar m_tcc_conflict_backoff_events;

@@ -237,6 +237,14 @@ class TCCSequencer(RubySequencer):
         0,
         "assumed worst-case cycles from idle-head FIFO admission to grant",
     )
+    tcc_bounded_commit_prepare = Param.Bool(
+        False,
+        "bound failed commit-data preparation attempts before abort/retry",
+    )
+    tcc_commit_prepare_retry_budget = Param.Unsigned(
+        0,
+        "failed commit-data preparation attempts tolerated per transaction",
+    )
     tcc_test_pretoken_delay_cycles = Param.Unsigned(
         0,
         "verification-only delay after commit snapshot preparation and "

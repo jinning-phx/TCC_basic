@@ -104,3 +104,24 @@ remains correct:
 RESULT_ROOT=/path/to/negative-results \
     ./run_tcc_fifo_e2e_negative_control.sh
 ```
+
+## Bounded commit-data preparation retries
+
+`run_tcc_bounded_commit_prepare.sh` verifies the optional finite retry policy
+for the pre-token commit-snapshot preparation path.  A retry budget of one
+allows the deliberately invalidated partial-line snapshot to be rebuilt and
+committed.  A budget of zero requires the same first failure to abort before
+any commit data is published; architectural restart must then complete with
+the same correct final memory contents.
+
+```sh
+RESULT_ROOT=/path/to/results \
+    ./run_tcc_bounded_commit_prepare.sh
+```
+
+The policy is enabled by `--tcc-bounded-commit-prepare`; the value passed to
+`--tcc-commit-prepare-retry-budget` is the number of failed preparation
+attempts tolerated by one transaction attempt.  It is disabled by default.
+Strict-FIFO end-to-end WCL checking requires the policy to be enabled so that
+snapshot reconstruction cannot retry indefinitely outside the stated timing
+assumptions.

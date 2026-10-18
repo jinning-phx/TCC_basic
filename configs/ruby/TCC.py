@@ -152,6 +152,20 @@ def define_options(parser):
         help="worst-case idle-head FIFO admission-to-grant assumption",
     )
     parser.add_argument(
+        "--tcc-bounded-commit-prepare", action="store_true",
+        help=(
+            "abort and retry after a bounded number of failed commit-data "
+            "preparation attempts"
+        ),
+    )
+    parser.add_argument(
+        "--tcc-commit-prepare-retry-budget", type=int, default=0,
+        help=(
+            "failed commit-data preparation attempts tolerated before "
+            "abort; zero permits no failed attempt when bounding is enabled"
+        ),
+    )
+    parser.add_argument(
         "--tcc-test-pretoken-delay-cycles", type=int, default=0,
         help=(
             "verification only: pause after preparing the commit snapshot "
@@ -288,6 +302,12 @@ def create_system(
             ),
             tcc_bound_idle_head_to_grant_cycles=(
                 options.tcc_bound_idle_head_to_grant_cycles
+            ),
+            tcc_bounded_commit_prepare=(
+                options.tcc_bounded_commit_prepare
+            ),
+            tcc_commit_prepare_retry_budget=(
+                options.tcc_commit_prepare_retry_budget
             ),
             tcc_test_pretoken_delay_cycles=(
                 options.tcc_test_pretoken_delay_cycles

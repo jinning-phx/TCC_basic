@@ -221,3 +221,9 @@ policy: either a finite reprepare budget followed by abort, or a protocol
 rule that reserves/stabilizes the source data.  Only then can `A` be derived
 from architectural constants instead of supplied as an experimentally
 checked assumption.
+
+Follow-up: the finite retry-budget alternative was subsequently implemented
+and verified in `TCC_BOUNDED_COMMIT_PREPARE_REPORT_20261018.md`.  This closes
+the unbounded retry-count gap.  The absolute duration of one preparation
+attempt and the configured `A` bound remain timing assumptions that must be
+enforced or derived separately.

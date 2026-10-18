@@ -24,6 +24,8 @@ timeout "${RUN_TIMEOUT}" \
     --tcc-token-hold-bound-check \
     --tcc-fifo-wcl-bound-check \
     --tcc-fifo-end-to-end-bound-check \
+    --tcc-bounded-commit-prepare \
+    --tcc-commit-prepare-retry-budget=1 \
     --tcc-bound-collect-cycles-per-line=8 \
     --tcc-bound-install-cycles-per-line=9 \
     --tcc-bound-l1-ack-cycles-per-message=1 \
