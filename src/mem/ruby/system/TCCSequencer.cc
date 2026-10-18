@@ -2347,8 +2347,15 @@ TCCSequencer::prepareCommitData()
             return false;
         }
         if (!m_commit_token_acquired) {
-            m_ruby_system->tccCancelCommit(m_version);
-            finishTokenWait();
+            // A strict-FIFO requester owns a queue position before snapshot
+            // preparation.  Rebuilding a stale private snapshot must not
+            // silently move it to the tail; an architectural abort will use
+            // clearTransaction() to cancel the request explicitly.
+            if (!m_ruby_system->tccFairCommitArbiter() ||
+                !m_ruby_system->tccCommitQueued(m_version)) {
+                m_ruby_system->tccCancelCommit(m_version);
+                finishTokenWait();
+            }
         }
         finishCommitServiceWait(false);
         m_commit_data_prepared = false;
@@ -2754,6 +2761,23 @@ TCCSequencer::tmCommit()
     }
 
     if (!m_commit_data_sent) {
+        // Strict FIFO admission precedes commit-data preparation.  This puts
+        // owner-busy and head-of-line preparation delay inside one global,
+        // starvation-free order instead of letting contenders race outside
+        // the queue after every token release.
+        if (m_ruby_system->tccFairCommitArbiter() &&
+            !m_commit_token_acquired) {
+            m_ruby_system->tccRegisterCommitRequest(m_version);
+            if (!m_ruby_system->tccCommitMayPrepare(m_version)) {
+                const int64_t blocker =
+                    m_ruby_system->tccCommitBlocker(m_version);
+                if (blocker >= 0)
+                    recordTokenBlocker(blocker);
+                ++m_tcc_commit_retries;
+                validateTransactionState("FIFO pre-admission wait");
+                return false;
+            }
+        }
         if (m_commit_control_gap == CommitControlGap::DataSourceToCollect)
             finishCommitControlGap(CommitControlGap::DataSourceToCollect);
         if (!prepareCommitData()) {

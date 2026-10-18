@@ -305,6 +305,79 @@ RubySystem::tccTransactionStateChanged(uint32_t id)
         notifyTCCWaiters(id);
 }
 
+void
+RubySystem::tccRegisterCommitRequest(uint32_t id)
+{
+    fatal_if(!m_tcc_fair_commit_arbiter,
+             "Early TCC commit registration requires the fair FIFO arbiter");
+    if (m_tcc_commit_owner == static_cast<int64_t>(id) ||
+        m_tcc_commit_waiter_set.count(id)) {
+        return;
+    }
+
+    auto *sequencer = getTCCSequencer(id);
+    fatal_if(!sequencer,
+             "TCC FIFO request from unregistered context %u", id);
+
+    const Tick enqueue_tick = curTick();
+    const Tick grant_ready_tick = clockEdge(Cycles(1));
+    auto insert_at = m_tcc_commit_waiters.begin();
+    while (insert_at != m_tcc_commit_waiters.end() &&
+           (insert_at->enqueueTick < enqueue_tick ||
+            (insert_at->enqueueTick == enqueue_tick &&
+             insert_at->contextId < id))) {
+        ++insert_at;
+    }
+
+    const uint64_t requests_ahead =
+        std::distance(m_tcc_commit_waiters.begin(), insert_at) +
+        (m_tcc_commit_owner == -1 ? 0 : 1);
+    for (auto shifted = insert_at;
+         shifted != m_tcc_commit_waiters.end(); ++shifted) {
+        auto *shifted_sequencer = getTCCSequencer(shifted->contextId);
+        fatal_if(!shifted_sequencer,
+                 "TCC FIFO contains unregistered context %u",
+                 shifted->contextId);
+        shifted_sequencer->tccRecordFifoShiftedBack();
+    }
+
+    m_tcc_commit_waiters.insert(
+        insert_at, {id, enqueue_tick, grant_ready_tick});
+    m_tcc_commit_waiter_set.insert(id);
+    sequencer->tccRecordFifoEnqueue(
+        requests_ahead, enqueue_tick, grant_ready_tick);
+    validateTCCCommitQueue();
+
+    // A registered arbiter samples all requests in cycle t and makes the
+    // selected head eligible to prepare no earlier than cycle t+1.  Thus a
+    // same-cycle lower context id cannot arrive after a higher id was already
+    // allowed to snapshot or acquire the commit path.
+    schedule(new EventFunctionWrapper(
+        [this, grant_ready_tick] {
+            if (m_tcc_fair_commit_arbiter &&
+                m_tcc_commit_owner == -1 &&
+                !m_tcc_commit_waiters.empty() &&
+                m_tcc_commit_waiters.front().grantReadyTick <=
+                    grant_ready_tick) {
+                notifyTCCWaiters(std::numeric_limits<uint32_t>::max());
+            }
+        }, "TCC FIFO arbitration ready"), grant_ready_tick);
+}
+
+bool
+RubySystem::tccCommitMayPrepare(uint32_t id) const
+{
+    if (!m_tcc_fair_commit_arbiter)
+        return tccCommitDataStable(id);
+    if (m_tcc_commit_owner == static_cast<int64_t>(id))
+        return true;
+    if (m_tcc_commit_owner != -1 || m_tcc_commit_waiters.empty() ||
+        m_tcc_commit_waiters.front().contextId != id) {
+        return false;
+    }
+    return curTick() >= m_tcc_commit_waiters.front().grantReadyTick;
+}
+
 bool
 RubySystem::tccAcquireCommit(uint32_t id)
 {
@@ -321,56 +394,7 @@ RubySystem::tccAcquireCommit(uint32_t id)
     }
 
     if (m_tcc_fair_commit_arbiter) {
-        if (!m_tcc_commit_waiter_set.count(id)) {
-            auto *sequencer = getTCCSequencer(id);
-            fatal_if(!sequencer,
-                     "TCC FIFO request from unregistered context %u", id);
-
-            const Tick enqueue_tick = curTick();
-            const Tick grant_ready_tick = clockEdge(Cycles(1));
-            auto insert_at = m_tcc_commit_waiters.begin();
-            while (insert_at != m_tcc_commit_waiters.end() &&
-                   (insert_at->enqueueTick < enqueue_tick ||
-                    (insert_at->enqueueTick == enqueue_tick &&
-                     insert_at->contextId < id))) {
-                ++insert_at;
-            }
-
-            const uint64_t requests_ahead =
-                std::distance(m_tcc_commit_waiters.begin(), insert_at) +
-                (m_tcc_commit_owner == -1 ? 0 : 1);
-            for (auto shifted = insert_at;
-                 shifted != m_tcc_commit_waiters.end(); ++shifted) {
-                auto *shifted_sequencer =
-                    getTCCSequencer(shifted->contextId);
-                fatal_if(!shifted_sequencer,
-                         "TCC FIFO contains unregistered context %u",
-                         shifted->contextId);
-                shifted_sequencer->tccRecordFifoShiftedBack();
-            }
-
-            m_tcc_commit_waiters.insert(
-                insert_at, {id, enqueue_tick, grant_ready_tick});
-            m_tcc_commit_waiter_set.insert(id);
-            sequencer->tccRecordFifoEnqueue(
-                requests_ahead, enqueue_tick, grant_ready_tick);
-            validateTCCCommitQueue();
-
-            // A registered arbiter samples all requests in cycle t and grants
-            // no earlier than cycle t+1.  This gives simultaneous arrivals a
-            // deterministic (enqueue tick, context id) tie-break.
-            schedule(new EventFunctionWrapper(
-                [this, grant_ready_tick] {
-                    if (m_tcc_fair_commit_arbiter &&
-                        m_tcc_commit_owner == -1 &&
-                        !m_tcc_commit_waiters.empty() &&
-                        m_tcc_commit_waiters.front().grantReadyTick <=
-                            grant_ready_tick) {
-                        notifyTCCWaiters(
-                            std::numeric_limits<uint32_t>::max());
-                    }
-                }, "TCC FIFO arbitration ready"), grant_ready_tick);
-        }
+        tccRegisterCommitRequest(id);
         if (m_tcc_commit_owner != -1 ||
             m_tcc_commit_waiters.front().contextId != id ||
             curTick() < m_tcc_commit_waiters.front().grantReadyTick) {

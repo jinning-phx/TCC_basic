@@ -140,6 +140,8 @@ class RubySystem : public ClockedObject
     uint64_t tccAllocateTimestamp();
     bool tccTimestampCanCommit(uint32_t context_id) const;
     void tccTransactionStateChanged(uint32_t context_id);
+    void tccRegisterCommitRequest(uint32_t context_id);
+    bool tccCommitMayPrepare(uint32_t context_id) const;
     bool tccAcquireCommit(uint32_t context_id);
     bool tccShouldDeferCommit(
         uint32_t context_id, Tick commit_attempt_tick,
