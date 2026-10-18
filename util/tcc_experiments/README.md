@@ -68,3 +68,39 @@ reported as a conservative upper bound.  `samples_match` must be `PASS`, which
 checks that distribution samples equal transactions entering commit wait.
 
 These finite-trace percentiles and maxima characterize observed tail latency;
+they are not a proof of a static worst-case bound.
+
+## Strict-FIFO end-to-end WCL check
+
+`run_tcc_fifo_e2e_bound.sh` checks three separately configured timing
+assumptions and the resulting admission-to-terminal bound:
+
+```text
+WCL_fifo_e2e <= (N - 1) * (H + G) + A + H
+```
+
+- `H`: maximum token-hold service time;
+- `G`: maximum release-to-next-grant gap while the FIFO remains backlogged;
+- `A`: maximum idle-head FIFO admission-to-grant time, including registered
+  request sampling and commit-snapshot preparation.
+
+Run the default 4/8/16-core no-conflict matrix with:
+
+```sh
+RESULT_ROOT=/path/to/results \
+    ./run_tcc_fifo_e2e_bound.sh
+```
+
+The checker applies to strict FIFO with at most one outstanding request per
+core, event-driven wakeup, and no overflow, ordered transaction, verification
+gate, or pre-FIFO deferral on checked transactions.  The summary reports such
+cases as exclusions instead of silently treating them as bounded samples.
+
+The intentional negative control delays an already-admitted idle head and
+requires the `A` checker to report a violation while the application result
+remains correct:
+
+```sh
+RESULT_ROOT=/path/to/negative-results \
+    ./run_tcc_fifo_e2e_negative_control.sh
+```

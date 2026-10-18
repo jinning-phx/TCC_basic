@@ -73,9 +73,12 @@ class TCCSequencer : public Sequencer
     void tccRecordEventCommitCompletion();
     void tccNotifyCommitReady();
     void tccRecordFifoEnqueue(
-        uint64_t requests_ahead, Tick enqueue_tick, Tick grant_ready_tick);
+        uint64_t requests_ahead, Tick enqueue_tick, Tick grant_ready_tick,
+        bool idle_head_admission);
     void tccRecordFifoShiftedBack();
-    void tccRecordFifoGrant(Tick enqueue_tick, Tick grant_ready_tick);
+    void tccRecordFifoGrant(
+        Tick enqueue_tick, Tick grant_ready_tick,
+        bool idle_head_admission);
     void tccRecordFifoReleaseToGrant(Tick release_tick);
     void tccRecordFifoCancel();
 
@@ -148,6 +151,7 @@ class TCCSequencer : public Sequencer
     TokenHoldBudget tokenHoldBudget() const;
     uint64_t tokenHoldBoundCycles() const;
     uint64_t fifoWclBoundCycles() const;
+    uint64_t fifoEndToEndBoundCycles() const;
     void finishPacketWait();
     void finishCommitInstallWait();
     void finishCommitL1PublishWait();
@@ -200,6 +204,8 @@ class TCCSequencer : public Sequencer
     const unsigned m_bound_control_cycles;
     const bool m_fifo_wcl_bound_check;
     const unsigned m_bound_release_to_grant_cycles;
+    const bool m_fifo_end_to_end_bound_check;
+    const unsigned m_bound_idle_head_to_grant_cycles;
     const unsigned m_test_pretoken_delay_cycles;
 
     bool m_tm_active = false;
@@ -219,6 +225,8 @@ class TCCSequencer : public Sequencer
     bool m_token_hold_active = false;
     bool m_packet_wait_active = false;
     bool m_fifo_queue_active = false;
+    bool m_fifo_admission_valid = false;
+    bool m_fifo_idle_head_admission = false;
     bool m_overflow_serialized = false;
     bool m_overflow_waiting = false;
     bool m_read_overflowed = false;
@@ -275,6 +283,7 @@ class TCCSequencer : public Sequencer
     Tick m_packet_wait_start_tick = 0;
     Tick m_fifo_enqueue_tick = 0;
     Tick m_fifo_grant_ready_tick = 0;
+    Tick m_fifo_admission_tick = 0;
     uint64_t m_fifo_requests_ahead = 0;
     int64_t m_token_blocker_context = -1;
     uint64_t m_token_blocker_transaction = 0;
@@ -470,6 +479,22 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_fifo_wcl_bound_overflow_exclusions;
     statistics::Scalar m_tcc_fifo_wcl_bound_ordered_exclusions;
     statistics::Scalar m_tcc_max_checked_fifo_wcl_cycles;
+    statistics::Scalar m_tcc_fifo_idle_head_to_grant_cycles;
+    statistics::Scalar m_tcc_fifo_max_idle_head_to_grant_cycles;
+    statistics::Scalar m_tcc_fifo_idle_head_to_grant_samples;
+    statistics::Scalar m_tcc_configured_idle_head_to_grant_bound_cycles;
+    statistics::Scalar m_tcc_idle_head_to_grant_bound_checks;
+    statistics::Scalar m_tcc_idle_head_to_grant_bound_violations;
+    statistics::Scalar m_tcc_max_checked_idle_head_to_grant_cycles;
+    statistics::Scalar m_tcc_configured_fifo_e2e_bound_cycles;
+    statistics::Scalar m_tcc_fifo_e2e_bound_checks;
+    statistics::Scalar m_tcc_fifo_e2e_bound_violations;
+    statistics::Scalar m_tcc_fifo_e2e_bound_overflow_exclusions;
+    statistics::Scalar m_tcc_fifo_e2e_bound_ordered_exclusions;
+    statistics::Scalar m_tcc_fifo_e2e_bound_abort_exclusions;
+    statistics::Scalar m_tcc_fifo_e2e_bound_preadmission_exclusions;
+    statistics::Scalar m_tcc_fifo_e2e_bound_test_gate_exclusions;
+    statistics::Scalar m_tcc_max_checked_fifo_e2e_cycles;
     statistics::Scalar m_tcc_packet_wait_cycles;
     statistics::Scalar m_tcc_max_packet_wait_cycles;
     statistics::Scalar m_tcc_packet_wait_transactions;

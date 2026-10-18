@@ -88,6 +88,10 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_fifo_wcl_bound_check(p.tcc_fifo_wcl_bound_check),
       m_bound_release_to_grant_cycles(
           p.tcc_bound_release_to_grant_cycles),
+      m_fifo_end_to_end_bound_check(
+          p.tcc_fifo_end_to_end_bound_check),
+      m_bound_idle_head_to_grant_cycles(
+          p.tcc_bound_idle_head_to_grant_cycles),
       m_test_pretoken_delay_cycles(
           p.tcc_test_pretoken_delay_cycles),
       ADD_STAT(m_tm_begins, "TCC transaction begin operations"),
@@ -211,8 +215,8 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_commit_data_reprepares,
                "prepared commit snapshots rebuilt after version changes"),
       ADD_STAT(m_tcc_test_pretoken_delay_activations,
-               "verification-only pauses after snapshot preparation and "
-               "before arbitration"),
+               "verification-only pauses after FIFO admission and snapshot "
+               "preparation but before token acquisition"),
       ADD_STAT(m_tcc_continuous_begins,
                "automatic begins after continuous commits"),
       ADD_STAT(m_tcc_conflict_backoff_events,
@@ -411,6 +415,38 @@ TCCSequencer::TCCSequencer(const Params &p)
                "ordered transactions excluded from FIFO WCL_bound"),
       ADD_STAT(m_tcc_max_checked_fifo_wcl_cycles,
                "maximum successful FIFO commit wait checked"),
+      ADD_STAT(m_tcc_fifo_idle_head_to_grant_cycles,
+               "cycles from idle-head FIFO admission to token grant"),
+      ADD_STAT(m_tcc_fifo_max_idle_head_to_grant_cycles,
+               "maximum idle-head FIFO admission-to-grant latency"),
+      ADD_STAT(m_tcc_fifo_idle_head_to_grant_samples,
+               "FIFO grants originating from an idle-head admission"),
+      ADD_STAT(m_tcc_configured_idle_head_to_grant_bound_cycles,
+               "configured idle-head admission-to-grant A bound"),
+      ADD_STAT(m_tcc_idle_head_to_grant_bound_checks,
+               "idle-head admission-to-grant samples checked against A"),
+      ADD_STAT(m_tcc_idle_head_to_grant_bound_violations,
+               "idle-head admission-to-grant samples exceeding A"),
+      ADD_STAT(m_tcc_max_checked_idle_head_to_grant_cycles,
+               "maximum idle-head admission-to-grant latency checked"),
+      ADD_STAT(m_tcc_configured_fifo_e2e_bound_cycles,
+               "configured FIFO admission-to-terminal WCL bound"),
+      ADD_STAT(m_tcc_fifo_e2e_bound_checks,
+               "successful FIFO commits checked against end-to-end WCL"),
+      ADD_STAT(m_tcc_fifo_e2e_bound_violations,
+               "successful FIFO commits exceeding end-to-end WCL"),
+      ADD_STAT(m_tcc_fifo_e2e_bound_overflow_exclusions,
+               "overflow transactions excluded from FIFO end-to-end WCL"),
+      ADD_STAT(m_tcc_fifo_e2e_bound_ordered_exclusions,
+               "ordered transactions excluded from FIFO end-to-end WCL"),
+      ADD_STAT(m_tcc_fifo_e2e_bound_abort_exclusions,
+               "aborted FIFO attempts excluded from end-to-end WCL"),
+      ADD_STAT(m_tcc_fifo_e2e_bound_preadmission_exclusions,
+               "FIFO commits whose TCOMMIT preceded FIFO admission"),
+      ADD_STAT(m_tcc_fifo_e2e_bound_test_gate_exclusions,
+               "verification-gated commits excluded from end-to-end WCL"),
+      ADD_STAT(m_tcc_max_checked_fifo_e2e_cycles,
+               "maximum FIFO admission-to-terminal latency checked"),
       ADD_STAT(m_tcc_packet_wait_cycles,
                "cycles spent on modeled commit-packet serialization"),
       ADD_STAT(m_tcc_max_packet_wait_cycles,
@@ -538,6 +574,16 @@ TCCSequencer::TCCSequencer(const Params &p)
                  (m_conflict_aware_commit_deferral ||
                   m_retry_priority_deferral),
              "FIFO WCL checking does not cover pre-FIFO commit deferral");
+    fatal_if(m_fifo_end_to_end_bound_check && !m_fifo_wcl_bound_check,
+             "FIFO end-to-end WCL checking requires ready-service WCL "
+             "checking");
+    fatal_if(m_fifo_end_to_end_bound_check &&
+                 !m_bound_idle_head_to_grant_cycles,
+             "FIFO end-to-end WCL checking requires a non-zero idle-head "
+             "admission-to-grant bound");
+    fatal_if(m_fifo_end_to_end_bound_check && !m_event_driven_commit,
+             "FIFO end-to-end WCL checking requires event-driven commit "
+             "wakeup");
     fatal_if(m_test_pretoken_delay_cycles && !m_event_driven_commit,
              "The verification-only pre-token delay requires event-driven "
              "commit wakeup");
@@ -991,7 +1037,8 @@ TCCSequencer::tmBegin()
 {
     if (!m_ruby_system->tmEnabled() || m_tm_active || !empty())
         return false;
-    fatal_if(m_fifo_queue_active || m_token_hold_active,
+    fatal_if(m_fifo_queue_active || m_fifo_admission_valid ||
+                 m_token_hold_active,
              "TCC context %u began with stale arbiter state", m_version);
     m_tm_active = true;
     m_doomed = false;
@@ -1038,11 +1085,14 @@ TCCSequencer::tmBegin()
     m_token_hold_active = false;
     m_packet_wait_active = false;
     m_fifo_queue_active = false;
+    m_fifo_admission_valid = false;
+    m_fifo_idle_head_admission = false;
     m_token_wait_start_tick = 0;
     m_token_hold_start_tick = 0;
     m_packet_wait_start_tick = 0;
     m_fifo_enqueue_tick = 0;
     m_fifo_grant_ready_tick = 0;
+    m_fifo_admission_tick = 0;
     m_fifo_requests_ahead = 0;
     m_token_blocker_context = -1;
     m_token_blocker_transaction = 0;
@@ -1095,7 +1145,7 @@ TCCSequencer::tmBeginOrdered(uint64_t sequence, uint64_t phase)
 }
 
 void
-TCCSequencer::finishCommitWait(bool)
+TCCSequencer::finishCommitWait(bool committed)
 {
     if (!m_commit_waiting)
         return;
@@ -1106,6 +1156,55 @@ TCCSequencer::finishCommitWait(bool)
         m_tm_max_commit_wait_cycles = cycles;
     ++m_tm_commit_wait_transactions;
     m_tm_commit_wait_distribution.sample(cycles);
+    if (m_fifo_end_to_end_bound_check) {
+        m_tcc_configured_idle_head_to_grant_bound_cycles =
+            m_bound_idle_head_to_grant_cycles;
+        const uint64_t bound = fifoEndToEndBoundCycles();
+        m_tcc_configured_fifo_e2e_bound_cycles = bound;
+        if (!committed) {
+            if (m_fifo_admission_valid)
+                ++m_tcc_fifo_e2e_bound_abort_exclusions;
+        } else {
+            if (m_overflow_serialized) {
+                ++m_tcc_fifo_e2e_bound_overflow_exclusions;
+            } else if (m_ordered) {
+                ++m_tcc_fifo_e2e_bound_ordered_exclusions;
+            } else {
+                fatal_if(!m_fifo_admission_valid,
+                         "TCC context %u transaction %llu committed without "
+                         "a recorded FIFO admission",
+                         m_version,
+                         static_cast<unsigned long long>(
+                             m_transaction_serial));
+                if (m_test_pretoken_delay_consumed) {
+                    ++m_tcc_fifo_e2e_bound_test_gate_exclusions;
+                } else if (m_fifo_admission_tick !=
+                           m_commit_attempt_tick) {
+                    ++m_tcc_fifo_e2e_bound_preadmission_exclusions;
+                } else {
+                    const uint64_t e2e_cycles = static_cast<uint64_t>(
+                        ticksToCycles(curTick() - m_fifo_admission_tick));
+                    ++m_tcc_fifo_e2e_bound_checks;
+                    if (e2e_cycles >
+                        m_tcc_max_checked_fifo_e2e_cycles.value()) {
+                        m_tcc_max_checked_fifo_e2e_cycles = e2e_cycles;
+                    }
+                    if (e2e_cycles > bound) {
+                        ++m_tcc_fifo_e2e_bound_violations;
+                        warn("TCC context %u transaction %llu FIFO "
+                             "admission-to-terminal latency %llu cycles "
+                             "exceeds configured end-to-end bound %llu "
+                             "cycles",
+                             m_version,
+                             static_cast<unsigned long long>(
+                                 m_transaction_serial),
+                             static_cast<unsigned long long>(e2e_cycles),
+                             static_cast<unsigned long long>(bound));
+                    }
+                }
+            }
+        }
+    }
     m_commit_waiting = false;
 }
 
@@ -1342,6 +1441,23 @@ TCCSequencer::fifoWclBoundCycles() const
         cores - 1, service, "FIFO requests ahead");
     uint64_t bound = checkedBoundAdd(1, requests_ahead,
                                      "commit-attempt admission cycle");
+    return checkedBoundAdd(bound, hold, "target token hold");
+}
+
+uint64_t
+TCCSequencer::fifoEndToEndBoundCycles() const
+{
+    const uint64_t cores = m_ruby_system->tccSequencerCount();
+    fatal_if(!cores,
+             "TCC FIFO end-to-end bound requires a registered sequencer");
+    const uint64_t hold = tokenHoldBoundCycles();
+    const uint64_t service = checkedBoundAdd(
+        hold, m_bound_release_to_grant_cycles, "H_bound + G_bound");
+    const uint64_t requests_ahead = checkedBoundMultiply(
+        cores - 1, service, "FIFO requests ahead");
+    uint64_t bound = checkedBoundAdd(
+        requests_ahead, m_bound_idle_head_to_grant_cycles,
+        "idle-head admission-to-grant bound");
     return checkedBoundAdd(bound, hold, "target token hold");
 }
 
@@ -1789,6 +1905,19 @@ TCCSequencer::validateTransactionState(const char *where) const
              m_fifo_queue_active != queued_global,
              "TCC invariant failure at %s: local/global FIFO state "
              "disagree for context %u", where, m_version);
+    fatal_if(m_fifo_admission_valid &&
+                 !m_ruby_system->tccFairCommitArbiter(),
+             "TCC invariant failure at %s: context %u retained FIFO "
+             "admission state under a non-FIFO arbiter", where, m_version);
+    fatal_if(m_fifo_queue_active && !m_fifo_admission_valid,
+             "TCC invariant failure at %s: context %u is queued without "
+             "persistent FIFO admission state", where, m_version);
+    fatal_if(m_fifo_idle_head_admission && !m_fifo_queue_active,
+             "TCC invariant failure at %s: context %u retained idle-head "
+             "metadata outside the FIFO", where, m_version);
+    fatal_if(m_fifo_admission_valid && m_fifo_admission_tick > curTick(),
+             "TCC invariant failure at %s: context %u has a future FIFO "
+             "admission tick", where, m_version);
 
     if (m_tm_active) {
         fatal_if(!m_write_overflowed &&
@@ -1920,7 +2049,9 @@ TCCSequencer::validateTransactionState(const char *where) const
              m_commit_publish_acks_pending || m_commit_release_acks_pending ||
              m_commit_install_wait_active ||
              m_commit_l1_publish_wait_active ||
-             m_fifo_queue_active || m_token_hold_active ||
+             m_fifo_queue_active || m_fifo_admission_valid ||
+             m_fifo_idle_head_admission ||
+             m_token_hold_active ||
              !m_read_versions.empty() || !m_write_buffer.empty() ||
              !m_write_lines.empty() || !m_prepared_commit_lines.empty() ||
              !m_prepared_commit_versions.empty(),
@@ -1968,6 +2099,8 @@ TCCSequencer::clearTransaction(bool committed)
     m_token_hold_active = false;
     m_packet_wait_active = false;
     m_fifo_queue_active = false;
+    m_fifo_admission_valid = false;
+    m_fifo_idle_head_admission = false;
     m_overflow_serialized = false;
     m_overflow_waiting = false;
     m_read_overflowed = false;
@@ -2008,6 +2141,7 @@ TCCSequencer::clearTransaction(bool committed)
     m_commit_service_wait_start_tick = 0;
     m_fifo_enqueue_tick = 0;
     m_fifo_grant_ready_tick = 0;
+    m_fifo_admission_tick = 0;
     m_fifo_requests_ahead = 0;
     m_token_blocker_context = -1;
     m_token_blocker_transaction = 0;
@@ -2171,15 +2305,19 @@ TCCSequencer::tccNotifyCommitReady()
 
 void
 TCCSequencer::tccRecordFifoEnqueue(
-    uint64_t requests_ahead, Tick enqueue_tick, Tick grant_ready_tick)
+    uint64_t requests_ahead, Tick enqueue_tick, Tick grant_ready_tick,
+    bool idle_head_admission)
 {
-    fatal_if(m_fifo_queue_active,
+    fatal_if(m_fifo_queue_active || m_fifo_admission_valid,
              "TCC context %u was admitted to the FIFO twice", m_version);
     fatal_if(grant_ready_tick <= enqueue_tick,
              "TCC FIFO grant must be registered after request sampling");
     m_fifo_queue_active = true;
+    m_fifo_admission_valid = true;
+    m_fifo_idle_head_admission = idle_head_admission;
     m_fifo_enqueue_tick = enqueue_tick;
     m_fifo_grant_ready_tick = grant_ready_tick;
+    m_fifo_admission_tick = enqueue_tick;
     m_fifo_requests_ahead = requests_ahead;
     ++m_tcc_fifo_enqueues;
     m_tcc_fifo_requests_ahead += requests_ahead;
@@ -2187,12 +2325,13 @@ TCCSequencer::tccRecordFifoEnqueue(
         m_tcc_fifo_max_requests_ahead = requests_ahead;
     DPRINTF(RubySequencer,
             "TCC_FIFO event=enqueue core=%u tx=%llu tick=%llu "
-            "ready=%llu ahead=%llu\n",
+            "ready=%llu ahead=%llu idle_head=%u\n",
             m_version,
             static_cast<unsigned long long>(m_transaction_serial),
             static_cast<unsigned long long>(enqueue_tick),
             static_cast<unsigned long long>(grant_ready_tick),
-            static_cast<unsigned long long>(requests_ahead));
+            static_cast<unsigned long long>(requests_ahead),
+            idle_head_admission);
 }
 
 void
@@ -2203,6 +2342,7 @@ TCCSequencer::tccRecordFifoShiftedBack()
              m_version);
     fatal_if(m_fifo_enqueue_tick != curTick(),
              "TCC FIFO insertion reordered requests from different ticks");
+    m_fifo_idle_head_admission = false;
     ++m_fifo_requests_ahead;
     ++m_tcc_fifo_requests_ahead;
     ++m_tcc_fifo_same_tick_reorders;
@@ -2212,11 +2352,14 @@ TCCSequencer::tccRecordFifoShiftedBack()
 
 void
 TCCSequencer::tccRecordFifoGrant(
-    Tick enqueue_tick, Tick grant_ready_tick)
+    Tick enqueue_tick, Tick grant_ready_tick, bool idle_head_admission)
 {
     fatal_if(!m_fifo_queue_active || enqueue_tick != m_fifo_enqueue_tick ||
              grant_ready_tick != m_fifo_grant_ready_tick,
              "TCC FIFO grant metadata mismatch for context %u", m_version);
+    fatal_if(idle_head_admission != m_fifo_idle_head_admission,
+             "TCC FIFO idle-head metadata mismatch for context %u",
+             m_version);
     fatal_if(curTick() < grant_ready_tick,
              "TCC FIFO granted context %u in its request-sampling cycle",
              m_version);
@@ -2228,15 +2371,44 @@ TCCSequencer::tccRecordFifoGrant(
         m_tcc_fifo_max_queue_wait_cycles = cycles;
     m_tcc_fifo_requests_ahead_distribution.sample(m_fifo_requests_ahead);
     m_tcc_fifo_queue_wait_cycle_distribution.sample(cycles);
+    if (idle_head_admission) {
+        m_tcc_fifo_idle_head_to_grant_cycles += cycles;
+        if (cycles >
+            m_tcc_fifo_max_idle_head_to_grant_cycles.value()) {
+            m_tcc_fifo_max_idle_head_to_grant_cycles = cycles;
+        }
+        ++m_tcc_fifo_idle_head_to_grant_samples;
+        if (m_fifo_end_to_end_bound_check) {
+            m_tcc_configured_idle_head_to_grant_bound_cycles =
+                m_bound_idle_head_to_grant_cycles;
+            ++m_tcc_idle_head_to_grant_bound_checks;
+            if (cycles >
+                m_tcc_max_checked_idle_head_to_grant_cycles.value()) {
+                m_tcc_max_checked_idle_head_to_grant_cycles = cycles;
+            }
+            if (cycles > m_bound_idle_head_to_grant_cycles) {
+                ++m_tcc_idle_head_to_grant_bound_violations;
+                warn("TCC context %u transaction %llu idle-head "
+                     "admission-to-grant latency %llu cycles exceeds "
+                     "configured A_bound %u cycles",
+                     m_version,
+                     static_cast<unsigned long long>(m_transaction_serial),
+                     static_cast<unsigned long long>(cycles),
+                     m_bound_idle_head_to_grant_cycles);
+            }
+        }
+    }
     DPRINTF(RubySequencer,
             "TCC_FIFO event=grant core=%u tx=%llu tick=%llu wait=%llu "
-            "ahead=%llu\n",
+            "ahead=%llu idle_head=%u\n",
             m_version,
             static_cast<unsigned long long>(m_transaction_serial),
             static_cast<unsigned long long>(curTick()),
             static_cast<unsigned long long>(cycles),
-            static_cast<unsigned long long>(m_fifo_requests_ahead));
+            static_cast<unsigned long long>(m_fifo_requests_ahead),
+            idle_head_admission);
     m_fifo_queue_active = false;
+    m_fifo_idle_head_admission = false;
     m_fifo_enqueue_tick = 0;
     m_fifo_grant_ready_tick = 0;
     m_fifo_requests_ahead = 0;
@@ -2266,7 +2438,7 @@ TCCSequencer::tccRecordFifoReleaseToGrant(Tick release_tick)
         if (cycles > m_bound_release_to_grant_cycles) {
             ++m_tcc_release_to_grant_bound_violations;
             warn("TCC context %u transaction %llu release-to-grant gap "
-                 "%llu cycles exceeds configured P_bound %u cycles",
+                 "%llu cycles exceeds configured G_bound %u cycles",
                  m_version,
                  static_cast<unsigned long long>(m_transaction_serial),
                  static_cast<unsigned long long>(cycles),
@@ -2297,6 +2469,7 @@ TCCSequencer::tccRecordFifoCancel()
             static_cast<unsigned long long>(curTick()),
             static_cast<unsigned long long>(m_fifo_requests_ahead));
     m_fifo_queue_active = false;
+    m_fifo_idle_head_admission = false;
     m_fifo_enqueue_tick = 0;
     m_fifo_grant_ready_tick = 0;
     m_fifo_requests_ahead = 0;

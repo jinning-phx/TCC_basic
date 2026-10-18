@@ -141,7 +141,7 @@ contexts.  Every admitted request was granted exactly once.
 These results also confirm that the Basic and Adaptive policies are not
 accidentally routed through the new strict-FIFO admission rule.
 
-## 7. Timing claim and remaining boundary
+## 7. Timing claim and remaining boundary at this commit
 
 This change proves a stronger scheduling property, not yet a complete
 end-to-end real-time theorem:
@@ -161,13 +161,13 @@ For an end-to-end bound, introduce an explicit preparation assumption `A`
 and check it separately.  A conservative form is:
 
 ```text
-WCL_commit <= 1 + (N - 1) * (H + G) + A + H
+WCL_commit <= (N - 1) * (H + G) + A + H
 ```
 
 where `H` bounds one token hold, `G` bounds a backlogged release-to-next-grant
 gap (including the next head's preparation in the current implementation),
-and `A` covers the no-predecessor head's own preparation.  The next task must
-define the admissible interference model for `A`, add exclusions for abort,
-ordered, overflow, and verification-gate cases, and check the formula against
-the full `TCOMMIT`-to-terminal interval.  Until then, the project must not
-claim an unconditional end-to-end WCL.
+and `A` covers registered request sampling plus the no-predecessor head's own
+preparation.  Therefore there is no additional standalone one-cycle term.
+This was the remaining task at this commit; the later end-to-end report adds
+the checker, explicit exclusions, positive runs, and a negative control.  It
+still does not establish an unconditional WCL outside the stated assumptions.

@@ -133,7 +133,7 @@ def define_options(parser):
         "--tcc-fifo-wcl-bound-check", action="store_true",
         help=(
             "check FIFO release-to-grant gaps and successful commit waits "
-            "against static P and WCL bounds"
+            "against static G and ready-service WCL bounds"
         ),
     )
     parser.add_argument(
@@ -141,10 +141,21 @@ def define_options(parser):
         help="worst-case backlogged FIFO release-to-next-grant assumption",
     )
     parser.add_argument(
+        "--tcc-fifo-end-to-end-bound-check", action="store_true",
+        help=(
+            "check FIFO admission-to-terminal latency against the static "
+            "H/G/A bound"
+        ),
+    )
+    parser.add_argument(
+        "--tcc-bound-idle-head-to-grant-cycles", type=int, default=0,
+        help="worst-case idle-head FIFO admission-to-grant assumption",
+    )
+    parser.add_argument(
         "--tcc-test-pretoken-delay-cycles", type=int, default=0,
         help=(
             "verification only: pause after preparing the commit snapshot "
-            "and before requesting arbitration"
+            "and before acquiring the commit token"
         ),
     )
     parser.add_argument("--tcc-adaptive-enqueue-threshold", type=int, default=1)
@@ -271,6 +282,12 @@ def create_system(
             ),
             tcc_bound_release_to_grant_cycles=(
                 options.tcc_bound_release_to_grant_cycles
+            ),
+            tcc_fifo_end_to_end_bound_check=(
+                options.tcc_fifo_end_to_end_bound_check
+            ),
+            tcc_bound_idle_head_to_grant_cycles=(
+                options.tcc_bound_idle_head_to_grant_cycles
             ),
             tcc_test_pretoken_delay_cycles=(
                 options.tcc_test_pretoken_delay_cycles

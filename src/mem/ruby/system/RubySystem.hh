@@ -248,6 +248,7 @@ class RubySystem : public ClockedObject
         uint32_t contextId;
         Tick enqueueTick;
         Tick grantReadyTick;
+        bool idleHeadAdmission;
     };
     std::deque<TCCCommitWaiter> m_tcc_commit_waiters;
     std::set<uint32_t> m_tcc_commit_waiter_set;

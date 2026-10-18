@@ -189,6 +189,7 @@ RubySystem::validateTCCCommitQueue() const
 
     std::set<uint32_t> seen;
     const TCCCommitWaiter *previous = nullptr;
+    bool saw_idle_head_admission = false;
     for (const auto &waiter : m_tcc_commit_waiters) {
         fatal_if(!m_tcc_commit_waiter_set.count(waiter.contextId),
                  "TCC commit queue contains context %u absent from waiter set",
@@ -196,6 +197,13 @@ RubySystem::validateTCCCommitQueue() const
         fatal_if(!seen.insert(waiter.contextId).second,
                  "TCC context %u appears twice in the commit queue",
                  waiter.contextId);
+        if (waiter.idleHeadAdmission) {
+            fatal_if(saw_idle_head_admission || previous ||
+                         m_tcc_commit_owner != -1 ||
+                         m_tcc_fifo_release_gap_active,
+                     "TCC FIFO has invalid idle-head admission metadata");
+            saw_idle_head_admission = true;
+        }
         fatal_if(!m_tcc_sequencers.count(waiter.contextId),
                  "TCC commit queue contains unregistered context %u",
                  waiter.contextId);
@@ -332,20 +340,27 @@ RubySystem::tccRegisterCommitRequest(uint32_t id)
     const uint64_t requests_ahead =
         std::distance(m_tcc_commit_waiters.begin(), insert_at) +
         (m_tcc_commit_owner == -1 ? 0 : 1);
+    const bool idle_head_admission =
+        m_tcc_commit_owner == -1 &&
+        insert_at == m_tcc_commit_waiters.begin() &&
+        !m_tcc_fifo_release_gap_active;
     for (auto shifted = insert_at;
          shifted != m_tcc_commit_waiters.end(); ++shifted) {
         auto *shifted_sequencer = getTCCSequencer(shifted->contextId);
         fatal_if(!shifted_sequencer,
                  "TCC FIFO contains unregistered context %u",
                  shifted->contextId);
+        shifted->idleHeadAdmission = false;
         shifted_sequencer->tccRecordFifoShiftedBack();
     }
 
     m_tcc_commit_waiters.insert(
-        insert_at, {id, enqueue_tick, grant_ready_tick});
+        insert_at,
+        {id, enqueue_tick, grant_ready_tick, idle_head_admission});
     m_tcc_commit_waiter_set.insert(id);
     sequencer->tccRecordFifoEnqueue(
-        requests_ahead, enqueue_tick, grant_ready_tick);
+        requests_ahead, enqueue_tick, grant_ready_tick,
+        idle_head_admission);
     validateTCCCommitQueue();
 
     // A registered arbiter samples all requests in cycle t and makes the
@@ -424,7 +439,8 @@ RubySystem::tccAcquireCommit(uint32_t id)
         m_tcc_commit_waiter_set.erase(id);
         validateTCCCommitQueue();
         sequencer->tccRecordFifoGrant(
-            waiter.enqueueTick, waiter.grantReadyTick);
+            waiter.enqueueTick, waiter.grantReadyTick,
+            waiter.idleHeadAdmission);
         m_tcc_fifo_last_grant_valid = true;
         m_tcc_fifo_last_grant_enqueue_tick = waiter.enqueueTick;
         m_tcc_fifo_last_grant_context = waiter.contextId;
@@ -482,7 +498,8 @@ RubySystem::tccAcquireCommit(uint32_t id)
         if (m_tcc_adaptive_active &&
             losses >= m_tcc_adaptive_enqueue_threshold &&
             !m_tcc_commit_waiter_set.count(id)) {
-            m_tcc_commit_waiters.push_back({id, curTick(), curTick()});
+            m_tcc_commit_waiters.push_back(
+                {id, curTick(), curTick(), false});
             m_tcc_commit_waiter_set.insert(id);
             validateTCCCommitQueue();
         }
