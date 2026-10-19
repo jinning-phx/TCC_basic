@@ -80,7 +80,26 @@ class TCCSequencer : public Sequencer
         Tick enqueue_tick, Tick grant_ready_tick,
         bool idle_head_admission);
     void tccRecordFifoReleaseToGrant(Tick release_tick);
+    void tccRecordFifoHeadTransferToGrant(Tick transfer_tick);
+    void tccRecordFifoHandoffStart(Tick start_tick, bool token_release);
+    void tccAbortFifoHandoffDeadline(
+        Tick start_tick, bool asynchronous);
+    void tccRecordFifoHandoffDeadlineStaleEvent();
+    void tccRecordFifoHandoffTestDelayActivation();
     void tccRecordFifoCancel();
+    bool tccEnforceReleaseToGrantDeadline() const
+    { return m_enforce_release_to_grant_deadline; }
+    bool tccFifoHandoffDeadlineArmed() const
+    { return m_fifo_handoff_deadline_armed; }
+    bool tccFifoRuntimeDeadlineEligible() const
+    { return m_tm_active && m_commit_waiting && !m_overflow_serialized; }
+    unsigned tccReleaseToGrantBoundCycles() const
+    { return m_bound_release_to_grant_cycles; }
+    unsigned tccTestReleaseToGrantDelayCycles() const
+    { return m_test_release_to_grant_delay_cycles; }
+    bool tccTestReleaseToGrantDelayOnce() const
+    { return m_test_release_to_grant_delay_once; }
+    Tick tccClockPeriodTicks() const { return clockPeriod(); }
 
     /** Retry a CPU request stalled while waiting for overflow serialization. */
     void tccRetryOverflowRequest();
@@ -113,6 +132,8 @@ class TCCSequencer : public Sequencer
     void armFifoIdleHeadDeadline();
     void disarmFifoIdleHeadDeadline();
     bool abortIfFifoIdleHeadDeadlineExpired(bool asynchronous);
+    void disarmFifoHandoffDeadline();
+    void recordFifoHandoffGrant(Tick start_tick, bool token_release);
     void rememberReadVersion(Addr address);
     bool loadFullyBuffered(PacketPtr pkt) const;
     void overlayBufferedBytes(PacketPtr pkt) const;
@@ -208,6 +229,7 @@ class TCCSequencer : public Sequencer
     const unsigned m_bound_control_cycles;
     const bool m_fifo_wcl_bound_check;
     const unsigned m_bound_release_to_grant_cycles;
+    const bool m_enforce_release_to_grant_deadline;
     const bool m_fifo_end_to_end_bound_check;
     const unsigned m_bound_idle_head_to_grant_cycles;
     const bool m_enforce_idle_head_to_grant_deadline;
@@ -215,6 +237,8 @@ class TCCSequencer : public Sequencer
     const unsigned m_commit_prepare_retry_budget;
     const unsigned m_test_pretoken_delay_cycles;
     const bool m_test_pretoken_delay_once;
+    const unsigned m_test_release_to_grant_delay_cycles;
+    const bool m_test_release_to_grant_delay_once;
 
     bool m_tm_active = false;
     bool m_doomed = false;
@@ -236,6 +260,9 @@ class TCCSequencer : public Sequencer
     bool m_fifo_admission_valid = false;
     bool m_fifo_idle_head_admission = false;
     bool m_fifo_idle_head_deadline_armed = false;
+    bool m_fifo_handoff_deadline_armed = false;
+    bool m_fifo_handoff_from_token_release = false;
+    bool m_fifo_head_transfer_seen = false;
     bool m_overflow_serialized = false;
     bool m_overflow_waiting = false;
     bool m_read_overflowed = false;
@@ -295,6 +322,7 @@ class TCCSequencer : public Sequencer
     Tick m_fifo_grant_ready_tick = 0;
     Tick m_fifo_admission_tick = 0;
     Tick m_fifo_idle_head_deadline_admission_tick = 0;
+    Tick m_fifo_handoff_deadline_start_tick = 0;
     uint64_t m_fifo_idle_head_deadline_generation = 0;
     uint64_t m_fifo_requests_ahead = 0;
     int64_t m_token_blocker_context = -1;
@@ -490,6 +518,23 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_release_to_grant_bound_checks;
     statistics::Scalar m_tcc_release_to_grant_bound_violations;
     statistics::Scalar m_tcc_max_checked_release_to_grant_cycles;
+    statistics::Scalar m_tcc_fifo_handoff_bound_checks;
+    statistics::Scalar m_tcc_fifo_handoff_bound_violations;
+    statistics::Scalar m_tcc_max_checked_fifo_handoff_cycles;
+    statistics::Scalar m_tcc_fifo_head_transfer_to_grant_cycles;
+    statistics::Scalar m_tcc_fifo_max_head_transfer_to_grant_cycles;
+    statistics::Scalar m_tcc_fifo_head_transfer_to_grant_samples;
+    statistics::Scalar m_tcc_fifo_handoff_deadline_arms;
+    statistics::Scalar m_tcc_fifo_handoff_deadline_met_grants;
+    statistics::Scalar m_tcc_fifo_handoff_deadline_demotions;
+    statistics::Scalar m_tcc_fifo_handoff_deadline_cancellations;
+    statistics::Scalar m_tcc_fifo_handoff_deadline_aborts;
+    statistics::Scalar m_tcc_fifo_handoff_deadline_event_aborts;
+    statistics::Scalar m_tcc_fifo_handoff_deadline_synchronous_aborts;
+    statistics::Scalar m_tcc_fifo_handoff_deadline_stale_events;
+    statistics::Scalar m_tcc_fifo_handoff_deadline_head_transfer_arms;
+    statistics::Scalar m_tcc_fifo_handoff_test_delay_activations;
+    statistics::Scalar m_tcc_max_fifo_handoff_deadline_abort_cycles;
     statistics::Scalar m_tcc_configured_fifo_wcl_bound_cycles;
     statistics::Scalar m_tcc_fifo_wcl_bound_checks;
     statistics::Scalar m_tcc_fifo_wcl_bound_violations;
@@ -520,6 +565,7 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_fifo_e2e_bound_abort_exclusions;
     statistics::Scalar m_tcc_fifo_e2e_bound_preadmission_exclusions;
     statistics::Scalar m_tcc_fifo_e2e_bound_test_gate_exclusions;
+    statistics::Scalar m_tcc_fifo_e2e_bound_head_transfer_exclusions;
     statistics::Scalar m_tcc_max_checked_fifo_e2e_cycles;
     statistics::Scalar m_tcc_packet_wait_cycles;
     statistics::Scalar m_tcc_max_packet_wait_cycles;

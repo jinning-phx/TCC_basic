@@ -88,6 +88,8 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_fifo_wcl_bound_check(p.tcc_fifo_wcl_bound_check),
       m_bound_release_to_grant_cycles(
           p.tcc_bound_release_to_grant_cycles),
+      m_enforce_release_to_grant_deadline(
+          p.tcc_enforce_release_to_grant_deadline),
       m_fifo_end_to_end_bound_check(
           p.tcc_fifo_end_to_end_bound_check),
       m_bound_idle_head_to_grant_cycles(
@@ -101,6 +103,10 @@ TCCSequencer::TCCSequencer(const Params &p)
           p.tcc_test_pretoken_delay_cycles),
       m_test_pretoken_delay_once(
           p.tcc_test_pretoken_delay_once),
+      m_test_release_to_grant_delay_cycles(
+          p.tcc_test_release_to_grant_delay_cycles),
+      m_test_release_to_grant_delay_once(
+          p.tcc_test_release_to_grant_delay_once),
       ADD_STAT(m_tm_begins, "TCC transaction begin operations"),
       ADD_STAT(m_tm_commits, "successfully committed TCC transactions"),
       ADD_STAT(m_tm_aborts, "aborted TCC transactions"),
@@ -421,6 +427,40 @@ TCCSequencer::TCCSequencer(const Params &p)
                "FIFO release-to-grant gaps exceeding P_bound"),
       ADD_STAT(m_tcc_max_checked_release_to_grant_cycles,
                "maximum FIFO release-to-grant gap checked"),
+      ADD_STAT(m_tcc_fifo_handoff_bound_checks,
+               "release and head-transfer grant segments checked against G"),
+      ADD_STAT(m_tcc_fifo_handoff_bound_violations,
+               "release or head-transfer grant segments exceeding G"),
+      ADD_STAT(m_tcc_max_checked_fifo_handoff_cycles,
+               "maximum checked release/head-transfer grant segment"),
+      ADD_STAT(m_tcc_fifo_head_transfer_to_grant_cycles,
+               "cycles from an idle head cancellation to successor grant"),
+      ADD_STAT(m_tcc_fifo_max_head_transfer_to_grant_cycles,
+               "maximum idle-head cancellation-to-successor grant gap"),
+      ADD_STAT(m_tcc_fifo_head_transfer_to_grant_samples,
+               "FIFO grants preceded by an idle head cancellation"),
+      ADD_STAT(m_tcc_fifo_handoff_deadline_arms,
+               "FIFO release/head-transfer G deadline segments armed"),
+      ADD_STAT(m_tcc_fifo_handoff_deadline_met_grants,
+               "armed FIFO G deadlines retired by an on-time grant"),
+      ADD_STAT(m_tcc_fifo_handoff_deadline_demotions,
+               "armed FIFO G deadlines retired by same-tick reordering"),
+      ADD_STAT(m_tcc_fifo_handoff_deadline_cancellations,
+               "armed FIFO G deadlines retired by head cancellation"),
+      ADD_STAT(m_tcc_fifo_handoff_deadline_aborts,
+               "transactions aborted after a FIFO G deadline"),
+      ADD_STAT(m_tcc_fifo_handoff_deadline_event_aborts,
+               "FIFO G deadline aborts initiated by timer events"),
+      ADD_STAT(m_tcc_fifo_handoff_deadline_synchronous_aborts,
+               "FIFO G deadline aborts caught before token grant"),
+      ADD_STAT(m_tcc_fifo_handoff_deadline_stale_events,
+               "FIFO G deadline events ignored after handoff state changed"),
+      ADD_STAT(m_tcc_fifo_handoff_deadline_head_transfer_arms,
+               "FIFO G deadline segments started after head cancellation"),
+      ADD_STAT(m_tcc_fifo_handoff_test_delay_activations,
+               "verification-only release-relative grant delays activated"),
+      ADD_STAT(m_tcc_max_fifo_handoff_deadline_abort_cycles,
+               "maximum handoff-to-G-deadline-abort latency"),
       ADD_STAT(m_tcc_configured_fifo_wcl_bound_cycles,
                "configured FIFO commit-wait worst-case latency bound"),
       ADD_STAT(m_tcc_fifo_wcl_bound_checks,
@@ -481,6 +521,9 @@ TCCSequencer::TCCSequencer(const Params &p)
                "FIFO commits whose TCOMMIT preceded FIFO admission"),
       ADD_STAT(m_tcc_fifo_e2e_bound_test_gate_exclusions,
                "verification-gated commits excluded from end-to-end WCL"),
+      ADD_STAT(m_tcc_fifo_e2e_bound_head_transfer_exclusions,
+               "commits excluded after a cancelling head reset their G "
+               "segment"),
       ADD_STAT(m_tcc_max_checked_fifo_e2e_cycles,
                "maximum FIFO admission-to-terminal latency checked"),
       ADD_STAT(m_tcc_packet_wait_cycles,
@@ -606,6 +649,17 @@ TCCSequencer::TCCSequencer(const Params &p)
     fatal_if(m_fifo_wcl_bound_check &&
                  !m_bound_release_to_grant_cycles,
              "FIFO WCL checking requires a non-zero release-to-grant bound");
+    fatal_if(m_enforce_release_to_grant_deadline &&
+                 !m_ruby_system->tccFairCommitArbiter(),
+             "Release-to-grant deadline enforcement requires the strict "
+             "fair FIFO arbiter");
+    fatal_if(m_enforce_release_to_grant_deadline &&
+                 !m_bound_release_to_grant_cycles,
+             "Release-to-grant deadline enforcement requires a non-zero "
+             "G bound");
+    fatal_if(m_enforce_release_to_grant_deadline && !m_event_driven_commit,
+             "Release-to-grant deadline enforcement requires event-driven "
+             "commit wakeup and rollback");
     fatal_if(m_fifo_wcl_bound_check &&
                  (m_conflict_aware_commit_deferral ||
                   m_retry_priority_deferral),
@@ -639,6 +693,14 @@ TCCSequencer::TCCSequencer(const Params &p)
              "commit wakeup");
     fatal_if(m_test_pretoken_delay_once && !m_test_pretoken_delay_cycles,
              "The one-shot pre-token delay option requires a non-zero delay");
+    fatal_if(m_test_release_to_grant_delay_cycles &&
+                 (!m_ruby_system->tccFairCommitArbiter() ||
+                  !m_event_driven_commit),
+             "The verification-only handoff delay requires strict FIFO and "
+             "event-driven commit wakeup");
+    fatal_if(m_test_release_to_grant_delay_once &&
+                 !m_test_release_to_grant_delay_cycles,
+             "The one-shot handoff delay option requires a non-zero delay");
     fatal_if(s_by_context.count(m_version),
              "Multiple TCC sequencers registered for context %u", m_version);
 
@@ -1216,7 +1278,8 @@ TCCSequencer::tmBegin()
     if (!m_ruby_system->tmEnabled() || m_tm_active || !empty())
         return false;
     fatal_if(m_fifo_queue_active || m_fifo_admission_valid ||
-                 m_fifo_idle_head_deadline_armed || m_token_hold_active,
+                 m_fifo_idle_head_deadline_armed ||
+                 m_fifo_handoff_deadline_armed || m_token_hold_active,
              "TCC context %u began with stale arbiter state", m_version);
     m_tm_active = true;
     m_doomed = false;
@@ -1266,6 +1329,9 @@ TCCSequencer::tmBegin()
     m_fifo_admission_valid = false;
     m_fifo_idle_head_admission = false;
     m_fifo_idle_head_deadline_armed = false;
+    m_fifo_handoff_deadline_armed = false;
+    m_fifo_handoff_from_token_release = false;
+    m_fifo_head_transfer_seen = false;
     m_token_wait_start_tick = 0;
     m_token_hold_start_tick = 0;
     m_packet_wait_start_tick = 0;
@@ -1273,6 +1339,7 @@ TCCSequencer::tmBegin()
     m_fifo_grant_ready_tick = 0;
     m_fifo_admission_tick = 0;
     m_fifo_idle_head_deadline_admission_tick = 0;
+    m_fifo_handoff_deadline_start_tick = 0;
     m_fifo_requests_ahead = 0;
     m_token_blocker_context = -1;
     m_token_blocker_transaction = 0;
@@ -1357,7 +1424,9 @@ TCCSequencer::finishCommitWait(bool committed)
                          m_version,
                          static_cast<unsigned long long>(
                              m_transaction_serial));
-                if (m_test_pretoken_delay_consumed) {
+                if (m_fifo_head_transfer_seen) {
+                    ++m_tcc_fifo_e2e_bound_head_transfer_exclusions;
+                } else if (m_test_pretoken_delay_consumed) {
                     ++m_tcc_fifo_e2e_bound_test_gate_exclusions;
                 } else if (m_fifo_admission_tick !=
                            m_commit_attempt_tick) {
@@ -2108,10 +2177,23 @@ TCCSequencer::validateTransactionState(const char *where) const
              "TCC invariant failure at %s: context %u retained an invalid "
              "idle-head deadline", where, m_version);
     fatal_if(m_enforce_idle_head_to_grant_deadline &&
-                 m_fifo_idle_head_admission !=
-                     m_fifo_idle_head_deadline_armed,
+                 ((tccFifoRuntimeDeadlineEligible() &&
+                   m_fifo_idle_head_admission !=
+                       m_fifo_idle_head_deadline_armed) ||
+                  (!tccFifoRuntimeDeadlineEligible() &&
+                   m_fifo_idle_head_deadline_armed)),
              "TCC invariant failure at %s: context %u idle-head marker and "
              "deadline state disagree", where, m_version);
+    fatal_if(m_fifo_handoff_deadline_armed &&
+                 (!m_enforce_release_to_grant_deadline ||
+                  !m_tm_active || !m_commit_waiting ||
+                  !m_fifo_queue_active || !m_fifo_admission_valid ||
+                  m_fifo_idle_head_deadline_armed ||
+                  m_commit_token_acquired || m_commit_data_sent ||
+                  m_commit_publish_sent || m_commit_release_sent ||
+                  m_fifo_handoff_deadline_start_tick > curTick()),
+             "TCC invariant failure at %s: context %u retained an invalid "
+             "FIFO handoff deadline", where, m_version);
     fatal_if(m_fifo_admission_valid && m_fifo_admission_tick > curTick(),
              "TCC invariant failure at %s: context %u has a future FIFO "
              "admission tick", where, m_version);
@@ -2260,6 +2342,10 @@ TCCSequencer::validateTransactionState(const char *where) const
              m_fifo_idle_head_admission ||
              m_fifo_idle_head_deadline_armed ||
              m_fifo_idle_head_deadline_admission_tick ||
+             m_fifo_handoff_deadline_armed ||
+             m_fifo_handoff_from_token_release ||
+             m_fifo_head_transfer_seen ||
+             m_fifo_handoff_deadline_start_tick ||
              m_token_hold_active ||
              !m_read_versions.empty() || !m_write_buffer.empty() ||
              !m_write_lines.empty() || !m_prepared_commit_lines.empty() ||
@@ -2296,6 +2382,9 @@ TCCSequencer::clearTransaction(bool committed)
     fatal_if(m_fifo_idle_head_deadline_armed,
              "TCC context %u retained an idle-head deadline after FIFO "
              "cancellation", m_version);
+    fatal_if(m_fifo_handoff_deadline_armed,
+             "TCC context %u retained a handoff deadline after FIFO "
+             "cancellation", m_version);
     if (m_ordered)
         m_ruby_system->tccUnregisterOrdered(m_sequence, m_phase);
     m_tm_active = false;
@@ -2314,6 +2403,9 @@ TCCSequencer::clearTransaction(bool committed)
     m_fifo_admission_valid = false;
     m_fifo_idle_head_admission = false;
     m_fifo_idle_head_deadline_armed = false;
+    m_fifo_handoff_deadline_armed = false;
+    m_fifo_handoff_from_token_release = false;
+    m_fifo_head_transfer_seen = false;
     m_overflow_serialized = false;
     m_overflow_waiting = false;
     m_read_overflowed = false;
@@ -2356,6 +2448,7 @@ TCCSequencer::clearTransaction(bool committed)
     m_fifo_grant_ready_tick = 0;
     m_fifo_admission_tick = 0;
     m_fifo_idle_head_deadline_admission_tick = 0;
+    m_fifo_handoff_deadline_start_tick = 0;
     m_fifo_requests_ahead = 0;
     m_token_blocker_context = -1;
     m_token_blocker_transaction = 0;
@@ -2546,7 +2639,8 @@ TCCSequencer::tccRecordFifoEnqueue(
     m_fifo_grant_ready_tick = grant_ready_tick;
     m_fifo_admission_tick = enqueue_tick;
     m_fifo_requests_ahead = requests_ahead;
-    if (m_enforce_idle_head_to_grant_deadline && idle_head_admission)
+    if (m_enforce_idle_head_to_grant_deadline && idle_head_admission &&
+        tccFifoRuntimeDeadlineEligible())
         armFifoIdleHeadDeadline();
     ++m_tcc_fifo_enqueues;
     m_tcc_fifo_requests_ahead += requests_ahead;
@@ -2574,6 +2668,10 @@ TCCSequencer::tccRecordFifoShiftedBack()
     if (m_fifo_idle_head_deadline_armed) {
         ++m_tcc_idle_head_deadline_demotions;
         disarmFifoIdleHeadDeadline();
+    }
+    if (m_fifo_handoff_deadline_armed) {
+        ++m_tcc_fifo_handoff_deadline_demotions;
+        disarmFifoHandoffDeadline();
     }
     m_fifo_idle_head_admission = false;
     ++m_fifo_requests_ahead;
@@ -2630,7 +2728,8 @@ TCCSequencer::tccRecordFifoGrant(
                      m_bound_idle_head_to_grant_cycles);
             }
         }
-        if (m_enforce_idle_head_to_grant_deadline) {
+        if (m_enforce_idle_head_to_grant_deadline &&
+            tccFifoRuntimeDeadlineEligible()) {
             fatal_if(!m_fifo_idle_head_deadline_armed,
                      "TCC context %u granted an idle-head request without "
                      "an armed deadline", m_version);
@@ -2662,6 +2761,150 @@ TCCSequencer::tccRecordFifoGrant(
 }
 
 void
+TCCSequencer::disarmFifoHandoffDeadline()
+{
+    if (!m_fifo_handoff_deadline_armed)
+        return;
+    m_fifo_handoff_deadline_armed = false;
+    m_fifo_handoff_from_token_release = false;
+    m_fifo_handoff_deadline_start_tick = 0;
+}
+
+void
+TCCSequencer::tccRecordFifoHandoffStart(
+    Tick start_tick, bool token_release)
+{
+    fatal_if(!m_fifo_queue_active || start_tick > curTick() ||
+                 m_commit_token_acquired || m_commit_data_sent ||
+                 m_fifo_idle_head_deadline_armed ||
+                 m_fifo_handoff_deadline_armed,
+             "TCC context %u received an invalid FIFO handoff start",
+             m_version);
+    if (!m_enforce_release_to_grant_deadline ||
+        !tccFifoRuntimeDeadlineEligible()) {
+        return;
+    }
+    m_fifo_handoff_deadline_armed = true;
+    m_fifo_handoff_from_token_release = token_release;
+    if (!token_release)
+        m_fifo_head_transfer_seen = true;
+    m_fifo_handoff_deadline_start_tick = start_tick;
+    ++m_tcc_fifo_handoff_deadline_arms;
+    if (!token_release)
+        ++m_tcc_fifo_handoff_deadline_head_transfer_arms;
+    m_tcc_configured_release_to_grant_bound_cycles =
+        m_bound_release_to_grant_cycles;
+    DPRINTF(RubySequencer,
+            "TCC_FIFO event=handoff_deadline_arm core=%u tx=%llu "
+            "start=%llu bound=%u origin=%s\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(start_tick),
+            m_bound_release_to_grant_cycles,
+            token_release ? "token_release" : "head_transfer");
+}
+
+void
+TCCSequencer::tccAbortFifoHandoffDeadline(
+    Tick start_tick, bool asynchronous)
+{
+    fatal_if(!m_fifo_handoff_deadline_armed ||
+                 !m_enforce_release_to_grant_deadline ||
+                 !tccFifoRuntimeDeadlineEligible() ||
+                 start_tick != m_fifo_handoff_deadline_start_tick ||
+                 !m_fifo_queue_active || m_commit_token_acquired ||
+                 m_commit_data_sent || m_commit_publish_sent ||
+                 m_commit_release_sent,
+             "TCC context %u received an invalid FIFO handoff deadline",
+             m_version);
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - start_tick));
+    fatal_if(cycles <= m_bound_release_to_grant_cycles,
+             "TCC context %u FIFO handoff deadline fired before G+1",
+             m_version);
+    const bool token_release = m_fifo_handoff_from_token_release;
+    disarmFifoHandoffDeadline();
+    ++m_tcc_fifo_handoff_deadline_aborts;
+    if (asynchronous)
+        ++m_tcc_fifo_handoff_deadline_event_aborts;
+    else
+        ++m_tcc_fifo_handoff_deadline_synchronous_aborts;
+    if (cycles > m_tcc_max_fifo_handoff_deadline_abort_cycles.value())
+        m_tcc_max_fifo_handoff_deadline_abort_cycles = cycles;
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"FIFO_HANDOFF_DEADLINE_ABORT\","
+            "\"core\":%u,\"tx\":%llu,\"elapsed\":%llu,\"bound\":%u,"
+            "\"origin\":\"%s\",\"source\":\"%s\"}\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(cycles),
+            m_bound_release_to_grant_cycles,
+            token_release ? "token_release" : "head_transfer",
+            asynchronous ? "event" : "pre_grant");
+    tmAbort(false, false, false, true);
+    if (asynchronous)
+        pseudo_inst::scheduleTmConflictRestart(m_version, false);
+}
+
+void
+TCCSequencer::tccRecordFifoHandoffDeadlineStaleEvent()
+{
+    ++m_tcc_fifo_handoff_deadline_stale_events;
+}
+
+void
+TCCSequencer::tccRecordFifoHandoffTestDelayActivation()
+{
+    ++m_tcc_fifo_handoff_test_delay_activations;
+}
+
+void
+TCCSequencer::recordFifoHandoffGrant(
+    Tick start_tick, bool token_release)
+{
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - start_tick));
+    if (m_fifo_wcl_bound_check) {
+        m_tcc_configured_release_to_grant_bound_cycles =
+            m_bound_release_to_grant_cycles;
+        ++m_tcc_fifo_handoff_bound_checks;
+        if (cycles > m_tcc_max_checked_fifo_handoff_cycles.value())
+            m_tcc_max_checked_fifo_handoff_cycles = cycles;
+        if (cycles > m_bound_release_to_grant_cycles) {
+            ++m_tcc_fifo_handoff_bound_violations;
+            warn("TCC context %u transaction %llu FIFO %s-to-grant "
+                 "segment %llu cycles exceeds configured G_bound %u",
+                 m_version,
+                 static_cast<unsigned long long>(m_transaction_serial),
+                 token_release ? "release" : "head-transfer",
+                 static_cast<unsigned long long>(cycles),
+                 m_bound_release_to_grant_cycles);
+        }
+    }
+    if (!m_enforce_release_to_grant_deadline ||
+        !tccFifoRuntimeDeadlineEligible()) {
+        fatal_if(m_fifo_handoff_deadline_armed,
+                 "TCC context %u retained an ineligible handoff deadline",
+                 m_version);
+        return;
+    }
+    fatal_if(!m_fifo_handoff_deadline_armed ||
+                 start_tick != m_fifo_handoff_deadline_start_tick ||
+                 token_release != m_fifo_handoff_from_token_release,
+             "TCC context %u FIFO handoff grant metadata mismatch",
+             m_version);
+    fatal_if(cycles > m_bound_release_to_grant_cycles,
+             "TCC context %u granted transaction %llu after the FIFO G "
+             "deadline (%llu > %u cycles)",
+             m_version,
+             static_cast<unsigned long long>(m_transaction_serial),
+             static_cast<unsigned long long>(cycles),
+             m_bound_release_to_grant_cycles);
+    ++m_tcc_fifo_handoff_deadline_met_grants;
+    disarmFifoHandoffDeadline();
+}
+
+void
 TCCSequencer::tccRecordFifoReleaseToGrant(Tick release_tick)
 {
     fatal_if(!m_fifo_queue_active,
@@ -2671,6 +2914,7 @@ TCCSequencer::tccRecordFifoReleaseToGrant(Tick release_tick)
              "TCC context %u received a future FIFO release tick", m_version);
     const uint64_t cycles = static_cast<uint64_t>(
         ticksToCycles(curTick() - release_tick));
+    recordFifoHandoffGrant(release_tick, true);
     m_tcc_fifo_release_to_grant_cycles += cycles;
     if (cycles > m_tcc_fifo_max_release_to_grant_cycles.value())
         m_tcc_fifo_max_release_to_grant_cycles = cycles;
@@ -2703,6 +2947,29 @@ TCCSequencer::tccRecordFifoReleaseToGrant(Tick release_tick)
 }
 
 void
+TCCSequencer::tccRecordFifoHeadTransferToGrant(Tick transfer_tick)
+{
+    fatal_if(!m_fifo_queue_active || transfer_tick > curTick(),
+             "TCC context %u received invalid head-transfer metadata",
+             m_version);
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - transfer_tick));
+    recordFifoHandoffGrant(transfer_tick, false);
+    m_tcc_fifo_head_transfer_to_grant_cycles += cycles;
+    if (cycles > m_tcc_fifo_max_head_transfer_to_grant_cycles.value())
+        m_tcc_fifo_max_head_transfer_to_grant_cycles = cycles;
+    ++m_tcc_fifo_head_transfer_to_grant_samples;
+    DPRINTF(RubySequencer,
+            "TCC_FIFO event=head_transfer_gap core=%u tx=%llu "
+            "transfer=%llu grant=%llu gap_cycles=%llu\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(transfer_tick),
+            static_cast<unsigned long long>(curTick()),
+            static_cast<unsigned long long>(cycles));
+}
+
+void
 TCCSequencer::tccRecordFifoCancel()
 {
     fatal_if(!m_fifo_queue_active,
@@ -2718,6 +2985,10 @@ TCCSequencer::tccRecordFifoCancel()
     if (m_fifo_idle_head_deadline_armed) {
         ++m_tcc_idle_head_deadline_cancellations;
         disarmFifoIdleHeadDeadline();
+    }
+    if (m_fifo_handoff_deadline_armed) {
+        ++m_tcc_fifo_handoff_deadline_cancellations;
+        disarmFifoHandoffDeadline();
     }
     m_fifo_queue_active = false;
     m_fifo_idle_head_admission = false;

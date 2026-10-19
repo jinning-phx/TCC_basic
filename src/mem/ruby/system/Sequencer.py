@@ -229,6 +229,11 @@ class TCCSequencer(RubySequencer):
     tcc_bound_release_to_grant_cycles = Param.Unsigned(
         0, "assumed worst-case cycles from a backlogged release to next grant"
     )
+    tcc_enforce_release_to_grant_deadline = Param.Bool(
+        False,
+        "abort and retry an eligible FIFO head that exceeds one "
+        "release/head-transfer grant segment bound",
+    )
     tcc_fifo_end_to_end_bound_check = Param.Bool(
         False,
         "check FIFO admission-to-terminal latency against an H/G/A bound",
@@ -259,6 +264,16 @@ class TCCSequencer(RubySequencer):
         False,
         "apply the verification-only pre-token delay to only the first "
         "transaction attempt on each sequencer",
+    )
+    tcc_test_release_to_grant_delay_cycles = Param.Unsigned(
+        0,
+        "verification-only grant-not-before delay relative to a FIFO "
+        "release/head-transfer epoch; zero disables the test gate",
+    )
+    tcc_test_release_to_grant_delay_once = Param.Bool(
+        False,
+        "apply the verification-only release-relative grant delay once "
+        "globally per RubySystem",
     )
 
 

@@ -54,7 +54,13 @@ boundary_stale=$(stat_sum "${boundary_stats}" \
 test "${boundary_stale}" -ge 1
 boundary_latency=$(stat_max "${boundary_stats}" \
     m_tcc_fifo_max_idle_head_to_grant_cycles)
+boundary_enqueues=$(stat_sum "${boundary_stats}" m_tcc_fifo_enqueues)
+boundary_grants=$(stat_sum "${boundary_stats}" m_tcc_fifo_grants)
+boundary_fifo_cancels=$(stat_sum "${boundary_stats}" \
+    m_tcc_fifo_cancellations)
 test "${boundary_latency}" -eq 1
+test "${boundary_enqueues}" -eq \
+    "$((boundary_grants + boundary_fifo_cancels))"
 printf 'PASS idle-head boundary: latency=%s A=1 commits=2 aborts=0 stale=%s\n' \
     "${boundary_latency}" "${boundary_stale}"
 
@@ -117,6 +123,9 @@ max_expiry=$(stat_max "${stats}" \
 e2e_violations=$(stat_sum "${stats}" m_tcc_fifo_e2e_bound_violations)
 a_violations=$(stat_sum "${stats}" \
     m_tcc_idle_head_to_grant_bound_violations)
+enqueues=$(stat_sum "${stats}" m_tcc_fifo_enqueues)
+grants=$(stat_sum "${stats}" m_tcc_fifo_grants)
+fifo_cancels=$(stat_sum "${stats}" m_tcc_fifo_cancellations)
 
 test "${begins}" -eq 2
 test "${commits}" -eq 1
@@ -137,6 +146,7 @@ test "${a_violations}" -eq 0
 test "${e2e_violations}" -eq 0
 test "${arms}" -eq \
     "$((met + demotions + cancellations + deadline_aborts))"
+test "${enqueues}" -eq "$((grants + fifo_cancels))"
 grep -q '"event":"FIFO_IDLE_HEAD_DEADLINE_ABORT"' \
     "${out}/console.log"
 grep -q '"event":"ABORT".*"reason":"deadline"' \

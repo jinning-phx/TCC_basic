@@ -141,6 +141,13 @@ def define_options(parser):
         help="worst-case backlogged FIFO release-to-next-grant assumption",
     )
     parser.add_argument(
+        "--tcc-enforce-release-to-grant-deadline", action="store_true",
+        help=(
+            "abort and retry an eligible FIFO head when one release or "
+            "head-transfer grant segment exceeds the configured G bound"
+        ),
+    )
+    parser.add_argument(
         "--tcc-fifo-end-to-end-bound-check", action="store_true",
         help=(
             "check FIFO admission-to-terminal latency against the static "
@@ -185,6 +192,17 @@ def define_options(parser):
             "verification only: inject the pre-token delay into only the "
             "first transaction attempt on each core"
         ),
+    )
+    parser.add_argument(
+        "--tcc-test-release-to-grant-delay-cycles", type=int, default=0,
+        help=(
+            "verification-only grant-not-before delay measured from a "
+            "FIFO release/head-transfer epoch"
+        ),
+    )
+    parser.add_argument(
+        "--tcc-test-release-to-grant-delay-once", action="store_true",
+        help="apply the release-relative verification delay once globally",
     )
     parser.add_argument("--tcc-adaptive-enqueue-threshold", type=int, default=1)
     parser.add_argument("--tcc-adaptive-bypass-limit", type=int, default=0)
@@ -311,6 +329,9 @@ def create_system(
             tcc_bound_release_to_grant_cycles=(
                 options.tcc_bound_release_to_grant_cycles
             ),
+            tcc_enforce_release_to_grant_deadline=(
+                options.tcc_enforce_release_to_grant_deadline
+            ),
             tcc_fifo_end_to_end_bound_check=(
                 options.tcc_fifo_end_to_end_bound_check
             ),
@@ -331,6 +352,12 @@ def create_system(
             ),
             tcc_test_pretoken_delay_once=(
                 options.tcc_test_pretoken_delay_once
+            ),
+            tcc_test_release_to_grant_delay_cycles=(
+                options.tcc_test_release_to_grant_delay_cycles
+            ),
+            tcc_test_release_to_grant_delay_once=(
+                options.tcc_test_release_to_grant_delay_once
             ),
             clk_domain=clk_domain,
             ruby_system=ruby_system,

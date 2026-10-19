@@ -21,6 +21,18 @@ SUM_SUFFIXES = {
     "deadline_demotions": "m_tcc_idle_head_deadline_demotions",
     "deadline_cancellations": "m_tcc_idle_head_deadline_cancellations",
     "deadline_aborts": "m_tcc_idle_head_deadline_aborts",
+    "g_deadline_arms": "m_tcc_fifo_handoff_deadline_arms",
+    "g_deadline_met": "m_tcc_fifo_handoff_deadline_met_grants",
+    "g_deadline_demotions": "m_tcc_fifo_handoff_deadline_demotions",
+    "g_deadline_cancellations": (
+        "m_tcc_fifo_handoff_deadline_cancellations"
+    ),
+    "g_deadline_aborts": "m_tcc_fifo_handoff_deadline_aborts",
+    "g_head_transfer_arms": (
+        "m_tcc_fifo_handoff_deadline_head_transfer_arms"
+    ),
+    "g_handoff_checks": "m_tcc_fifo_handoff_bound_checks",
+    "g_handoff_violations": "m_tcc_fifo_handoff_bound_violations",
     "h_violations": "m_tcc_token_hold_bound_violations",
     "g_violations": "m_tcc_release_to_grant_bound_violations",
     "e2e_checks": "m_tcc_fifo_e2e_bound_checks",
@@ -30,6 +42,9 @@ SUM_SUFFIXES = {
     "abort_exclusions": "m_tcc_fifo_e2e_bound_abort_exclusions",
     "preadmission_exclusions": "m_tcc_fifo_e2e_bound_preadmission_exclusions",
     "test_gate_exclusions": "m_tcc_fifo_e2e_bound_test_gate_exclusions",
+    "head_transfer_exclusions": (
+        "m_tcc_fifo_e2e_bound_head_transfer_exclusions"
+    ),
 }
 
 MAX_SUFFIXES = {
@@ -46,10 +61,13 @@ FIELDS = [
     "h_bound", "g_bound", "a_bound", "formula_bound", "configured_bound",
     "max_idle_head_to_grant", "a_checks", "a_violations",
     "deadline_arms", "deadline_aborts", "deadline_conservation",
+    "g_deadline_arms", "g_deadline_aborts", "g_deadline_conservation",
+    "g_head_transfer_arms", "g_handoff_checks", "g_handoff_violations",
     "max_admission_to_terminal", "e2e_checks", "e2e_violations",
     "h_violations", "g_violations", "overflow_exclusions",
     "ordered_exclusions", "preadmission_exclusions",
-    "test_gate_exclusions", "abort_exclusions", "commit_coverage",
+    "test_gate_exclusions", "head_transfer_exclusions",
+    "abort_exclusions", "commit_coverage",
 ]
 
 
@@ -115,6 +133,7 @@ def summarize(root):
         commit_exclusions = sum(values[key] for key in (
             "overflow_exclusions", "ordered_exclusions",
             "preadmission_exclusions", "test_gate_exclusions",
+            "head_transfer_exclusions",
         ))
         commit_coverage = (
             values["e2e_checks"] + commit_exclusions == values["commits"]
@@ -125,6 +144,12 @@ def summarize(root):
             + values["deadline_cancellations"]
             + values["deadline_aborts"]
         )
+        g_deadline_conservation = (
+            values["g_deadline_arms"]
+            == values["g_deadline_met"] + values["g_deadline_demotions"]
+            + values["g_deadline_cancellations"]
+            + values["g_deadline_aborts"]
+        )
         passed = all((
             statuses.get(cores, False),
             values["aborts"] == 0,
@@ -133,6 +158,9 @@ def summarize(root):
             values["a_violations"] == 0,
             values["deadline_aborts"] == 0,
             deadline_conservation,
+            values["g_deadline_aborts"] == 0,
+            g_deadline_conservation,
+            values["g_handoff_violations"] == 0,
             values["h_violations"] == 0,
             values["g_violations"] == 0,
             values["e2e_violations"] == 0,
@@ -160,6 +188,14 @@ def summarize(root):
             "deadline_conservation": (
                 "PASS" if deadline_conservation else "FAIL"
             ),
+            "g_deadline_arms": values["g_deadline_arms"],
+            "g_deadline_aborts": values["g_deadline_aborts"],
+            "g_deadline_conservation": (
+                "PASS" if g_deadline_conservation else "FAIL"
+            ),
+            "g_head_transfer_arms": values["g_head_transfer_arms"],
+            "g_handoff_checks": values["g_handoff_checks"],
+            "g_handoff_violations": values["g_handoff_violations"],
             "max_admission_to_terminal": values["max_e2e"],
             "e2e_checks": values["e2e_checks"],
             "e2e_violations": values["e2e_violations"],
@@ -169,6 +205,7 @@ def summarize(root):
             "ordered_exclusions": values["ordered_exclusions"],
             "preadmission_exclusions": values["preadmission_exclusions"],
             "test_gate_exclusions": values["test_gate_exclusions"],
+            "head_transfer_exclusions": values["head_transfer_exclusions"],
             "abort_exclusions": values["abort_exclusions"],
             "commit_coverage": "PASS" if commit_coverage else "FAIL",
         })

@@ -104,6 +104,12 @@ RubySystem::RubySystem(const Params &p)
     m_tcc_fifo_last_grant_context = 0;
     m_tcc_fifo_release_gap_active = false;
     m_tcc_fifo_release_tick = 0;
+    m_tcc_fifo_release_gap_head = std::numeric_limits<uint32_t>::max();
+    m_tcc_fifo_release_gap_from_token_release = false;
+    m_tcc_fifo_release_gap_generation = 0;
+    m_tcc_fifo_test_delay_consumed = false;
+    m_tcc_fifo_test_delay_active = false;
+    m_tcc_fifo_test_delay_ready_tick = 0;
     m_tcc_adaptive_head_bypasses = 0;
     m_tcc_adaptive_loss_burst = 0;
     m_tcc_adaptive_active = false;
@@ -141,6 +147,18 @@ RubySystem::registerTCCSequencer(uint32_t id, TCCSequencer *sequencer)
     fatal_if(!sequencer, "Cannot register a null TCC sequencer");
     fatal_if(m_tcc_sequencers.count(id),
              "Duplicate TCC sequencer id %u", id);
+    if (!m_tcc_sequencers.empty()) {
+        const auto *reference = m_tcc_sequencers.begin()->second;
+        fatal_if(reference->tccEnforceReleaseToGrantDeadline() !=
+                     sequencer->tccEnforceReleaseToGrantDeadline() ||
+                     reference->tccReleaseToGrantBoundCycles() !=
+                     sequencer->tccReleaseToGrantBoundCycles() ||
+                     reference->tccTestReleaseToGrantDelayCycles() !=
+                     sequencer->tccTestReleaseToGrantDelayCycles() ||
+                     reference->tccTestReleaseToGrantDelayOnce() !=
+                     sequencer->tccTestReleaseToGrantDelayOnce(),
+                 "All TCC sequencers must share FIFO G/deadline settings");
+    }
     m_tcc_sequencers[id] = sequencer;
 }
 
@@ -182,10 +200,36 @@ RubySystem::validateTCCCommitQueue() const
                  (!m_tcc_fair_commit_arbiter ||
                   m_tcc_commit_owner != -1 ||
                   m_tcc_commit_waiters.empty() ||
-                  m_tcc_fifo_release_tick > curTick()),
+                  m_tcc_fifo_release_tick > curTick() ||
+                  m_tcc_fifo_release_gap_head !=
+                      m_tcc_commit_waiters.front().contextId),
              "TCC FIFO has an invalid backlogged release-to-grant timer");
-    fatal_if(!m_tcc_fifo_release_gap_active && m_tcc_fifo_release_tick != 0,
-             "TCC FIFO has a release tick without an active gap timer");
+    fatal_if(!m_tcc_fifo_release_gap_active &&
+                 (m_tcc_fifo_release_tick != 0 ||
+                  m_tcc_fifo_release_gap_head !=
+                      std::numeric_limits<uint32_t>::max() ||
+                  m_tcc_fifo_release_gap_from_token_release ||
+                  m_tcc_fifo_test_delay_active ||
+                  m_tcc_fifo_test_delay_ready_tick != 0),
+             "TCC FIFO retained handoff metadata without an active gap");
+    fatal_if(m_tcc_fifo_test_delay_active &&
+                 (!m_tcc_fifo_release_gap_active ||
+                  m_tcc_fifo_test_delay_ready_tick <
+                      m_tcc_fifo_release_tick),
+             "TCC FIFO has an invalid verification handoff delay");
+    fatal_if(m_tcc_fair_commit_arbiter && m_tcc_commit_owner == -1 &&
+                 !m_tcc_commit_waiters.empty() &&
+                 (m_tcc_commit_waiters.front().idleHeadAdmission ==
+                  m_tcc_fifo_release_gap_active),
+             "TCC FIFO idle head must be covered by exactly one A/G epoch");
+    if (m_tcc_fifo_release_gap_active) {
+        auto *head = getTCCSequencer(m_tcc_fifo_release_gap_head);
+        fatal_if(!head ||
+                     (head->tccEnforceReleaseToGrantDeadline() &&
+                      head->tccFifoRuntimeDeadlineEligible()) !=
+                         head->tccFifoHandoffDeadlineArmed(),
+                 "TCC FIFO global/local handoff deadline state disagrees");
+    }
 
     std::set<uint32_t> seen;
     const TCCCommitWaiter *previous = nullptr;
@@ -206,6 +250,12 @@ RubySystem::validateTCCCommitQueue() const
         }
         fatal_if(!m_tcc_sequencers.count(waiter.contextId),
                  "TCC commit queue contains unregistered context %u",
+                 waiter.contextId);
+        auto *waiter_sequencer = getTCCSequencer(waiter.contextId);
+        fatal_if(waiter_sequencer->tccFifoHandoffDeadlineArmed() &&
+                     (!m_tcc_fifo_release_gap_active ||
+                      waiter.contextId != m_tcc_fifo_release_gap_head),
+                 "TCC FIFO non-head context %u retained a handoff deadline",
                  waiter.contextId);
         if (m_tcc_fair_commit_arbiter && previous) {
             const bool out_of_order =
@@ -230,8 +280,161 @@ RubySystem::noteTCCFifoTokenRelease()
         m_tcc_fifo_release_tick = 0;
         return;
     }
+    startTCCFifoHandoffGap(true, curTick());
+}
+
+void
+RubySystem::clearTCCFifoHandoffGap()
+{
+    if (!m_tcc_fifo_release_gap_active)
+        return;
+    fatal_if(m_tcc_fifo_release_gap_generation ==
+                 std::numeric_limits<uint64_t>::max(),
+             "TCC FIFO exhausted handoff-gap generations");
+    m_tcc_fifo_release_gap_active = false;
+    m_tcc_fifo_release_tick = 0;
+    m_tcc_fifo_release_gap_head = std::numeric_limits<uint32_t>::max();
+    m_tcc_fifo_release_gap_from_token_release = false;
+    m_tcc_fifo_test_delay_active = false;
+    m_tcc_fifo_test_delay_ready_tick = 0;
+    ++m_tcc_fifo_release_gap_generation;
+}
+
+void
+RubySystem::startTCCFifoHandoffGap(bool token_release, Tick start_tick)
+{
+    fatal_if(!m_tcc_fair_commit_arbiter || m_tcc_commit_owner != -1 ||
+                 m_tcc_commit_waiters.empty() ||
+                 m_tcc_fifo_release_gap_active || start_tick > curTick(),
+             "TCC FIFO attempted to start an invalid handoff gap");
+    fatal_if(m_tcc_fifo_release_gap_generation ==
+                 std::numeric_limits<uint64_t>::max(),
+             "TCC FIFO exhausted handoff-gap generations");
+
+    const uint32_t head = m_tcc_commit_waiters.front().contextId;
+    auto *sequencer = getTCCSequencer(head);
+    fatal_if(!sequencer,
+             "TCC FIFO handoff targets unregistered context %u", head);
+
+    ++m_tcc_fifo_release_gap_generation;
     m_tcc_fifo_release_gap_active = true;
-    m_tcc_fifo_release_tick = curTick();
+    m_tcc_fifo_release_tick = start_tick;
+    m_tcc_fifo_release_gap_head = head;
+    m_tcc_fifo_release_gap_from_token_release = token_release;
+    sequencer->tccRecordFifoHandoffStart(start_tick, token_release);
+
+    const uint64_t generation = m_tcc_fifo_release_gap_generation;
+    if (sequencer->tccEnforceReleaseToGrantDeadline() &&
+        sequencer->tccFifoRuntimeDeadlineEligible()) {
+        const uint64_t bound =
+            sequencer->tccReleaseToGrantBoundCycles();
+        const Tick period = sequencer->tccClockPeriodTicks();
+        const uint64_t deadline_cycles =
+            static_cast<uint64_t>(bound) + 1;
+        fatal_if(!period || deadline_cycles >
+                     std::numeric_limits<Tick>::max() / period,
+                 "TCC FIFO handoff deadline delay overflow");
+        const Tick deadline_delay = deadline_cycles * period;
+        fatal_if(start_tick >
+                     std::numeric_limits<Tick>::max() - deadline_delay,
+                 "TCC FIFO handoff deadline tick overflow");
+        const Tick deadline_tick = start_tick + deadline_delay;
+        schedule(new EventFunctionWrapper(
+            [this, generation, head, start_tick] {
+                if (!m_tcc_fifo_release_gap_active ||
+                    generation != m_tcc_fifo_release_gap_generation ||
+                    head != m_tcc_fifo_release_gap_head ||
+                    start_tick != m_tcc_fifo_release_tick) {
+                    auto *stale = getTCCSequencer(head);
+                    if (stale)
+                        stale->tccRecordFifoHandoffDeadlineStaleEvent();
+                    return;
+                }
+                fatal_if(!expireTCCFifoHandoffDeadline(true),
+                         "TCC FIFO handoff deadline fired before G+1");
+            }, "TCC FIFO handoff deadline"), deadline_tick);
+    }
+
+    const unsigned delay =
+        sequencer->tccTestReleaseToGrantDelayCycles();
+    const bool inject_delay = delay &&
+        (!sequencer->tccTestReleaseToGrantDelayOnce() ||
+         !m_tcc_fifo_test_delay_consumed);
+    if (inject_delay) {
+        if (sequencer->tccTestReleaseToGrantDelayOnce())
+            m_tcc_fifo_test_delay_consumed = true;
+        m_tcc_fifo_test_delay_active = true;
+        const Tick period = sequencer->tccClockPeriodTicks();
+        fatal_if(!period || delay >
+                     std::numeric_limits<Tick>::max() / period,
+                 "TCC FIFO verification delay overflow");
+        const Tick delay_ticks = static_cast<Tick>(delay) * period;
+        fatal_if(start_tick >
+                     std::numeric_limits<Tick>::max() - delay_ticks,
+                 "TCC FIFO verification ready tick overflow");
+        m_tcc_fifo_test_delay_ready_tick = start_tick + delay_ticks;
+        sequencer->tccRecordFifoHandoffTestDelayActivation();
+        const Tick ready_tick = m_tcc_fifo_test_delay_ready_tick;
+        schedule(new EventFunctionWrapper(
+            [this, generation, head, start_tick, ready_tick] {
+                if (!m_tcc_fifo_release_gap_active ||
+                    generation != m_tcc_fifo_release_gap_generation ||
+                    head != m_tcc_fifo_release_gap_head ||
+                    start_tick != m_tcc_fifo_release_tick ||
+                    !m_tcc_fifo_test_delay_active ||
+                    ready_tick != m_tcc_fifo_test_delay_ready_tick) {
+                    return;
+                }
+                m_tcc_fifo_test_delay_active = false;
+                m_tcc_fifo_test_delay_ready_tick = 0;
+                notifyTCCWaiters(std::numeric_limits<uint32_t>::max());
+            }, "TCC FIFO verification handoff delay"), ready_tick);
+    }
+}
+
+void
+RubySystem::reassignTCCFifoHandoffHead()
+{
+    fatal_if(!m_tcc_fifo_release_gap_active ||
+                 m_tcc_commit_waiters.empty() ||
+                 m_tcc_commit_owner != -1,
+             "TCC FIFO attempted an invalid same-cycle handoff reassign");
+    const Tick start_tick = m_tcc_fifo_release_tick;
+    const bool token_release =
+        m_tcc_fifo_release_gap_from_token_release;
+    clearTCCFifoHandoffGap();
+    startTCCFifoHandoffGap(token_release, start_tick);
+}
+
+bool
+RubySystem::expireTCCFifoHandoffDeadline(bool asynchronous)
+{
+    if (!m_tcc_fifo_release_gap_active)
+        return false;
+    auto *sequencer = getTCCSequencer(m_tcc_fifo_release_gap_head);
+    fatal_if(!sequencer,
+             "TCC FIFO deadline targets an unregistered context");
+    if (!sequencer->tccEnforceReleaseToGrantDeadline() ||
+        !sequencer->tccFifoRuntimeDeadlineEligible())
+        return false;
+    const Tick start_tick = m_tcc_fifo_release_tick;
+    const Tick period = sequencer->tccClockPeriodTicks();
+    const uint64_t deadline_cycles =
+        static_cast<uint64_t>(sequencer->tccReleaseToGrantBoundCycles()) + 1;
+    fatal_if(!period || deadline_cycles >
+                 std::numeric_limits<Tick>::max() / period,
+             "TCC FIFO handoff deadline delay overflow");
+    const Tick deadline_delay = deadline_cycles * period;
+    fatal_if(start_tick >
+                 std::numeric_limits<Tick>::max() - deadline_delay,
+             "TCC FIFO handoff deadline tick overflow");
+    if (curTick() < start_tick + deadline_delay)
+        return false;
+
+    clearTCCFifoHandoffGap();
+    sequencer->tccAbortFifoHandoffDeadline(
+        start_tick, asynchronous);
+    return true;
 }
 
 uint64_t
@@ -336,6 +539,9 @@ RubySystem::tccRegisterCommitRequest(uint32_t id)
              insert_at->contextId < id))) {
         ++insert_at;
     }
+    const bool replaces_handoff_head =
+        m_tcc_fifo_release_gap_active &&
+        insert_at == m_tcc_commit_waiters.begin();
 
     const uint64_t requests_ahead =
         std::distance(m_tcc_commit_waiters.begin(), insert_at) +
@@ -361,6 +567,8 @@ RubySystem::tccRegisterCommitRequest(uint32_t id)
     sequencer->tccRecordFifoEnqueue(
         requests_ahead, enqueue_tick, grant_ready_tick,
         idle_head_admission);
+    if (replaces_handoff_head)
+        reassignTCCFifoHandoffHead();
     validateTCCCommitQueue();
 
     // A registered arbiter samples all requests in cycle t and makes the
@@ -415,6 +623,16 @@ RubySystem::tccAcquireCommit(uint32_t id)
             curTick() < m_tcc_commit_waiters.front().grantReadyTick) {
             return false;
         }
+        if (m_tcc_fifo_release_gap_active) {
+            fatal_if(m_tcc_fifo_release_gap_head != id,
+                     "TCC FIFO handoff head differs from grant candidate");
+            if (expireTCCFifoHandoffDeadline(false))
+                return false;
+            if (m_tcc_fifo_test_delay_active &&
+                curTick() < m_tcc_fifo_test_delay_ready_tick) {
+                return false;
+            }
+        }
 
         const TCCCommitWaiter waiter = m_tcc_commit_waiters.front();
         const bool grant_regressed = m_tcc_fifo_last_grant_valid &&
@@ -430,14 +648,19 @@ RubySystem::tccAcquireCommit(uint32_t id)
         if (m_tcc_fifo_release_gap_active) {
             fatal_if(m_tcc_fifo_release_tick > curTick(),
                      "TCC FIFO release tick is later than its next grant");
-            sequencer->tccRecordFifoReleaseToGrant(
-                m_tcc_fifo_release_tick);
-            m_tcc_fifo_release_gap_active = false;
-            m_tcc_fifo_release_tick = 0;
+            const Tick handoff_tick = m_tcc_fifo_release_tick;
+            const bool token_release =
+                m_tcc_fifo_release_gap_from_token_release;
+            if (token_release) {
+                sequencer->tccRecordFifoReleaseToGrant(handoff_tick);
+            } else {
+                sequencer->tccRecordFifoHeadTransferToGrant(
+                    handoff_tick);
+            }
+            clearTCCFifoHandoffGap();
         }
         m_tcc_commit_waiters.pop_front();
         m_tcc_commit_waiter_set.erase(id);
-        validateTCCCommitQueue();
         sequencer->tccRecordFifoGrant(
             waiter.enqueueTick, waiter.grantReadyTick,
             waiter.idleHeadAdmission);
@@ -446,6 +669,7 @@ RubySystem::tccAcquireCommit(uint32_t id)
         m_tcc_fifo_last_grant_context = waiter.contextId;
         m_tcc_commit_owner = id;
         m_tcc_last_grant_context = id;
+        validateTCCCommitQueue();
         return true;
     }
 
@@ -641,17 +865,24 @@ RubySystem::tccCancelCommit(uint32_t id)
         fatal_if(it == m_tcc_commit_waiters.end(),
                  "TCC FIFO and waiter set are inconsistent");
         bool was_head = it == m_tcc_commit_waiters.begin();
+        const bool owned_handoff_gap =
+            m_tcc_fifo_release_gap_active &&
+            m_tcc_fifo_release_gap_head == id;
         if (m_tcc_fair_commit_arbiter) {
             auto *sequencer = getTCCSequencer(id);
             fatal_if(!sequencer,
                      "TCC FIFO cancelled unregistered context %u", id);
             sequencer->tccRecordFifoCancel();
         }
+        if (owned_handoff_gap)
+            clearTCCFifoHandoffGap();
         m_tcc_commit_waiters.erase(it);
-        if (m_tcc_fair_commit_arbiter && m_tcc_commit_owner == -1 &&
-            m_tcc_commit_waiters.empty()) {
-            m_tcc_fifo_release_gap_active = false;
-            m_tcc_fifo_release_tick = 0;
+        if (m_tcc_fair_commit_arbiter && was_head &&
+            m_tcc_commit_owner == -1 &&
+            !m_tcc_commit_waiters.empty()) {
+            fatal_if(m_tcc_fifo_release_gap_active,
+                     "TCC FIFO retained a gap while transferring its head");
+            startTCCFifoHandoffGap(false, curTick());
         }
         validateTCCCommitQueue();
         if (was_head) {
