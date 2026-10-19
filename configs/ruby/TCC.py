@@ -152,6 +152,13 @@ def define_options(parser):
         help="worst-case idle-head FIFO admission-to-grant assumption",
     )
     parser.add_argument(
+        "--tcc-enforce-idle-head-to-grant-deadline", action="store_true",
+        help=(
+            "abort and retry an idle-head FIFO request if it is not granted "
+            "within the configured admission-to-grant bound"
+        ),
+    )
+    parser.add_argument(
         "--tcc-bounded-commit-prepare", action="store_true",
         help=(
             "abort and retry after a bounded number of failed commit-data "
@@ -170,6 +177,13 @@ def define_options(parser):
         help=(
             "verification only: pause after preparing the commit snapshot "
             "and before acquiring the commit token"
+        ),
+    )
+    parser.add_argument(
+        "--tcc-test-pretoken-delay-once", action="store_true",
+        help=(
+            "verification only: inject the pre-token delay into only the "
+            "first transaction attempt on each core"
         ),
     )
     parser.add_argument("--tcc-adaptive-enqueue-threshold", type=int, default=1)
@@ -303,6 +317,9 @@ def create_system(
             tcc_bound_idle_head_to_grant_cycles=(
                 options.tcc_bound_idle_head_to_grant_cycles
             ),
+            tcc_enforce_idle_head_to_grant_deadline=(
+                options.tcc_enforce_idle_head_to_grant_deadline
+            ),
             tcc_bounded_commit_prepare=(
                 options.tcc_bounded_commit_prepare
             ),
@@ -311,6 +328,9 @@ def create_system(
             ),
             tcc_test_pretoken_delay_cycles=(
                 options.tcc_test_pretoken_delay_cycles
+            ),
+            tcc_test_pretoken_delay_once=(
+                options.tcc_test_pretoken_delay_once
             ),
             clk_domain=clk_domain,
             ruby_system=ruby_system,

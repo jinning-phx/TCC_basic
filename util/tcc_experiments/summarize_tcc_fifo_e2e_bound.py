@@ -16,6 +16,11 @@ SUM_SUFFIXES = {
     "a_samples": "m_tcc_fifo_idle_head_to_grant_samples",
     "a_checks": "m_tcc_idle_head_to_grant_bound_checks",
     "a_violations": "m_tcc_idle_head_to_grant_bound_violations",
+    "deadline_arms": "m_tcc_idle_head_deadline_arms",
+    "deadline_met": "m_tcc_idle_head_deadline_met_grants",
+    "deadline_demotions": "m_tcc_idle_head_deadline_demotions",
+    "deadline_cancellations": "m_tcc_idle_head_deadline_cancellations",
+    "deadline_aborts": "m_tcc_idle_head_deadline_aborts",
     "h_violations": "m_tcc_token_hold_bound_violations",
     "g_violations": "m_tcc_release_to_grant_bound_violations",
     "e2e_checks": "m_tcc_fifo_e2e_bound_checks",
@@ -40,6 +45,7 @@ FIELDS = [
     "cores", "validation", "commits", "aborts", "fifo_conservation",
     "h_bound", "g_bound", "a_bound", "formula_bound", "configured_bound",
     "max_idle_head_to_grant", "a_checks", "a_violations",
+    "deadline_arms", "deadline_aborts", "deadline_conservation",
     "max_admission_to_terminal", "e2e_checks", "e2e_violations",
     "h_violations", "g_violations", "overflow_exclusions",
     "ordered_exclusions", "preadmission_exclusions",
@@ -113,12 +119,20 @@ def summarize(root):
         commit_coverage = (
             values["e2e_checks"] + commit_exclusions == values["commits"]
         )
+        deadline_conservation = (
+            values["deadline_arms"]
+            == values["deadline_met"] + values["deadline_demotions"]
+            + values["deadline_cancellations"]
+            + values["deadline_aborts"]
+        )
         passed = all((
             statuses.get(cores, False),
             values["aborts"] == 0,
             fifo_conservation,
             values["a_checks"] == values["a_samples"],
             values["a_violations"] == 0,
+            values["deadline_aborts"] == 0,
+            deadline_conservation,
             values["h_violations"] == 0,
             values["g_violations"] == 0,
             values["e2e_violations"] == 0,
@@ -141,6 +155,11 @@ def summarize(root):
             "max_idle_head_to_grant": values["max_a"],
             "a_checks": values["a_checks"],
             "a_violations": values["a_violations"],
+            "deadline_arms": values["deadline_arms"],
+            "deadline_aborts": values["deadline_aborts"],
+            "deadline_conservation": (
+                "PASS" if deadline_conservation else "FAIL"
+            ),
             "max_admission_to_terminal": values["max_e2e"],
             "e2e_checks": values["e2e_checks"],
             "e2e_violations": values["e2e_violations"],

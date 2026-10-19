@@ -237,6 +237,11 @@ class TCCSequencer(RubySequencer):
         0,
         "assumed worst-case cycles from idle-head FIFO admission to grant",
     )
+    tcc_enforce_idle_head_to_grant_deadline = Param.Bool(
+        False,
+        "abort and retry an idle-head FIFO request that is not granted "
+        "within the configured admission-to-grant bound",
+    )
     tcc_bounded_commit_prepare = Param.Bool(
         False,
         "bound failed commit-data preparation attempts before abort/retry",
@@ -249,6 +254,11 @@ class TCCSequencer(RubySequencer):
         0,
         "verification-only delay after commit snapshot preparation and "
         "before token acquisition; zero disables the test gate",
+    )
+    tcc_test_pretoken_delay_once = Param.Bool(
+        False,
+        "apply the verification-only pre-token delay to only the first "
+        "transaction attempt on each sequencer",
     )
 
 

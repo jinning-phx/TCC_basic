@@ -33,7 +33,7 @@ uint64_t
 checkedBoundAdd(uint64_t lhs, uint64_t rhs, const char *component)
 {
     fatal_if(lhs > std::numeric_limits<uint64_t>::max() - rhs,
-             "TCC static token-hold bound overflow while adding %s",
+             "TCC static bound overflow while adding %s",
              component);
     return lhs + rhs;
 }
@@ -42,7 +42,7 @@ uint64_t
 checkedBoundMultiply(uint64_t lhs, uint64_t rhs, const char *component)
 {
     fatal_if(lhs && rhs > std::numeric_limits<uint64_t>::max() / lhs,
-             "TCC static token-hold bound overflow while multiplying %s",
+             "TCC static bound overflow while multiplying %s",
              component);
     return lhs * rhs;
 }
@@ -92,15 +92,21 @@ TCCSequencer::TCCSequencer(const Params &p)
           p.tcc_fifo_end_to_end_bound_check),
       m_bound_idle_head_to_grant_cycles(
           p.tcc_bound_idle_head_to_grant_cycles),
+      m_enforce_idle_head_to_grant_deadline(
+          p.tcc_enforce_idle_head_to_grant_deadline),
       m_bounded_commit_prepare(p.tcc_bounded_commit_prepare),
       m_commit_prepare_retry_budget(
           p.tcc_commit_prepare_retry_budget),
       m_test_pretoken_delay_cycles(
           p.tcc_test_pretoken_delay_cycles),
+      m_test_pretoken_delay_once(
+          p.tcc_test_pretoken_delay_once),
       ADD_STAT(m_tm_begins, "TCC transaction begin operations"),
       ADD_STAT(m_tm_commits, "successfully committed TCC transactions"),
       ADD_STAT(m_tm_aborts, "aborted TCC transactions"),
       ADD_STAT(m_tm_conflict_aborts, "TCC aborts caused by conflicts"),
+      ADD_STAT(m_tm_deadline_aborts,
+               "TCC aborts caused by runtime timing deadlines"),
       ADD_STAT(m_tm_explicit_aborts, "explicit TCC aborts"),
       ADD_STAT(m_tm_restart_requests, "explicit TCC restart requests"),
       ADD_STAT(m_tm_remote_conflicts, "remote commit/read-set conflicts"),
@@ -441,6 +447,24 @@ TCCSequencer::TCCSequencer(const Params &p)
                "idle-head admission-to-grant samples exceeding A"),
       ADD_STAT(m_tcc_max_checked_idle_head_to_grant_cycles,
                "maximum idle-head admission-to-grant latency checked"),
+      ADD_STAT(m_tcc_idle_head_deadline_arms,
+               "idle-head admission-to-grant deadline events armed"),
+      ADD_STAT(m_tcc_idle_head_deadline_met_grants,
+               "armed idle-head deadlines retired by an on-time grant"),
+      ADD_STAT(m_tcc_idle_head_deadline_demotions,
+               "armed idle-head deadlines retired by same-tick demotion"),
+      ADD_STAT(m_tcc_idle_head_deadline_cancellations,
+               "armed idle-head deadlines retired by transaction cancel"),
+      ADD_STAT(m_tcc_idle_head_deadline_aborts,
+               "transactions aborted after the idle-head grant deadline"),
+      ADD_STAT(m_tcc_idle_head_deadline_event_aborts,
+               "idle-head deadline aborts initiated by the timer event"),
+      ADD_STAT(m_tcc_idle_head_deadline_synchronous_aborts,
+               "idle-head deadline aborts caught before token acquisition"),
+      ADD_STAT(m_tcc_idle_head_deadline_stale_events,
+               "idle-head deadline events safely ignored after state change"),
+      ADD_STAT(m_tcc_max_idle_head_deadline_abort_cycles,
+               "maximum admission-to-deadline-abort latency in cycles"),
       ADD_STAT(m_tcc_configured_fifo_e2e_bound_cycles,
                "configured FIFO admission-to-terminal WCL bound"),
       ADD_STAT(m_tcc_fifo_e2e_bound_checks,
@@ -599,9 +623,22 @@ TCCSequencer::TCCSequencer(const Params &p)
     fatal_if(m_fifo_end_to_end_bound_check && !m_bounded_commit_prepare,
              "FIFO end-to-end WCL checking requires bounded commit-data "
              "preparation retries");
+    fatal_if(m_enforce_idle_head_to_grant_deadline &&
+                 !m_ruby_system->tccFairCommitArbiter(),
+             "Idle-head admission deadline enforcement requires the strict "
+             "fair FIFO arbiter");
+    fatal_if(m_enforce_idle_head_to_grant_deadline &&
+                 !m_bound_idle_head_to_grant_cycles,
+             "Idle-head admission deadline enforcement requires a non-zero "
+             "admission-to-grant bound");
+    fatal_if(m_enforce_idle_head_to_grant_deadline && !m_event_driven_commit,
+             "Idle-head admission deadline enforcement requires event-driven "
+             "commit wakeup and rollback");
     fatal_if(m_test_pretoken_delay_cycles && !m_event_driven_commit,
              "The verification-only pre-token delay requires event-driven "
              "commit wakeup");
+    fatal_if(m_test_pretoken_delay_once && !m_test_pretoken_delay_cycles,
+             "The one-shot pre-token delay option requires a non-zero delay");
     fatal_if(s_by_context.count(m_version),
              "Multiple TCC sequencers registered for context %u", m_version);
 
@@ -703,10 +740,136 @@ TCCSequencer::writeLinesWouldOverflow(PacketPtr pkt) const
 }
 
 bool
+TCCSequencer::abortIfFifoIdleHeadDeadlineExpired(bool asynchronous)
+{
+    if (!m_fifo_idle_head_deadline_armed)
+        return false;
+
+    fatal_if(!m_enforce_idle_head_to_grant_deadline || !m_tm_active ||
+                 !m_commit_waiting || !m_fifo_queue_active ||
+                 !m_fifo_admission_valid || !m_fifo_idle_head_admission,
+             "TCC context %u checked an invalid idle-head deadline state",
+             m_version);
+    fatal_if(m_commit_token_acquired || m_commit_data_sent ||
+                 m_commit_publish_sent || m_commit_release_sent,
+             "TCC context %u attempted an idle-head deadline abort after "
+             "token grant or publication", m_version);
+    fatal_if(m_fifo_idle_head_deadline_admission_tick !=
+                 m_fifo_admission_tick,
+             "TCC context %u idle-head deadline changed its admission tick",
+             m_version);
+
+    const uint64_t cycles = static_cast<uint64_t>(ticksToCycles(
+        curTick() - m_fifo_idle_head_deadline_admission_tick));
+    if (cycles <= m_bound_idle_head_to_grant_cycles)
+        return false;
+
+    disarmFifoIdleHeadDeadline();
+    ++m_tcc_idle_head_deadline_aborts;
+    if (asynchronous)
+        ++m_tcc_idle_head_deadline_event_aborts;
+    else
+        ++m_tcc_idle_head_deadline_synchronous_aborts;
+    if (cycles > m_tcc_max_idle_head_deadline_abort_cycles.value())
+        m_tcc_max_idle_head_deadline_abort_cycles = cycles;
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"FIFO_IDLE_HEAD_DEADLINE_ABORT\","
+            "\"core\":%u,\"tx\":%llu,\"elapsed\":%llu,\"bound\":%u,"
+            "\"source\":\"%s\"}\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(cycles),
+            m_bound_idle_head_to_grant_cycles,
+            asynchronous ? "event" : "pre_grant");
+    tmAbort(false, false, false, true);
+    if (asynchronous)
+        pseudo_inst::scheduleTmConflictRestart(m_version, false);
+    return true;
+}
+
+void
+TCCSequencer::disarmFifoIdleHeadDeadline()
+{
+    if (!m_fifo_idle_head_deadline_armed)
+        return;
+    fatal_if(m_fifo_idle_head_deadline_generation ==
+                 std::numeric_limits<uint64_t>::max(),
+             "TCC context %u exhausted idle-head deadline generations",
+             m_version);
+    m_fifo_idle_head_deadline_armed = false;
+    m_fifo_idle_head_deadline_admission_tick = 0;
+    ++m_fifo_idle_head_deadline_generation;
+}
+
+void
+TCCSequencer::armFifoIdleHeadDeadline()
+{
+    fatal_if(m_fifo_idle_head_deadline_armed,
+             "TCC context %u armed two idle-head deadlines", m_version);
+    fatal_if(!m_enforce_idle_head_to_grant_deadline || !m_tm_active ||
+                 !m_commit_waiting || !m_fifo_queue_active ||
+                 !m_fifo_admission_valid || !m_fifo_idle_head_admission ||
+                 m_commit_token_acquired || m_commit_data_sent,
+             "TCC context %u armed an invalid idle-head deadline", m_version);
+    fatal_if(m_fifo_idle_head_deadline_generation ==
+                 std::numeric_limits<uint64_t>::max(),
+             "TCC context %u exhausted idle-head deadline generations",
+             m_version);
+
+    ++m_fifo_idle_head_deadline_generation;
+    m_fifo_idle_head_deadline_armed = true;
+    m_fifo_idle_head_deadline_admission_tick = m_fifo_admission_tick;
+    const uint64_t generation = m_fifo_idle_head_deadline_generation;
+    const uint64_t serial = m_transaction_serial;
+    const Tick admission_tick = m_fifo_admission_tick;
+    ++m_tcc_idle_head_deadline_arms;
+    m_tcc_configured_idle_head_to_grant_bound_cycles =
+        m_bound_idle_head_to_grant_cycles;
+
+    const uint64_t delay = checkedBoundAdd(
+        static_cast<uint64_t>(m_bound_idle_head_to_grant_cycles), 1,
+        "idle-head deadline edge");
+    schedule(new EventFunctionWrapper(
+        [this, generation, serial, admission_tick] {
+            if (!m_fifo_idle_head_deadline_armed ||
+                generation != m_fifo_idle_head_deadline_generation) {
+                ++m_tcc_idle_head_deadline_stale_events;
+                return;
+            }
+            fatal_if(serial != m_transaction_serial ||
+                         admission_tick != m_fifo_admission_tick ||
+                         admission_tick !=
+                             m_fifo_idle_head_deadline_admission_tick,
+                     "TCC context %u retained a live idle-head deadline "
+                     "for a different transaction or admission",
+                     m_version);
+            fatal_if(m_commit_token_acquired || m_commit_data_sent ||
+                         m_commit_publish_sent || m_commit_release_sent,
+                     "TCC context %u retained a live idle-head deadline "
+                     "after token grant or publication",
+                     m_version);
+            fatal_if(!m_tm_active || !m_commit_waiting ||
+                         !m_fifo_queue_active || !m_fifo_admission_valid ||
+                         !m_fifo_idle_head_admission,
+                     "TCC context %u reached an inconsistent idle-head "
+                     "deadline event", m_version);
+            fatal_if(!abortIfFifoIdleHeadDeadlineExpired(true),
+                     "TCC context %u idle-head deadline event fired before "
+                     "the configured bound elapsed", m_version);
+        }, "TCC FIFO idle-head admission deadline"),
+        clockEdge(Cycles(delay)));
+}
+
+bool
 TCCSequencer::tryAcquireCommitToken()
 {
     if (m_commit_token_acquired)
         return true;
+    // Close the same-tick race between a commit wakeup and the asynchronous
+    // deadline event.  A request that has crossed A must be cancelled while
+    // it is still in RubySystem's FIFO, before tccAcquireCommit() can pop it.
+    if (abortIfFifoIdleHeadDeadlineExpired(false))
+        return false;
     if (!m_token_wait_active) {
         m_token_wait_active = true;
         m_token_wait_start_tick = curTick();
@@ -1053,7 +1216,7 @@ TCCSequencer::tmBegin()
     if (!m_ruby_system->tmEnabled() || m_tm_active || !empty())
         return false;
     fatal_if(m_fifo_queue_active || m_fifo_admission_valid ||
-                 m_token_hold_active,
+                 m_fifo_idle_head_deadline_armed || m_token_hold_active,
              "TCC context %u began with stale arbiter state", m_version);
     m_tm_active = true;
     m_doomed = false;
@@ -1102,12 +1265,14 @@ TCCSequencer::tmBegin()
     m_fifo_queue_active = false;
     m_fifo_admission_valid = false;
     m_fifo_idle_head_admission = false;
+    m_fifo_idle_head_deadline_armed = false;
     m_token_wait_start_tick = 0;
     m_token_hold_start_tick = 0;
     m_packet_wait_start_tick = 0;
     m_fifo_enqueue_tick = 0;
     m_fifo_grant_ready_tick = 0;
     m_fifo_admission_tick = 0;
+    m_fifo_idle_head_deadline_admission_tick = 0;
     m_fifo_requests_ahead = 0;
     m_token_blocker_context = -1;
     m_token_blocker_transaction = 0;
@@ -1931,6 +2096,22 @@ TCCSequencer::validateTransactionState(const char *where) const
     fatal_if(m_fifo_idle_head_admission && !m_fifo_queue_active,
              "TCC invariant failure at %s: context %u retained idle-head "
              "metadata outside the FIFO", where, m_version);
+    fatal_if(m_fifo_idle_head_deadline_armed &&
+                 (!m_enforce_idle_head_to_grant_deadline ||
+                  !m_tm_active || !m_commit_waiting ||
+                  !m_fifo_queue_active || !m_fifo_admission_valid ||
+                  !m_fifo_idle_head_admission || m_commit_token_acquired ||
+                  m_commit_data_sent || m_commit_publish_sent ||
+                  m_commit_release_sent ||
+                  m_fifo_idle_head_deadline_admission_tick !=
+                      m_fifo_admission_tick),
+             "TCC invariant failure at %s: context %u retained an invalid "
+             "idle-head deadline", where, m_version);
+    fatal_if(m_enforce_idle_head_to_grant_deadline &&
+                 m_fifo_idle_head_admission !=
+                     m_fifo_idle_head_deadline_armed,
+             "TCC invariant failure at %s: context %u idle-head marker and "
+             "deadline state disagree", where, m_version);
     fatal_if(m_fifo_admission_valid && m_fifo_admission_tick > curTick(),
              "TCC invariant failure at %s: context %u has a future FIFO "
              "admission tick", where, m_version);
@@ -2077,6 +2258,8 @@ TCCSequencer::validateTransactionState(const char *where) const
              m_commit_l1_publish_wait_active ||
              m_fifo_queue_active || m_fifo_admission_valid ||
              m_fifo_idle_head_admission ||
+             m_fifo_idle_head_deadline_armed ||
+             m_fifo_idle_head_deadline_admission_tick ||
              m_token_hold_active ||
              !m_read_versions.empty() || !m_write_buffer.empty() ||
              !m_write_lines.empty() || !m_prepared_commit_lines.empty() ||
@@ -2110,6 +2293,9 @@ TCCSequencer::clearTransaction(bool committed)
     finishRetryPriorityDeferral();
     finishCommitDataPrepareWait();
     m_ruby_system->tccCancelCommit(m_version);
+    fatal_if(m_fifo_idle_head_deadline_armed,
+             "TCC context %u retained an idle-head deadline after FIFO "
+             "cancellation", m_version);
     if (m_ordered)
         m_ruby_system->tccUnregisterOrdered(m_sequence, m_phase);
     m_tm_active = false;
@@ -2127,6 +2313,7 @@ TCCSequencer::clearTransaction(bool committed)
     m_fifo_queue_active = false;
     m_fifo_admission_valid = false;
     m_fifo_idle_head_admission = false;
+    m_fifo_idle_head_deadline_armed = false;
     m_overflow_serialized = false;
     m_overflow_waiting = false;
     m_read_overflowed = false;
@@ -2168,6 +2355,7 @@ TCCSequencer::clearTransaction(bool committed)
     m_fifo_enqueue_tick = 0;
     m_fifo_grant_ready_tick = 0;
     m_fifo_admission_tick = 0;
+    m_fifo_idle_head_deadline_admission_tick = 0;
     m_fifo_requests_ahead = 0;
     m_token_blocker_context = -1;
     m_token_blocker_transaction = 0;
@@ -2195,10 +2383,14 @@ TCCSequencer::clearTransaction(bool committed)
 }
 
 void
-TCCSequencer::tmAbort(bool conflict, bool outstanding, bool restart)
+TCCSequencer::tmAbort(
+    bool conflict, bool outstanding, bool restart, bool deadline)
 {
     if (!m_tm_active)
         return;
+    fatal_if((conflict ? 1 : 0) + (restart ? 1 : 0) +
+                 (deadline ? 1 : 0) > 1,
+             "TCC context %u received multiple abort causes", m_version);
     fatal_if(m_commit_data_sent,
              "Cannot abort TCC context %u after commit-data collection began",
              m_version);
@@ -2206,7 +2398,9 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding, bool restart)
             "TCC_TRACE {\"event\":\"ABORT\",\"core\":%u,\"tx\":%llu,"
             "\"reason\":\"%s\"}\n", m_version,
             static_cast<unsigned long long>(m_transaction_serial),
-            conflict ? "conflict" : (restart ? "restart" : "explicit"));
+            conflict ? "conflict" :
+                (deadline ? "deadline" :
+                    (restart ? "restart" : "explicit")));
     recordTerminalEvent();
     finishCommitServiceWait(false);
     finishCommitWait(false);
@@ -2218,7 +2412,7 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding, bool restart)
         m_tcc_max_aborted_transaction_cycles = aborted_cycles;
     m_tcc_aborted_transaction_cycle_distribution.sample(aborted_cycles);
     ++m_tm_aborts;
-    if (conflict || restart) {
+    if (conflict || restart || deadline) {
         m_restart_timestamp = m_transaction_timestamp;
         m_restart_timestamp_valid = true;
         m_restart_pending = true;
@@ -2260,6 +2454,12 @@ TCCSequencer::tmAbort(bool conflict, bool outstanding, bool restart)
             m_tcc_conflict_backoff_cycles += delay;
         }
         m_restart_backoff_cycles = Cycles(delay);
+    } else if (deadline) {
+        // A timing-policy abort is restartable, but it is not evidence of a
+        // data conflict.  Preserve any earlier conflict-recovery history and
+        // do not apply the exponential conflict backoff policy.
+        ++m_tm_deadline_aborts;
+        m_restart_backoff_cycles = Cycles(1);
     } else {
         if (m_conflict_progress_pending) {
             ++m_tcc_conflict_progress_censored_samples;
@@ -2346,6 +2546,8 @@ TCCSequencer::tccRecordFifoEnqueue(
     m_fifo_grant_ready_tick = grant_ready_tick;
     m_fifo_admission_tick = enqueue_tick;
     m_fifo_requests_ahead = requests_ahead;
+    if (m_enforce_idle_head_to_grant_deadline && idle_head_admission)
+        armFifoIdleHeadDeadline();
     ++m_tcc_fifo_enqueues;
     m_tcc_fifo_requests_ahead += requests_ahead;
     if (requests_ahead > m_tcc_fifo_max_requests_ahead.value())
@@ -2369,6 +2571,10 @@ TCCSequencer::tccRecordFifoShiftedBack()
              m_version);
     fatal_if(m_fifo_enqueue_tick != curTick(),
              "TCC FIFO insertion reordered requests from different ticks");
+    if (m_fifo_idle_head_deadline_armed) {
+        ++m_tcc_idle_head_deadline_demotions;
+        disarmFifoIdleHeadDeadline();
+    }
     m_fifo_idle_head_admission = false;
     ++m_fifo_requests_ahead;
     ++m_tcc_fifo_requests_ahead;
@@ -2423,6 +2629,20 @@ TCCSequencer::tccRecordFifoGrant(
                      static_cast<unsigned long long>(cycles),
                      m_bound_idle_head_to_grant_cycles);
             }
+        }
+        if (m_enforce_idle_head_to_grant_deadline) {
+            fatal_if(!m_fifo_idle_head_deadline_armed,
+                     "TCC context %u granted an idle-head request without "
+                     "an armed deadline", m_version);
+            fatal_if(cycles > m_bound_idle_head_to_grant_cycles,
+                     "TCC context %u granted transaction %llu after the "
+                     "idle-head A deadline (%llu > %u cycles)",
+                     m_version,
+                     static_cast<unsigned long long>(m_transaction_serial),
+                     static_cast<unsigned long long>(cycles),
+                     m_bound_idle_head_to_grant_cycles);
+            ++m_tcc_idle_head_deadline_met_grants;
+            disarmFifoIdleHeadDeadline();
         }
     }
     DPRINTF(RubySequencer,
@@ -2495,6 +2715,10 @@ TCCSequencer::tccRecordFifoCancel()
             static_cast<unsigned long long>(m_transaction_serial),
             static_cast<unsigned long long>(curTick()),
             static_cast<unsigned long long>(m_fifo_requests_ahead));
+    if (m_fifo_idle_head_deadline_armed) {
+        ++m_tcc_idle_head_deadline_cancellations;
+        disarmFifoIdleHeadDeadline();
+    }
     m_fifo_queue_active = false;
     m_fifo_idle_head_admission = false;
     m_fifo_enqueue_tick = 0;
@@ -3054,39 +3278,42 @@ TCCSequencer::tmCommit()
             scheduleCommitDataSourceRetry();
             return false;
         }
-        if (m_test_pretoken_delay_cycles) {
-            if (!m_test_pretoken_delay_consumed) {
-                const uint64_t serial = m_transaction_serial;
-                m_test_pretoken_delay_consumed = true;
-                m_test_pretoken_delay_active = true;
-                ++m_tcc_test_pretoken_delay_activations;
-                DPRINTF(RubySequencer,
-                        "TCC_TRACE {\"event\":\"PRETOKEN_TEST_PAUSE\","
-                        "\"core\":%u,\"tx\":%llu,\"cycles\":%u}\n",
-                        m_version,
-                        static_cast<unsigned long long>(serial),
-                        m_test_pretoken_delay_cycles);
-                schedule(new EventFunctionWrapper(
-                    [this, serial] {
-                        if (!m_test_pretoken_delay_active ||
-                            m_transaction_serial != serial) {
-                            return;
-                        }
-                        m_test_pretoken_delay_active = false;
-                        DPRINTF(RubySequencer,
-                                "TCC_TRACE {\"event\":"
-                                "\"PRETOKEN_TEST_RELEASE\",\"core\":%u,"
-                                "\"tx\":%llu}\n",
-                                m_version,
-                                static_cast<unsigned long long>(serial));
-                        tccNotifyCommitReady();
-                    }, "TCC verification pre-token delay"),
-                    clockEdge(Cycles(m_test_pretoken_delay_cycles)));
-                validateTransactionState("verification pre-token delay");
-                return false;
-            }
-            if (m_test_pretoken_delay_active)
-                return false;
+        if (m_test_pretoken_delay_active)
+            return false;
+        const bool inject_test_delay = m_test_pretoken_delay_cycles &&
+            !m_test_pretoken_delay_consumed &&
+            (!m_test_pretoken_delay_once ||
+             !m_test_pretoken_delay_injected);
+        if (inject_test_delay) {
+            const uint64_t serial = m_transaction_serial;
+            m_test_pretoken_delay_consumed = true;
+            m_test_pretoken_delay_active = true;
+            m_test_pretoken_delay_injected = true;
+            ++m_tcc_test_pretoken_delay_activations;
+            DPRINTF(RubySequencer,
+                    "TCC_TRACE {\"event\":\"PRETOKEN_TEST_PAUSE\","
+                    "\"core\":%u,\"tx\":%llu,\"cycles\":%u}\n",
+                    m_version,
+                    static_cast<unsigned long long>(serial),
+                    m_test_pretoken_delay_cycles);
+            schedule(new EventFunctionWrapper(
+                [this, serial] {
+                    if (!m_test_pretoken_delay_active ||
+                        m_transaction_serial != serial) {
+                        return;
+                    }
+                    m_test_pretoken_delay_active = false;
+                    DPRINTF(RubySequencer,
+                            "TCC_TRACE {\"event\":"
+                            "\"PRETOKEN_TEST_RELEASE\",\"core\":%u,"
+                            "\"tx\":%llu}\n",
+                            m_version,
+                            static_cast<unsigned long long>(serial));
+                    tccNotifyCommitReady();
+                }, "TCC verification pre-token delay"),
+                clockEdge(Cycles(m_test_pretoken_delay_cycles)));
+            validateTransactionState("verification pre-token delay");
+            return false;
         }
         for (const auto &[line, version] : m_read_versions) {
             if (m_ruby_system->tccVersion(line) != version) {

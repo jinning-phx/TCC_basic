@@ -21,6 +21,7 @@ export EXTRA_GEM5_ARGS="--tcc-event-driven-commit \
 --tcc-token-hold-bound-check \
 --tcc-fifo-wcl-bound-check \
 --tcc-fifo-end-to-end-bound-check \
+--tcc-enforce-idle-head-to-grant-deadline \
 --tcc-bounded-commit-prepare \
 --tcc-commit-prepare-retry-budget=${COMMIT_PREPARE_RETRY_BUDGET} \
 --tcc-bound-collect-cycles-per-line=${COLLECT_CYCLES_PER_LINE} \

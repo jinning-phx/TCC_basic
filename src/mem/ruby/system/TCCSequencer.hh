@@ -42,7 +42,7 @@ class TCCSequencer : public Sequencer
     bool tmBeginOrdered(uint64_t sequence, uint64_t phase);
     bool tmCommit();
     void tmAbort(bool conflict = false, bool outstanding = false,
-                 bool restart = false);
+                 bool restart = false, bool deadline = false);
     bool tmActive() const { return m_tm_active; }
     bool tmConsumeRestartPending();
     bool tmRestart();
@@ -110,6 +110,9 @@ class TCCSequencer : public Sequencer
     bool writeLinesWouldOverflow(PacketPtr pkt) const;
     bool acquireForOverflow();
     bool tryAcquireCommitToken();
+    void armFifoIdleHeadDeadline();
+    void disarmFifoIdleHeadDeadline();
+    bool abortIfFifoIdleHeadDeadlineExpired(bool asynchronous);
     void rememberReadVersion(Addr address);
     bool loadFullyBuffered(PacketPtr pkt) const;
     void overlayBufferedBytes(PacketPtr pkt) const;
@@ -207,9 +210,11 @@ class TCCSequencer : public Sequencer
     const unsigned m_bound_release_to_grant_cycles;
     const bool m_fifo_end_to_end_bound_check;
     const unsigned m_bound_idle_head_to_grant_cycles;
+    const bool m_enforce_idle_head_to_grant_deadline;
     const bool m_bounded_commit_prepare;
     const unsigned m_commit_prepare_retry_budget;
     const unsigned m_test_pretoken_delay_cycles;
+    const bool m_test_pretoken_delay_once;
 
     bool m_tm_active = false;
     bool m_doomed = false;
@@ -230,6 +235,7 @@ class TCCSequencer : public Sequencer
     bool m_fifo_queue_active = false;
     bool m_fifo_admission_valid = false;
     bool m_fifo_idle_head_admission = false;
+    bool m_fifo_idle_head_deadline_armed = false;
     bool m_overflow_serialized = false;
     bool m_overflow_waiting = false;
     bool m_read_overflowed = false;
@@ -242,6 +248,7 @@ class TCCSequencer : public Sequencer
     bool m_commit_data_prepared = false;
     bool m_test_pretoken_delay_active = false;
     bool m_test_pretoken_delay_consumed = false;
+    bool m_test_pretoken_delay_injected = false;
     uint64_t m_prepared_commit_sequence = 0;
     uint64_t m_prepared_packet_bytes = 0;
     bool m_commit_data_sent = false;
@@ -287,6 +294,8 @@ class TCCSequencer : public Sequencer
     Tick m_fifo_enqueue_tick = 0;
     Tick m_fifo_grant_ready_tick = 0;
     Tick m_fifo_admission_tick = 0;
+    Tick m_fifo_idle_head_deadline_admission_tick = 0;
+    uint64_t m_fifo_idle_head_deadline_generation = 0;
     uint64_t m_fifo_requests_ahead = 0;
     int64_t m_token_blocker_context = -1;
     uint64_t m_token_blocker_transaction = 0;
@@ -324,6 +333,7 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tm_commits;
     statistics::Scalar m_tm_aborts;
     statistics::Scalar m_tm_conflict_aborts;
+    statistics::Scalar m_tm_deadline_aborts;
     statistics::Scalar m_tm_explicit_aborts;
     statistics::Scalar m_tm_restart_requests;
     statistics::Scalar m_tm_remote_conflicts;
@@ -493,6 +503,15 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_idle_head_to_grant_bound_checks;
     statistics::Scalar m_tcc_idle_head_to_grant_bound_violations;
     statistics::Scalar m_tcc_max_checked_idle_head_to_grant_cycles;
+    statistics::Scalar m_tcc_idle_head_deadline_arms;
+    statistics::Scalar m_tcc_idle_head_deadline_met_grants;
+    statistics::Scalar m_tcc_idle_head_deadline_demotions;
+    statistics::Scalar m_tcc_idle_head_deadline_cancellations;
+    statistics::Scalar m_tcc_idle_head_deadline_aborts;
+    statistics::Scalar m_tcc_idle_head_deadline_event_aborts;
+    statistics::Scalar m_tcc_idle_head_deadline_synchronous_aborts;
+    statistics::Scalar m_tcc_idle_head_deadline_stale_events;
+    statistics::Scalar m_tcc_max_idle_head_deadline_abort_cycles;
     statistics::Scalar m_tcc_configured_fifo_e2e_bound_cycles;
     statistics::Scalar m_tcc_fifo_e2e_bound_checks;
     statistics::Scalar m_tcc_fifo_e2e_bound_violations;
