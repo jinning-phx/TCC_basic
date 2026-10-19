@@ -202,6 +202,14 @@ class TCCSequencer(RubySequencer):
     tcc_retry_priority_progress_margin_instructions = Param.Unsigned(
         0, "instructions beyond the prior conflict point protected on retry"
     )
+    tcc_retry_abort_bound_check = Param.Bool(
+        False,
+        "check restartable conflict plus deadline aborts per logical transaction",
+    )
+    tcc_bound_retry_aborts = Param.Unsigned(
+        0,
+        "maximum restartable aborts allowed in one logical transaction",
+    )
     tcc_token_hold_bound_check = Param.Bool(
         False,
         "check successful non-overflow token holds against a configured "

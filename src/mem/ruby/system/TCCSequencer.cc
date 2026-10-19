@@ -75,6 +75,8 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_retry_priority_max_cycles(p.tcc_retry_priority_max_cycles),
       m_retry_priority_progress_margin_instructions(
           p.tcc_retry_priority_progress_margin_instructions),
+      m_retry_abort_bound_check(p.tcc_retry_abort_bound_check),
+      m_bound_retry_aborts(p.tcc_bound_retry_aborts),
       m_token_hold_bound_check(p.tcc_token_hold_bound_check),
       m_bound_collect_cycles_per_line(
           p.tcc_bound_collect_cycles_per_line),
@@ -337,6 +339,22 @@ TCCSequencer::TCCSequencer(const Params &p)
                "context responsible for the maximum retry-priority deferral"),
       ADD_STAT(m_tcc_retry_priority_max_blocker_transaction,
                "transaction responsible for the maximum retry-priority deferral"),
+      ADD_STAT(m_tcc_configured_retry_abort_bound,
+               "configured restartable-abort bound per logical transaction"),
+      ADD_STAT(m_tcc_retry_abort_bound_checks,
+               "restartable aborts checked against the logical retry bound"),
+      ADD_STAT(m_tcc_retry_abort_bound_violations,
+               "logical transactions first exceeding the retry-abort bound"),
+      ADD_STAT(m_tcc_retry_abort_conflict_checks,
+               "conflict aborts checked against the logical retry bound"),
+      ADD_STAT(m_tcc_retry_abort_deadline_checks,
+               "deadline aborts checked against the logical retry bound"),
+      ADD_STAT(m_tcc_max_retry_aborts_in_episode,
+               "maximum restartable aborts observed in one logical transaction"),
+      ADD_STAT(m_tcc_commits_after_retry,
+               "logical transactions committed after at least one retry"),
+      ADD_STAT(m_tcc_retry_episodes_censored,
+               "retry episodes censored by an explicit abort/restart request"),
       ADD_STAT(m_tcc_execution_cycles,
                "cycles from TSTART to first TCOMMIT attempt or abort"),
       ADD_STAT(m_tcc_max_execution_cycles,
@@ -634,6 +652,10 @@ TCCSequencer::TCCSequencer(const Params &p)
              "Exclusive retry-priority protection requires retry deferral");
     fatal_if(m_conflict_aware_commit_deferral && m_retry_priority_deferral,
              "Commit-ready and retry-priority deferral cannot both be enabled");
+    fatal_if(!m_retry_abort_bound_check && m_bound_retry_aborts,
+             "A retry-abort bound requires retry-abort bound checking");
+    if (m_retry_abort_bound_check)
+        m_tcc_configured_retry_abort_bound = m_bound_retry_aborts;
     fatal_if(m_token_hold_bound_check &&
                  (!m_bound_collect_cycles_per_line ||
                   !m_bound_install_cycles_per_line ||
@@ -2099,6 +2121,79 @@ TCCSequencer::recordCommitProgress()
     m_conflict_progress_pending = false;
 }
 
+void
+TCCSequencer::recordRestartableAbort(bool conflict, bool deadline)
+{
+    fatal_if(conflict == deadline,
+             "TCC context %u retry accounting requires exactly one "
+             "restartable abort cause", m_version);
+    fatal_if(m_logical_retry_aborts == std::numeric_limits<uint64_t>::max(),
+             "TCC context %u logical retry-abort counter overflowed",
+             m_version);
+
+    ++m_logical_retry_aborts;
+    if (conflict)
+        ++m_logical_retry_conflict_aborts;
+    else
+        ++m_logical_retry_deadline_aborts;
+
+    fatal_if(m_logical_retry_aborts !=
+                 m_logical_retry_conflict_aborts +
+                     m_logical_retry_deadline_aborts,
+             "TCC context %u logical retry-abort accounting diverged",
+             m_version);
+    if (m_logical_retry_aborts >
+            m_tcc_max_retry_aborts_in_episode.value()) {
+        m_tcc_max_retry_aborts_in_episode = m_logical_retry_aborts;
+    }
+
+    if (!m_retry_abort_bound_check)
+        return;
+
+    ++m_tcc_retry_abort_bound_checks;
+    if (conflict)
+        ++m_tcc_retry_abort_conflict_checks;
+    else
+        ++m_tcc_retry_abort_deadline_checks;
+
+    if (m_logical_retry_aborts > m_bound_retry_aborts &&
+        !m_retry_abort_bound_violation_recorded) {
+        ++m_tcc_retry_abort_bound_violations;
+        m_retry_abort_bound_violation_recorded = true;
+        warn("TCC context %u logical transaction exceeded the configured "
+             "retry-abort bound: observed %llu, bound %u",
+             m_version,
+             static_cast<unsigned long long>(m_logical_retry_aborts),
+             m_bound_retry_aborts);
+    }
+}
+
+void
+TCCSequencer::finishRetryEpisode(bool committed)
+{
+    fatal_if(m_logical_retry_aborts !=
+                 m_logical_retry_conflict_aborts +
+                     m_logical_retry_deadline_aborts,
+             "TCC context %u logical retry-abort accounting diverged at "
+             "episode completion", m_version);
+    fatal_if(m_retry_abort_bound_violation_recorded &&
+                 (!m_retry_abort_bound_check ||
+                  m_logical_retry_aborts <= m_bound_retry_aborts),
+             "TCC context %u retained an invalid retry-bound violation",
+             m_version);
+
+    if (m_logical_retry_aborts) {
+        if (committed)
+            ++m_tcc_commits_after_retry;
+        else
+            ++m_tcc_retry_episodes_censored;
+    }
+    m_logical_retry_aborts = 0;
+    m_logical_retry_conflict_aborts = 0;
+    m_logical_retry_deadline_aborts = 0;
+    m_retry_abort_bound_violation_recorded = false;
+}
+
 bool
 TCCSequencer::tccCommitReadyReadConflict(
     const std::set<Addr> &write_lines) const
@@ -2148,6 +2243,16 @@ TCCSequencer::validateTransactionState(const char *where) const
         m_ruby_system->tccCommitOwnedBy(m_version);
     const bool queued_global =
         m_ruby_system->tccCommitQueued(m_version);
+    fatal_if(m_logical_retry_aborts !=
+                 m_logical_retry_conflict_aborts +
+                     m_logical_retry_deadline_aborts,
+             "TCC invariant failure at %s: context %u logical retry-abort "
+             "accounting diverged", where, m_version);
+    fatal_if(m_retry_abort_bound_violation_recorded &&
+                 (!m_retry_abort_bound_check ||
+                  m_logical_retry_aborts <= m_bound_retry_aborts),
+             "TCC invariant failure at %s: context %u retained an invalid "
+             "retry-bound violation", where, m_version);
     fatal_if(m_commit_token_acquired != owns_global,
              "TCC invariant failure at %s: local/global commit ownership "
              "disagree for context %u", where, m_version);
@@ -2505,6 +2610,8 @@ TCCSequencer::tmAbort(
         m_tcc_max_aborted_transaction_cycles = aborted_cycles;
     m_tcc_aborted_transaction_cycle_distribution.sample(aborted_cycles);
     ++m_tm_aborts;
+    if (conflict || deadline)
+        recordRestartableAbort(conflict, deadline);
     if (conflict || restart || deadline) {
         m_restart_timestamp = m_transaction_timestamp;
         m_restart_timestamp_valid = true;
@@ -2554,6 +2661,7 @@ TCCSequencer::tmAbort(
         ++m_tm_deadline_aborts;
         m_restart_backoff_cycles = Cycles(1);
     } else {
+        finishRetryEpisode(false);
         if (m_conflict_progress_pending) {
             ++m_tcc_conflict_progress_censored_samples;
             m_conflict_progress_pending = false;
@@ -3798,6 +3906,7 @@ TCCSequencer::tmCommit()
             m_version, static_cast<unsigned long long>(m_transaction_serial));
     m_tm_read_lines += m_read_versions.size();
     recordCommitProgress();
+    finishRetryEpisode(true);
     recordTerminalEvent();
     ++m_tm_commits;
     ++m_tcc_commit_packets;

@@ -125,3 +125,24 @@ attempts tolerated by one transaction attempt.  It is disabled by default.
 Strict-FIFO end-to-end WCL checking requires the policy to be enabled so that
 snapshot reconstruction cannot retry indefinitely outside the stated timing
 assumptions.
+
+## Logical-transaction retry-abort bound checker
+
+`run_tcc_retry_abort_bound.sh` verifies that conflict aborts and runtime
+deadline aborts are counted across automatic restarts as one logical
+transaction episode.  It runs a deadline positive control (`R=1`), the same
+workload as a negative control (`R=0`), and a deterministic repeated-read
+conflict positive control:
+
+```sh
+RESULT_ROOT=/path/to/results \
+    ./run_tcc_retry_abort_bound.sh
+```
+
+Enable the checker with `--tcc-retry-abort-bound-check` and configure the
+allowed number of restartable aborts with
+`--tcc-bound-retry-aborts=<R>`.  The checker reports a violation without
+changing architectural execution, so the negative control must both finish
+with correct output and record exactly one violation.  This proves that the
+oracle is live; it does not yet prove that the implementation enforces a
+finite retry bound.

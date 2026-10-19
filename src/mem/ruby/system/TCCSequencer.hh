@@ -190,6 +190,8 @@ class TCCSequencer : public Sequencer
     uint64_t currentInstructionCount() const;
     void recordConflictProgress();
     void recordCommitProgress();
+    void recordRestartableAbort(bool conflict, bool deadline);
+    void finishRetryEpisode(bool committed);
     void validateTransactionState(const char *where) const;
     void recordTerminalEvent();
     void clearTransaction(bool committed);
@@ -221,6 +223,8 @@ class TCCSequencer : public Sequencer
     const unsigned m_retry_priority_min_aborts;
     const unsigned m_retry_priority_max_cycles;
     const unsigned m_retry_priority_progress_margin_instructions;
+    const bool m_retry_abort_bound_check;
+    const unsigned m_bound_retry_aborts;
     const bool m_token_hold_bound_check;
     const unsigned m_bound_collect_cycles_per_line;
     const unsigned m_bound_install_cycles_per_line;
@@ -338,6 +342,10 @@ class TCCSequencer : public Sequencer
     uint64_t m_first_conflict_age_instructions = 0;
     Cycles m_restart_backoff_cycles = Cycles(1);
     uint64_t m_consecutive_conflict_aborts = 0;
+    uint64_t m_logical_retry_aborts = 0;
+    uint64_t m_logical_retry_conflict_aborts = 0;
+    uint64_t m_logical_retry_deadline_aborts = 0;
+    bool m_retry_abort_bound_violation_recorded = false;
     uint64_t m_current_packet_wait_cycles = 0;
     uint64_t m_current_collect_wait_cycles = 0;
     uint64_t m_current_install_wait_cycles = 0;
@@ -473,6 +481,14 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_retry_priority_max_deferral_cycles;
     statistics::Scalar m_tcc_retry_priority_max_blocker_context;
     statistics::Scalar m_tcc_retry_priority_max_blocker_transaction;
+    statistics::Scalar m_tcc_configured_retry_abort_bound;
+    statistics::Scalar m_tcc_retry_abort_bound_checks;
+    statistics::Scalar m_tcc_retry_abort_bound_violations;
+    statistics::Scalar m_tcc_retry_abort_conflict_checks;
+    statistics::Scalar m_tcc_retry_abort_deadline_checks;
+    statistics::Scalar m_tcc_max_retry_aborts_in_episode;
+    statistics::Scalar m_tcc_commits_after_retry;
+    statistics::Scalar m_tcc_retry_episodes_censored;
     statistics::Scalar m_tcc_execution_cycles;
     statistics::Scalar m_tcc_max_execution_cycles;
     statistics::Scalar m_tcc_execution_attempts;

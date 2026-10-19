@@ -103,6 +103,20 @@ def define_options(parser):
         help="instructions beyond the prior conflict point protected on retry",
     )
     parser.add_argument(
+        "--tcc-retry-abort-bound-check", action="store_true",
+        help=(
+            "check conflict plus deadline aborts in one logical transaction "
+            "against a configured retry bound"
+        ),
+    )
+    parser.add_argument(
+        "--tcc-bound-retry-aborts", type=int, default=0,
+        help=(
+            "maximum restartable conflict/deadline aborts allowed before a "
+            "logical transaction exceeds its retry bound"
+        ),
+    )
+    parser.add_argument(
         "--tcc-token-hold-bound-check", action="store_true",
         help=(
             "check each successful non-overflow token hold against a static "
@@ -304,6 +318,12 @@ def create_system(
             ),
             tcc_retry_priority_progress_margin_instructions=(
                 options.tcc_retry_priority_progress_margin_instructions
+            ),
+            tcc_retry_abort_bound_check=(
+                options.tcc_retry_abort_bound_check
+            ),
+            tcc_bound_retry_aborts=(
+                options.tcc_bound_retry_aborts
             ),
             tcc_token_hold_bound_check=(
                 options.tcc_token_hold_bound_check
