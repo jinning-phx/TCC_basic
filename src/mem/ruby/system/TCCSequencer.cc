@@ -77,6 +77,7 @@ TCCSequencer::TCCSequencer(const Params &p)
           p.tcc_retry_priority_progress_margin_instructions),
       m_retry_abort_bound_check(p.tcc_retry_abort_bound_check),
       m_bound_retry_aborts(p.tcc_bound_retry_aborts),
+      m_enforce_retry_abort_bound(p.tcc_enforce_retry_abort_bound),
       m_token_hold_bound_check(p.tcc_token_hold_bound_check),
       m_bound_collect_cycles_per_line(
           p.tcc_bound_collect_cycles_per_line),
@@ -355,6 +356,24 @@ TCCSequencer::TCCSequencer(const Params &p)
                "logical transactions committed after at least one retry"),
       ADD_STAT(m_tcc_retry_episodes_censored,
                "retry episodes censored by an explicit abort/restart request"),
+      ADD_STAT(m_tcc_retry_bound_recovery_activations,
+               "transaction attempts escalated to serialized recovery"),
+      ADD_STAT(m_tcc_retry_bound_recovery_acquisitions,
+               "serialized recovery attempts that acquired the token early"),
+      ADD_STAT(m_tcc_retry_bound_recovery_acquire_stalls,
+               "data requests stalled while recovery waited for the token"),
+      ADD_STAT(m_tcc_retry_bound_recovery_commits,
+               "serialized recovery attempts that committed"),
+      ADD_STAT(m_tcc_retry_bound_recovery_aborts,
+               "serialized recovery attempts that aborted"),
+      ADD_STAT(m_tcc_retry_bound_recovery_post_acquire_aborts,
+               "serialized recovery aborts after early token acquisition"),
+      ADD_STAT(m_tcc_fifo_e2e_bound_retry_recovery_exclusions,
+               "FIFO end-to-end checks excluded by retry recovery"),
+      ADD_STAT(m_tcc_fifo_wcl_bound_retry_recovery_exclusions,
+               "FIFO WCL checks excluded by retry recovery"),
+      ADD_STAT(m_tcc_token_hold_bound_retry_recovery_exclusions,
+               "token-hold checks excluded by retry recovery"),
       ADD_STAT(m_tcc_execution_cycles,
                "cycles from TSTART to first TCOMMIT attempt or abort"),
       ADD_STAT(m_tcc_max_execution_cycles,
@@ -654,6 +673,12 @@ TCCSequencer::TCCSequencer(const Params &p)
              "Commit-ready and retry-priority deferral cannot both be enabled");
     fatal_if(!m_retry_abort_bound_check && m_bound_retry_aborts,
              "A retry-abort bound requires retry-abort bound checking");
+    fatal_if(m_enforce_retry_abort_bound && !m_retry_abort_bound_check,
+             "Retry-abort bound enforcement requires bound checking");
+    fatal_if(m_enforce_retry_abort_bound &&
+                 !m_ruby_system->tccFairCommitArbiter(),
+             "Retry-abort bound enforcement requires the strict fair FIFO "
+             "arbiter");
     if (m_retry_abort_bound_check)
         m_tcc_configured_retry_abort_bound = m_bound_retry_aborts;
     fatal_if(m_token_hold_bound_check &&
@@ -991,10 +1016,33 @@ TCCSequencer::acquireForOverflow()
     return true;
 }
 
+bool
+TCCSequencer::acquireForRetryBoundRecovery()
+{
+    fatal_if(!m_retry_bound_recovery_active,
+             "TCC context %u requested recovery serialization outside a "
+             "recovery attempt", m_version);
+    if (m_retry_bound_recovery_token_acquired)
+        return m_commit_token_acquired;
+    if (m_ordered &&
+        !m_ruby_system->tccOrderedCanCommit(m_sequence, m_phase)) {
+        ++m_tcc_order_waits;
+        return false;
+    }
+    if (!tryAcquireCommitToken())
+        return false;
+    m_retry_bound_recovery_token_acquired = true;
+    ++m_tcc_retry_bound_recovery_acquisitions;
+    return true;
+}
+
 void
 TCCSequencer::tccRetryOverflowRequest()
 {
-    if (m_overflow_waiting)
+    // RubySystem invokes this callback whenever commit-token state changes.
+    // It historically woke capacity-overflow requests; bounded-retry recovery
+    // uses the same Ruby retry path while keeping distinct accounting/state.
+    if (m_overflow_waiting || m_retry_bound_recovery_waiting)
         trySendRetries();
 }
 
@@ -1176,6 +1224,20 @@ TCCSequencer::makeRequest(PacketPtr pkt)
              pkt->isLLSC(), pkt->isAtomicOp(), pkt->req->isLockedRMW(),
              pkt->req->isSwap());
 
+    // Once the logical transaction reaches its retry limit, acquire the
+    // global commit token before the first data access.  The token is retained
+    // through execution and commit, so no other transactional commit can
+    // invalidate this recovery attempt's read set.
+    if (m_retry_bound_recovery_active &&
+        !m_retry_bound_recovery_token_acquired) {
+        if (!acquireForRetryBoundRecovery()) {
+            m_retry_bound_recovery_waiting = true;
+            ++m_tcc_retry_bound_recovery_acquire_stalls;
+            return RequestStatus_BufferFull;
+        }
+        m_retry_bound_recovery_waiting = false;
+    }
+
     const bool read_overflow = pkt->isRead() && readWouldOverflow(pkt->getAddr());
     const bool write_byte_overflow =
         pkt->isWrite() && writeBytesWouldOverflow(pkt);
@@ -1310,6 +1372,12 @@ TCCSequencer::tmBegin()
     m_commit_service_wait_active = false;
     m_commit_token_acquired = false;
     m_overflow_serialized = false;
+    m_retry_bound_recovery_active = m_enforce_retry_abort_bound &&
+        m_logical_retry_aborts >= m_bound_retry_aborts;
+    m_retry_bound_recovery_token_acquired = false;
+    m_retry_bound_recovery_waiting = false;
+    if (m_retry_bound_recovery_active)
+        ++m_tcc_retry_bound_recovery_activations;
     m_overflow_waiting = false;
     m_read_overflowed = false;
     m_write_overflowed = false;
@@ -1435,7 +1503,9 @@ TCCSequencer::finishCommitWait(bool committed)
             if (m_fifo_admission_valid)
                 ++m_tcc_fifo_e2e_bound_abort_exclusions;
         } else {
-            if (m_overflow_serialized) {
+            if (m_retry_bound_recovery_token_acquired) {
+                ++m_tcc_fifo_e2e_bound_retry_recovery_exclusions;
+            } else if (m_overflow_serialized) {
                 ++m_tcc_fifo_e2e_bound_overflow_exclusions;
             } else if (m_ordered) {
                 ++m_tcc_fifo_e2e_bound_ordered_exclusions;
@@ -1496,7 +1566,9 @@ TCCSequencer::finishCommitServiceWait(bool committed)
             m_bound_release_to_grant_cycles;
         const uint64_t bound = fifoWclBoundCycles();
         m_tcc_configured_fifo_wcl_bound_cycles = bound;
-        if (m_overflow_serialized) {
+        if (m_retry_bound_recovery_token_acquired) {
+            ++m_tcc_fifo_wcl_bound_retry_recovery_exclusions;
+        } else if (m_overflow_serialized) {
             ++m_tcc_fifo_wcl_bound_overflow_exclusions;
         } else if (m_ordered) {
             ++m_tcc_fifo_wcl_bound_ordered_exclusions;
@@ -1746,7 +1818,9 @@ TCCSequencer::finishTokenHold(bool committed)
     ++m_tcc_token_hold_transactions;
     m_tcc_token_hold_cycle_distribution.sample(cycles);
     if (m_token_hold_bound_check && committed) {
-        if (m_overflow_serialized) {
+        if (m_retry_bound_recovery_token_acquired) {
+            ++m_tcc_token_hold_bound_retry_recovery_exclusions;
+        } else if (m_overflow_serialized) {
             ++m_tcc_token_hold_bound_overflow_exclusions;
         } else {
             const TokenHoldBudget budget = tokenHoldBudget();
@@ -2253,6 +2327,21 @@ TCCSequencer::validateTransactionState(const char *where) const
                   m_logical_retry_aborts <= m_bound_retry_aborts),
              "TCC invariant failure at %s: context %u retained an invalid "
              "retry-bound violation", where, m_version);
+    fatal_if(m_retry_bound_recovery_active &&
+                 (!m_enforce_retry_abort_bound || !m_tm_active ||
+                  m_logical_retry_aborts < m_bound_retry_aborts),
+             "TCC invariant failure at %s: context %u retained an invalid "
+             "retry-bound recovery attempt", where, m_version);
+    fatal_if(m_retry_bound_recovery_token_acquired &&
+                 (!m_retry_bound_recovery_active ||
+                  !m_commit_token_acquired),
+             "TCC invariant failure at %s: context %u retained recovery "
+             "ownership without the commit token", where, m_version);
+    fatal_if(m_retry_bound_recovery_waiting &&
+                 (!m_retry_bound_recovery_active ||
+                  m_retry_bound_recovery_token_acquired),
+             "TCC invariant failure at %s: context %u retained invalid "
+             "recovery-wait state", where, m_version);
     fatal_if(m_commit_token_acquired != owns_global,
              "TCC invariant failure at %s: local/global commit ownership "
              "disagree for context %u", where, m_version);
@@ -2313,12 +2402,15 @@ TCCSequencer::validateTransactionState(const char *where) const
                  "TCC invariant failure at %s: terminal transaction remains "
                  "active on context %u", where, m_version);
         fatal_if(m_commit_token_acquired &&
-                 !m_commit_waiting && !m_overflow_serialized,
+                 !m_commit_waiting && !m_overflow_serialized &&
+                 !m_retry_bound_recovery_token_acquired,
                  "TCC invariant failure at %s: context %u owns commit token "
                  "outside commit wait or overflow serialization",
                  where, m_version);
         fatal_if(m_commit_token_acquired && m_commit_waiting &&
-                     !m_overflow_serialized && !m_commit_data_prepared,
+                     !m_overflow_serialized &&
+                     !m_retry_bound_recovery_token_acquired &&
+                     !m_commit_data_prepared,
                  "TCC invariant failure at %s: non-overflow context %u owns "
                  "the token before commit data is prepared", where,
                  m_version);
@@ -2428,6 +2520,9 @@ TCCSequencer::validateTransactionState(const char *where) const
     fatal_if(m_commit_waiting || m_commit_service_wait_active ||
              m_commit_token_acquired || m_doomed ||
              m_doomed_by_conflict || m_overflow_serialized ||
+             m_retry_bound_recovery_active ||
+             m_retry_bound_recovery_token_acquired ||
+             m_retry_bound_recovery_waiting ||
              m_overflow_waiting || m_commit_packet_ready ||
              m_commit_packet_bytes ||
              m_commit_data_prepared || m_prepared_commit_sequence ||
@@ -2512,6 +2607,9 @@ TCCSequencer::clearTransaction(bool committed)
     m_fifo_handoff_from_token_release = false;
     m_fifo_head_transfer_seen = false;
     m_overflow_serialized = false;
+    m_retry_bound_recovery_active = false;
+    m_retry_bound_recovery_token_acquired = false;
+    m_retry_bound_recovery_waiting = false;
     m_overflow_waiting = false;
     m_read_overflowed = false;
     m_write_overflowed = false;
@@ -2610,6 +2708,11 @@ TCCSequencer::tmAbort(
         m_tcc_max_aborted_transaction_cycles = aborted_cycles;
     m_tcc_aborted_transaction_cycle_distribution.sample(aborted_cycles);
     ++m_tm_aborts;
+    if (m_retry_bound_recovery_active) {
+        ++m_tcc_retry_bound_recovery_aborts;
+        if (m_retry_bound_recovery_token_acquired)
+            ++m_tcc_retry_bound_recovery_post_acquire_aborts;
+    }
     if (conflict || deadline)
         recordRestartableAbort(conflict, deadline);
     if (conflict || restart || deadline) {
@@ -3187,7 +3290,8 @@ TCCSequencer::prepareCommitData()
         ++m_tcc_commit_data_reprepares;
         if (!recordCommitPrepareFailure("stale_snapshot"))
             return false;
-        if (m_commit_token_acquired && !m_overflow_serialized) {
+        if (m_commit_token_acquired && !m_overflow_serialized &&
+            !m_retry_bound_recovery_token_acquired) {
             // A non-transactional writer can invalidate a partial-line
             // baseline while this transaction owns the token but is still
             // waiting to send commit data.  No data has escaped yet, so this
@@ -3906,6 +4010,8 @@ TCCSequencer::tmCommit()
             m_version, static_cast<unsigned long long>(m_transaction_serial));
     m_tm_read_lines += m_read_versions.size();
     recordCommitProgress();
+    if (m_retry_bound_recovery_active)
+        ++m_tcc_retry_bound_recovery_commits;
     finishRetryEpisode(true);
     recordTerminalEvent();
     ++m_tm_commits;

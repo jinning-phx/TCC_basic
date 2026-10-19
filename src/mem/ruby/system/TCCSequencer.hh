@@ -128,6 +128,7 @@ class TCCSequencer : public Sequencer
     bool writeBytesWouldOverflow(PacketPtr pkt) const;
     bool writeLinesWouldOverflow(PacketPtr pkt) const;
     bool acquireForOverflow();
+    bool acquireForRetryBoundRecovery();
     bool tryAcquireCommitToken();
     void armFifoIdleHeadDeadline();
     void disarmFifoIdleHeadDeadline();
@@ -225,6 +226,7 @@ class TCCSequencer : public Sequencer
     const unsigned m_retry_priority_progress_margin_instructions;
     const bool m_retry_abort_bound_check;
     const unsigned m_bound_retry_aborts;
+    const bool m_enforce_retry_abort_bound;
     const bool m_token_hold_bound_check;
     const unsigned m_bound_collect_cycles_per_line;
     const unsigned m_bound_install_cycles_per_line;
@@ -268,6 +270,9 @@ class TCCSequencer : public Sequencer
     bool m_fifo_handoff_from_token_release = false;
     bool m_fifo_head_transfer_seen = false;
     bool m_overflow_serialized = false;
+    bool m_retry_bound_recovery_active = false;
+    bool m_retry_bound_recovery_token_acquired = false;
+    bool m_retry_bound_recovery_waiting = false;
     bool m_overflow_waiting = false;
     bool m_read_overflowed = false;
     bool m_write_overflowed = false;
@@ -489,6 +494,15 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_max_retry_aborts_in_episode;
     statistics::Scalar m_tcc_commits_after_retry;
     statistics::Scalar m_tcc_retry_episodes_censored;
+    statistics::Scalar m_tcc_retry_bound_recovery_activations;
+    statistics::Scalar m_tcc_retry_bound_recovery_acquisitions;
+    statistics::Scalar m_tcc_retry_bound_recovery_acquire_stalls;
+    statistics::Scalar m_tcc_retry_bound_recovery_commits;
+    statistics::Scalar m_tcc_retry_bound_recovery_aborts;
+    statistics::Scalar m_tcc_retry_bound_recovery_post_acquire_aborts;
+    statistics::Scalar m_tcc_fifo_e2e_bound_retry_recovery_exclusions;
+    statistics::Scalar m_tcc_fifo_wcl_bound_retry_recovery_exclusions;
+    statistics::Scalar m_tcc_token_hold_bound_retry_recovery_exclusions;
     statistics::Scalar m_tcc_execution_cycles;
     statistics::Scalar m_tcc_max_execution_cycles;
     statistics::Scalar m_tcc_execution_attempts;

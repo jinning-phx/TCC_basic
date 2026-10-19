@@ -210,6 +210,10 @@ class TCCSequencer(RubySequencer):
         0,
         "maximum restartable aborts allowed in one logical transaction",
     )
+    tcc_enforce_retry_abort_bound = Param.Bool(
+        False,
+        "serialize a retry before its first data access at the abort bound",
+    )
     tcc_token_hold_bound_check = Param.Bool(
         False,
         "check successful non-overflow token holds against a configured "

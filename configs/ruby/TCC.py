@@ -117,6 +117,13 @@ def define_options(parser):
         ),
     )
     parser.add_argument(
+        "--tcc-enforce-retry-abort-bound", action="store_true",
+        help=(
+            "after the configured abort count, acquire the global commit "
+            "token before the retry performs its first data access"
+        ),
+    )
+    parser.add_argument(
         "--tcc-token-hold-bound-check", action="store_true",
         help=(
             "check each successful non-overflow token hold against a static "
@@ -324,6 +331,9 @@ def create_system(
             ),
             tcc_bound_retry_aborts=(
                 options.tcc_bound_retry_aborts
+            ),
+            tcc_enforce_retry_abort_bound=(
+                options.tcc_enforce_retry_abort_bound
             ),
             tcc_token_hold_bound_check=(
                 options.tcc_token_hold_bound_check

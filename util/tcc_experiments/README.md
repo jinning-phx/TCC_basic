@@ -144,5 +144,29 @@ allowed number of restartable aborts with
 `--tcc-bound-retry-aborts=<R>`.  The checker reports a violation without
 changing architectural execution, so the negative control must both finish
 with correct output and record exactly one violation.  This proves that the
-oracle is live; it does not yet prove that the implementation enforces a
-finite retry bound.
+oracle is live independently of the enforcement mechanism.
+
+## Enforced retry-abort bound
+
+`run_tcc_retry_abort_bound_enforcement.sh` verifies the optional progress
+policy that acts on the logical retry counter.  After `R` restartable aborts,
+the next attempt must acquire the strict-FIFO global commit token before its
+first transactional data access and retain it through commit:
+
+```sh
+RESULT_ROOT=/path/to/results \
+    ./run_tcc_retry_abort_bound_enforcement.sh
+```
+
+The matrix covers a conflict-triggered recovery (`R=1`), a FIFO-deadline
+recovery (`R=1`), and immediate serialization (`R=0`).  Enable the policy with
+`--tcc-enforce-retry-abort-bound`; it also requires
+`--tcc-retry-abort-bound-check` and strict FIFO arbitration.  Recovery-token
+waiting has a separate state from capacity-overflow serialization and is
+woken by Ruby token-state notifications through the normal CPU request retry
+path.
+
+The guarantee excludes nontransactional/DMA writers, explicit aborts, and
+other agents that can modify a recovery transaction's read set without using
+the TCC commit token.  It bounds modeled conflict/deadline retry aborts under
+the documented assumptions; it is not by itself a wall-clock WCRT proof.

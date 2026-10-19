@@ -10,10 +10,9 @@ aborts contribute to the same retry count.  A configurable checker compares
 every restartable abort against a bound `R` and records the first violation in
 each episode.
 
-This is an observation and verification layer.  It does **not** yet enforce
-finite completion: a violation is reported, then the architecturally correct
-restart continues.  The next implementation step is to connect the threshold
-to an exclusive recovery or terminal-failure policy.
+This report describes the independently testable observation and verification
+layer.  Enforcement was added afterwards and is documented in
+`TCC_RETRY_ABORT_BOUND_ENFORCEMENT_REPORT_20261019.md`.
 
 ## 2. Logical episode definition
 
