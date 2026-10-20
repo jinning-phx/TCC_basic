@@ -230,6 +230,16 @@ class TCCSequencer(RubySequencer):
     tcc_bound_recovery_commit_cycles = Param.Unsigned(
         0, "first-TCOMMIT-to-terminal recovery bound"
     )
+    tcc_logical_response_bound_check = Param.Bool(
+        False,
+        "check complete logical-transaction response time across retries",
+    )
+    tcc_bound_logical_attempt_cycles = Param.Unsigned(
+        0, "TSTART-to-terminal bound for an ordinary transaction attempt"
+    )
+    tcc_bound_logical_retry_gap_cycles = Param.Unsigned(
+        0, "restartable-abort-to-next-TSTART bound"
+    )
     tcc_token_hold_bound_check = Param.Bool(
         False,
         "check successful non-overflow token holds against a configured "

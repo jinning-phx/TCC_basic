@@ -86,6 +86,12 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_bound_recovery_execution_cycles(
           p.tcc_bound_recovery_execution_cycles),
       m_bound_recovery_commit_cycles(p.tcc_bound_recovery_commit_cycles),
+      m_logical_response_bound_check(
+          p.tcc_logical_response_bound_check),
+      m_bound_logical_attempt_cycles(
+          p.tcc_bound_logical_attempt_cycles),
+      m_bound_logical_retry_gap_cycles(
+          p.tcc_bound_logical_retry_gap_cycles),
       m_token_hold_bound_check(p.tcc_token_hold_bound_check),
       m_bound_collect_cycles_per_line(
           p.tcc_bound_collect_cycles_per_line),
@@ -432,6 +438,52 @@ TCCSequencer::TCCSequencer(const Params &p)
                "complete recoveries checked against the summed bound"),
       ADD_STAT(m_tcc_retry_recovery_total_bound_violations,
                "complete recoveries exceeding the summed bound"),
+      ADD_STAT(m_tcc_configured_logical_attempt_bound_cycles,
+               "configured bound for each ordinary transaction attempt"),
+      ADD_STAT(m_tcc_configured_logical_retry_gap_bound_cycles,
+               "configured abort-to-restart gap bound"),
+      ADD_STAT(m_tcc_configured_logical_response_bound_cycles,
+               "configured complete logical-transaction response bound"),
+      ADD_STAT(m_tcc_logical_response_samples,
+               "complete logical-transaction response-time samples"),
+      ADD_STAT(m_tcc_logical_response_recovery_samples,
+               "logical responses ending in serialized recovery"),
+      ADD_STAT(m_tcc_logical_response_ordinary_samples,
+               "logical responses committing before serialized recovery"),
+      ADD_STAT(m_tcc_logical_response_censored,
+               "logical timing episodes ended by explicit abort or restart"),
+      ADD_STAT(m_tcc_logical_response_retry_bound_exclusions,
+               "logical responses excluded after exceeding the retry bound"),
+      ADD_STAT(m_tcc_logical_response_recovery_abort_exclusions,
+               "logical responses excluded after a serialized recovery abort"),
+      ADD_STAT(m_tcc_logical_response_cycles,
+               "cycles from first TSTART to final logical commit"),
+      ADD_STAT(m_tcc_max_logical_response_cycles,
+               "maximum first-TSTART-to-final-commit latency"),
+      ADD_STAT(m_tcc_logical_attempt_cycles,
+               "cycles in ordinary attempts checked by the logical bound"),
+      ADD_STAT(m_tcc_max_logical_attempt_cycles,
+               "maximum checked ordinary-attempt latency"),
+      ADD_STAT(m_tcc_logical_attempt_bound_checks,
+               "ordinary attempts checked against their configured bound"),
+      ADD_STAT(m_tcc_logical_attempt_bound_violations,
+               "ordinary attempts exceeding their configured bound"),
+      ADD_STAT(m_tcc_logical_retry_gap_cycles,
+               "cycles from restartable aborts to subsequent TSTARTs"),
+      ADD_STAT(m_tcc_max_logical_retry_gap_cycles,
+               "maximum checked abort-to-restart gap"),
+      ADD_STAT(m_tcc_logical_retry_gap_bound_checks,
+               "restart gaps checked against their configured bound"),
+      ADD_STAT(m_tcc_logical_retry_gap_bound_violations,
+               "restart gaps exceeding their configured bound"),
+      ADD_STAT(m_tcc_logical_response_accounting_checks,
+               "logical responses checked for exact interval accounting"),
+      ADD_STAT(m_tcc_logical_response_accounting_violations,
+               "logical responses whose interval sum differed from total"),
+      ADD_STAT(m_tcc_logical_response_bound_checks,
+               "eligible logical responses checked against the static bound"),
+      ADD_STAT(m_tcc_logical_response_bound_violations,
+               "eligible logical responses exceeding the static bound"),
       ADD_STAT(m_tcc_fifo_e2e_bound_retry_recovery_exclusions,
                "FIFO end-to-end checks excluded by retry recovery"),
       ADD_STAT(m_tcc_fifo_wcl_bound_retry_recovery_exclusions,
@@ -753,6 +805,15 @@ TCCSequencer::TCCSequencer(const Params &p)
                   m_bound_recovery_execution_cycles ||
                   m_bound_recovery_commit_cycles),
              "Retry-recovery timing bounds require timing checking");
+    fatal_if(m_logical_response_bound_check &&
+                 !m_retry_recovery_timing_check,
+             "Logical response bound checking requires retry-recovery "
+             "timing checking");
+    fatal_if(!m_logical_response_bound_check &&
+                 (m_bound_logical_attempt_cycles ||
+                  m_bound_logical_retry_gap_cycles),
+             "Logical attempt and retry-gap bounds require logical "
+             "response bound checking");
     if (m_retry_abort_bound_check)
         m_tcc_configured_retry_abort_bound = m_bound_retry_aborts;
     if (m_retry_recovery_timing_check) {
@@ -774,6 +835,24 @@ TCCSequencer::TCCSequencer(const Params &p)
         m_tcc_configured_recovery_total_bound_cycles = checkedBoundAdd(
             total, m_bound_recovery_commit_cycles,
             "recovery phase bound sum");
+    }
+    if (m_logical_response_bound_check) {
+        m_tcc_configured_logical_attempt_bound_cycles =
+            m_bound_logical_attempt_cycles;
+        m_tcc_configured_logical_retry_gap_bound_cycles =
+            m_bound_logical_retry_gap_cycles;
+        const uint64_t attempt_gap = checkedBoundAdd(
+            m_bound_logical_attempt_cycles,
+            m_bound_logical_retry_gap_cycles,
+            "logical ordinary-attempt + retry-gap bounds");
+        const uint64_t retries = checkedBoundMultiply(
+            m_bound_retry_aborts, attempt_gap,
+            "logical retry count * attempt/gap bounds");
+        m_tcc_configured_logical_response_bound_cycles = checkedBoundAdd(
+            retries,
+            static_cast<uint64_t>(
+                m_tcc_configured_recovery_total_bound_cycles.value()),
+            "logical retries + final recovery bound");
     }
     fatal_if(m_token_hold_bound_check &&
                  (!m_bound_collect_cycles_per_line ||
@@ -1566,6 +1645,7 @@ TCCSequencer::tmBegin()
             m_version, static_cast<unsigned long long>(m_transaction_serial));
     m_begin_tick = curTick();
     m_begin_instruction = currentInstructionCount();
+    startLogicalResponseAttempt();
     m_conflict_recorded_this_transaction = false;
     m_read_versions.clear();
     m_write_buffer.clear();
@@ -2517,6 +2597,229 @@ TCCSequencer::finishRetryEpisode(bool committed)
     m_retry_abort_bound_violation_recorded = false;
 }
 
+void
+TCCSequencer::startLogicalResponseAttempt()
+{
+    if (!m_logical_response_bound_check)
+        return;
+
+    const Tick now = curTick();
+    fatal_if(m_begin_tick != now,
+             "TCC context %u logical attempt did not start at TSTART",
+             m_version);
+    if (!m_logical_response_active) {
+        fatal_if(m_logical_retry_aborts || m_logical_response_gap_pending,
+                 "TCC context %u started a logical timing episode with "
+                 "stale retry state", m_version);
+        m_logical_response_active = true;
+        m_logical_response_start_tick = now;
+        return;
+    }
+
+    fatal_if(!m_logical_response_gap_pending ||
+                 now < m_logical_response_last_abort_tick,
+             "TCC context %u restarted a logical timing episode without "
+             "a valid abort-to-restart gap", m_version);
+    const Tick gap = now - m_logical_response_last_abort_tick;
+    m_logical_response_gap_ticks = checkedBoundAdd(
+        m_logical_response_gap_ticks, gap,
+        "logical accumulated retry-gap ticks");
+    ++m_logical_response_gap_count;
+    const uint64_t cycles = static_cast<uint64_t>(ticksToCycles(gap));
+    m_tcc_logical_retry_gap_cycles += cycles;
+    if (cycles > m_tcc_max_logical_retry_gap_cycles.value())
+        m_tcc_max_logical_retry_gap_cycles = cycles;
+    ++m_tcc_logical_retry_gap_bound_checks;
+    if (cycles > m_bound_logical_retry_gap_cycles) {
+        ++m_tcc_logical_retry_gap_bound_violations;
+        warn("TCC context %u logical transaction retry gap %llu cycles "
+             "exceeds configured bound %u cycles", m_version,
+             static_cast<unsigned long long>(cycles),
+             m_bound_logical_retry_gap_cycles);
+    }
+    m_logical_response_gap_pending = false;
+    m_logical_response_last_abort_tick = 0;
+}
+
+void
+TCCSequencer::recordLogicalResponseAbort(bool restartable)
+{
+    if (!m_logical_response_bound_check)
+        return;
+
+    fatal_if(!m_logical_response_active ||
+                 m_logical_response_gap_pending ||
+                 curTick() < m_begin_tick,
+             "TCC context %u aborted with invalid logical timing state",
+             m_version);
+    const Tick attempt = curTick() - m_begin_tick;
+    m_logical_response_attempt_ticks = checkedBoundAdd(
+        m_logical_response_attempt_ticks, attempt,
+        "logical accumulated attempt ticks");
+    ++m_logical_response_attempt_count;
+
+    if (m_retry_bound_recovery_active) {
+        m_logical_response_invalid_recovery_abort = true;
+    } else {
+        const uint64_t cycles =
+            static_cast<uint64_t>(ticksToCycles(attempt));
+        m_tcc_logical_attempt_cycles += cycles;
+        if (cycles > m_tcc_max_logical_attempt_cycles.value())
+            m_tcc_max_logical_attempt_cycles = cycles;
+        ++m_tcc_logical_attempt_bound_checks;
+        if (cycles > m_bound_logical_attempt_cycles) {
+            ++m_tcc_logical_attempt_bound_violations;
+            warn("TCC context %u logical transaction attempt %llu cycles "
+                 "exceeds configured bound %u cycles", m_version,
+                 static_cast<unsigned long long>(cycles),
+                 m_bound_logical_attempt_cycles);
+        }
+    }
+
+    if (restartable) {
+        m_logical_response_gap_pending = true;
+        m_logical_response_last_abort_tick = curTick();
+        return;
+    }
+
+    ++m_tcc_logical_response_censored;
+    resetLogicalResponseTiming();
+}
+
+void
+TCCSequencer::finishLogicalResponseCommit()
+{
+    if (!m_logical_response_bound_check)
+        return;
+
+    fatal_if(!m_logical_response_active ||
+                 m_logical_response_gap_pending ||
+                 curTick() < m_begin_tick,
+             "TCC context %u committed with invalid logical timing state",
+             m_version);
+    const bool recovery = m_retry_bound_recovery_active;
+    const Tick final_attempt = curTick() - m_begin_tick;
+    Tick recovery_ticks = 0;
+    if (recovery) {
+        fatal_if(!m_retry_bound_recovery_token_acquired ||
+                     !m_retry_bound_recovery_token_request_seen ||
+                     !m_retry_bound_recovery_commit_seen,
+                 "TCC context %u completed a logical recovery without all "
+                 "recovery markers", m_version);
+        recovery_ticks = final_attempt;
+    } else {
+        m_logical_response_attempt_ticks = checkedBoundAdd(
+            m_logical_response_attempt_ticks, final_attempt,
+            "logical final ordinary-attempt ticks");
+        ++m_logical_response_attempt_count;
+        const uint64_t cycles =
+            static_cast<uint64_t>(ticksToCycles(final_attempt));
+        m_tcc_logical_attempt_cycles += cycles;
+        if (cycles > m_tcc_max_logical_attempt_cycles.value())
+            m_tcc_max_logical_attempt_cycles = cycles;
+        ++m_tcc_logical_attempt_bound_checks;
+        if (cycles > m_bound_logical_attempt_cycles) {
+            ++m_tcc_logical_attempt_bound_violations;
+            warn("TCC context %u final ordinary attempt %llu cycles exceeds "
+                 "configured bound %u cycles", m_version,
+                 static_cast<unsigned long long>(cycles),
+                 m_bound_logical_attempt_cycles);
+        }
+    }
+
+    const Tick accounted_attempt_gap = checkedBoundAdd(
+        m_logical_response_attempt_ticks, m_logical_response_gap_ticks,
+        "logical attempt + retry-gap ticks");
+    const Tick accounted = checkedBoundAdd(
+        accounted_attempt_gap, recovery_ticks,
+        "logical attempts/gaps + recovery ticks");
+    const Tick total = curTick() - m_logical_response_start_tick;
+    ++m_tcc_logical_response_accounting_checks;
+    if (accounted != total) {
+        ++m_tcc_logical_response_accounting_violations;
+        fatal("TCC context %u logical response accounting mismatch: "
+              "attempts=%llu gaps=%llu recovery=%llu total=%llu",
+              m_version,
+              static_cast<unsigned long long>(
+                  m_logical_response_attempt_ticks),
+              static_cast<unsigned long long>(m_logical_response_gap_ticks),
+              static_cast<unsigned long long>(recovery_ticks),
+              static_cast<unsigned long long>(total));
+    }
+    fatal_if(m_logical_response_gap_count != m_logical_retry_aborts ||
+                 m_logical_response_attempt_count !=
+                     m_logical_retry_aborts + (recovery ? 0 : 1),
+             "TCC context %u logical response count mismatch: attempts=%llu "
+             "gaps=%llu aborts=%llu recovery=%d", m_version,
+             static_cast<unsigned long long>(
+                 m_logical_response_attempt_count),
+             static_cast<unsigned long long>(m_logical_response_gap_count),
+             static_cast<unsigned long long>(m_logical_retry_aborts),
+             recovery);
+
+    if (m_logical_response_invalid_recovery_abort) {
+        ++m_tcc_logical_response_recovery_abort_exclusions;
+        resetLogicalResponseTiming();
+        return;
+    }
+    if (m_logical_retry_aborts > m_bound_retry_aborts) {
+        ++m_tcc_logical_response_retry_bound_exclusions;
+        resetLogicalResponseTiming();
+        return;
+    }
+    fatal_if((recovery &&
+                  m_logical_retry_aborts != m_bound_retry_aborts) ||
+                 (!recovery &&
+                  m_logical_retry_aborts >= m_bound_retry_aborts),
+             "TCC context %u logical response ended on the wrong attempt "
+             "class for abort count %llu and bound %u", m_version,
+             static_cast<unsigned long long>(m_logical_retry_aborts),
+             m_bound_retry_aborts);
+
+    const uint64_t cycles = static_cast<uint64_t>(ticksToCycles(total));
+    m_tcc_logical_response_cycles += cycles;
+    if (cycles > m_tcc_max_logical_response_cycles.value())
+        m_tcc_max_logical_response_cycles = cycles;
+    ++m_tcc_logical_response_samples;
+    if (recovery)
+        ++m_tcc_logical_response_recovery_samples;
+    else
+        ++m_tcc_logical_response_ordinary_samples;
+    ++m_tcc_logical_response_bound_checks;
+    const uint64_t bound = static_cast<uint64_t>(
+        m_tcc_configured_logical_response_bound_cycles.value());
+    if (cycles > bound) {
+        ++m_tcc_logical_response_bound_violations;
+        warn("TCC context %u logical response %llu cycles exceeds "
+             "configured composed bound %llu cycles", m_version,
+             static_cast<unsigned long long>(cycles),
+             static_cast<unsigned long long>(bound));
+    }
+    DPRINTF(RubySequencer,
+            "TCC_LOGICAL_RESPONSE core=%u attempts=%llu gaps=%llu "
+            "recovery=%d cycles=%llu bound=%llu\n", m_version,
+            static_cast<unsigned long long>(
+                m_logical_response_attempt_count),
+            static_cast<unsigned long long>(m_logical_response_gap_count),
+            recovery, static_cast<unsigned long long>(cycles),
+            static_cast<unsigned long long>(bound));
+    resetLogicalResponseTiming();
+}
+
+void
+TCCSequencer::resetLogicalResponseTiming()
+{
+    m_logical_response_active = false;
+    m_logical_response_gap_pending = false;
+    m_logical_response_invalid_recovery_abort = false;
+    m_logical_response_start_tick = 0;
+    m_logical_response_last_abort_tick = 0;
+    m_logical_response_attempt_ticks = 0;
+    m_logical_response_gap_ticks = 0;
+    m_logical_response_attempt_count = 0;
+    m_logical_response_gap_count = 0;
+}
+
 bool
 TCCSequencer::tccCommitReadyReadConflict(
     const std::set<Addr> &write_lines) const
@@ -2576,6 +2879,42 @@ TCCSequencer::validateTransactionState(const char *where) const
                   m_logical_retry_aborts <= m_bound_retry_aborts),
              "TCC invariant failure at %s: context %u retained an invalid "
              "retry-bound violation", where, m_version);
+    fatal_if(!m_logical_response_bound_check &&
+                 (m_logical_response_active ||
+                  m_logical_response_gap_pending ||
+                  m_logical_response_invalid_recovery_abort ||
+                  m_logical_response_start_tick ||
+                  m_logical_response_last_abort_tick ||
+                  m_logical_response_attempt_ticks ||
+                  m_logical_response_gap_ticks ||
+                  m_logical_response_attempt_count ||
+                  m_logical_response_gap_count),
+             "TCC invariant failure at %s: context %u retained logical "
+             "timing state while checking is disabled", where, m_version);
+    fatal_if(m_logical_response_active &&
+                 (m_logical_response_start_tick > curTick() ||
+                  m_logical_response_attempt_count !=
+                      m_logical_retry_aborts ||
+                  (m_logical_response_gap_pending &&
+                   (m_tm_active ||
+                    m_logical_response_gap_count + 1 !=
+                        m_logical_retry_aborts)) ||
+                  (!m_logical_response_gap_pending &&
+                   m_logical_response_gap_count !=
+                       m_logical_retry_aborts)),
+             "TCC invariant failure at %s: context %u retained invalid "
+             "logical response accounting state", where, m_version);
+    fatal_if(!m_logical_response_active &&
+                 (m_logical_response_gap_pending ||
+                  m_logical_response_invalid_recovery_abort ||
+                  m_logical_response_start_tick ||
+                  m_logical_response_last_abort_tick ||
+                  m_logical_response_attempt_ticks ||
+                  m_logical_response_gap_ticks ||
+                  m_logical_response_attempt_count ||
+                  m_logical_response_gap_count),
+             "TCC invariant failure at %s: context %u retained fields for "
+             "an inactive logical timing episode", where, m_version);
     fatal_if(m_retry_bound_recovery_active &&
                  (!m_enforce_retry_abort_bound || !m_tm_active ||
                   m_logical_retry_aborts < m_bound_retry_aborts),
@@ -2996,6 +3335,7 @@ TCCSequencer::tmAbort(
         if (m_retry_bound_recovery_token_acquired)
             ++m_tcc_retry_bound_recovery_post_acquire_aborts;
     }
+    recordLogicalResponseAbort(conflict || deadline);
     if (conflict || deadline)
         recordRestartableAbort(conflict, deadline);
     if (conflict || restart || deadline) {
@@ -4303,6 +4643,7 @@ TCCSequencer::tmCommit()
     recordCommitProgress();
     if (m_retry_bound_recovery_active)
         ++m_tcc_retry_bound_recovery_commits;
+    finishLogicalResponseCommit();
     finishRetryEpisode(true);
     recordTerminalEvent();
     ++m_tm_commits;

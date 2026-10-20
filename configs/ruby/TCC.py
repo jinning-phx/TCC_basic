@@ -147,6 +147,21 @@ def define_options(parser):
         help="first-TCOMMIT-to-terminal bound for a recovery attempt",
     )
     parser.add_argument(
+        "--tcc-logical-response-bound-check", action="store_true",
+        help=(
+            "check first-TSTART-to-final-commit latency across bounded "
+            "retries and the serialized recovery attempt"
+        ),
+    )
+    parser.add_argument(
+        "--tcc-bound-logical-attempt-cycles", type=int, default=0,
+        help="TSTART-to-terminal bound for each ordinary transaction attempt",
+    )
+    parser.add_argument(
+        "--tcc-bound-logical-retry-gap-cycles", type=int, default=0,
+        help="restartable-abort-to-next-TSTART bound in a logical transaction",
+    )
+    parser.add_argument(
         "--tcc-token-hold-bound-check", action="store_true",
         help=(
             "check each successful non-overflow token hold against a static "
@@ -372,6 +387,15 @@ def create_system(
             ),
             tcc_bound_recovery_commit_cycles=(
                 options.tcc_bound_recovery_commit_cycles
+            ),
+            tcc_logical_response_bound_check=(
+                options.tcc_logical_response_bound_check
+            ),
+            tcc_bound_logical_attempt_cycles=(
+                options.tcc_bound_logical_attempt_cycles
+            ),
+            tcc_bound_logical_retry_gap_cycles=(
+                options.tcc_bound_logical_retry_gap_cycles
             ),
             tcc_token_hold_bound_check=(
                 options.tcc_token_hold_bound_check

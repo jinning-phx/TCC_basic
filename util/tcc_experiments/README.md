@@ -209,3 +209,42 @@ four bounds with `--tcc-bound-recovery-pretoken-cycles`,
 a bound records a violation but does not terminate or reschedule the
 transaction.  A finite WCRT claim therefore still requires justified finite
 bounds for all four phases and the documented closed-world token assumptions.
+
+## Complete logical-transaction response bound
+
+`run_tcc_logical_response_bound.sh` extends the serialized-recovery checker
+across the complete logical transaction, including failed attempts and the
+time between an abort and the next TSTART.  With at most `R` restartable
+aborts, the composed bound is:
+
+```text
+F = P_pre-token + W_token + E_protected + C_commit
+L_logical <= R * (A_attempt + G_restart) + F
+```
+
+`A_attempt` bounds one ordinary TSTART-to-terminal attempt and `G_restart`
+bounds one restartable-abort-to-next-TSTART gap.  A transaction committing
+before it reaches `R` aborts is also covered conservatively; a transaction
+that reaches `R` uses the enforced serialized recovery measured by `F`.
+
+Run the ordinary-success, conflict/recovery, immediate-recovery, and three
+negative-control cases with:
+
+```sh
+RESULT_ROOT=/path/to/results \
+    ./run_tcc_logical_response_bound.sh
+```
+
+Enable the outer checker with `--tcc-logical-response-bound-check`, set
+`A_attempt` using `--tcc-bound-logical-attempt-cycles`, and set `G_restart`
+using `--tcc-bound-logical-retry-gap-cycles`.  It requires retry-recovery
+timing checking, which in turn requires retry-bound enforcement and the strict
+FIFO arbiter.  Every committed sample is checked in ticks for the exact
+identity `attempts + restart gaps + final recovery = first TSTART to final
+commit`.  Explicit abort/restart episodes, recovery aborts, and episodes that
+exceed `R` are reported separately rather than admitted to the bound.
+
+The checker is an oracle, not a deadline actuator.  Passing a finite run only
+shows that the configured conditional bounds held on that run; static or
+enforced finite values for `A_attempt`, `G_restart`, and all four recovery
+phases are still required for a universal WCRT claim.
