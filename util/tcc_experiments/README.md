@@ -170,3 +170,42 @@ The guarantee excludes nontransactional/DMA writers, explicit aborts, and
 other agents that can modify a recovery transaction's read set without using
 the TCC commit token.  It bounds modeled conflict/deadline retry aborts under
 the documented assumptions; it is not by itself a wall-clock WCRT proof.
+
+## Retry-recovery phase timing
+
+`run_tcc_retry_recovery_timing.sh` measures and checks the attempt that is
+serialized after the logical retry-abort limit is reached.  The complete
+TSTART-to-terminal latency is decomposed into four non-overlapping phases:
+
+```text
+L_recovery = P_pre-token + W_token + E_protected + C_commit
+```
+
+- `P_pre-token`: TSTART to the first transactional data access that requests
+  the early token;
+- `W_token`: first early-token request to grant;
+- `E_protected`: grant to the first TCOMMIT request while the token is held;
+- `C_commit`: first TCOMMIT request to terminal commit completion.
+
+Run the positive, negative-control, and immediate-serialization cases with:
+
+```sh
+RESULT_ROOT=/path/to/results \
+    ./run_tcc_retry_recovery_timing.sh
+```
+
+The checker first verifies the exact identity in gem5 ticks for every complete
+sample.  It then compares each phase with the four independently configured
+cycle bounds and compares the total with their checked sum.  The intentional
+negative control sets only the protected-execution bound to zero; execution
+must still finish correctly while exactly that checker fires.  This separates
+checker liveness from program correctness.
+
+Enable the checker with `--tcc-retry-recovery-timing-check` and configure the
+four bounds with `--tcc-bound-recovery-pretoken-cycles`,
+`--tcc-bound-recovery-token-wait-cycles`,
+`--tcc-bound-recovery-execution-cycles`, and
+`--tcc-bound-recovery-commit-cycles`.  The feature is observational: exceeding
+a bound records a violation but does not terminate or reschedule the
+transaction.  A finite WCRT claim therefore still requires justified finite
+bounds for all four phases and the documented closed-world token assumptions.

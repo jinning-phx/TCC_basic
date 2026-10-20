@@ -78,6 +78,14 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_retry_abort_bound_check(p.tcc_retry_abort_bound_check),
       m_bound_retry_aborts(p.tcc_bound_retry_aborts),
       m_enforce_retry_abort_bound(p.tcc_enforce_retry_abort_bound),
+      m_retry_recovery_timing_check(p.tcc_retry_recovery_timing_check),
+      m_bound_recovery_pretoken_cycles(
+          p.tcc_bound_recovery_pretoken_cycles),
+      m_bound_recovery_token_wait_cycles(
+          p.tcc_bound_recovery_token_wait_cycles),
+      m_bound_recovery_execution_cycles(
+          p.tcc_bound_recovery_execution_cycles),
+      m_bound_recovery_commit_cycles(p.tcc_bound_recovery_commit_cycles),
       m_token_hold_bound_check(p.tcc_token_hold_bound_check),
       m_bound_collect_cycles_per_line(
           p.tcc_bound_collect_cycles_per_line),
@@ -368,6 +376,62 @@ TCCSequencer::TCCSequencer(const Params &p)
                "serialized recovery attempts that aborted"),
       ADD_STAT(m_tcc_retry_bound_recovery_post_acquire_aborts,
                "serialized recovery aborts after early token acquisition"),
+      ADD_STAT(m_tcc_retry_recovery_pretoken_cycles,
+               "recovery cycles from TSTART to first early-token request"),
+      ADD_STAT(m_tcc_max_retry_recovery_pretoken_cycles,
+               "maximum recovery TSTART-to-token-request cycles"),
+      ADD_STAT(m_tcc_retry_recovery_token_wait_cycles,
+               "recovery cycles waiting for the early commit token"),
+      ADD_STAT(m_tcc_max_retry_recovery_token_wait_cycles,
+               "maximum recovery early-token arbitration wait"),
+      ADD_STAT(m_tcc_retry_recovery_execution_cycles,
+               "recovery cycles from early-token grant to first TCOMMIT"),
+      ADD_STAT(m_tcc_max_retry_recovery_execution_cycles,
+               "maximum recovery execution while holding the token"),
+      ADD_STAT(m_tcc_retry_recovery_commit_cycles,
+               "recovery cycles from first TCOMMIT to terminal completion"),
+      ADD_STAT(m_tcc_max_retry_recovery_commit_cycles,
+               "maximum recovery commit-service phase"),
+      ADD_STAT(m_tcc_retry_recovery_total_cycles,
+               "recovery cycles from TSTART to terminal completion"),
+      ADD_STAT(m_tcc_max_retry_recovery_total_cycles,
+               "maximum recovery TSTART-to-terminal latency"),
+      ADD_STAT(m_tcc_retry_recovery_timing_samples,
+               "committed early-token recoveries with a complete phase sample"),
+      ADD_STAT(m_tcc_retry_recovery_timing_abort_exclusions,
+               "recovery timing samples excluded because the attempt aborted"),
+      ADD_STAT(m_tcc_retry_recovery_no_early_token_exclusions,
+               "recovery timing samples excluded without early token ownership"),
+      ADD_STAT(m_tcc_retry_recovery_phase_accounting_checks,
+               "recovery samples checked for exact phase decomposition"),
+      ADD_STAT(m_tcc_retry_recovery_phase_accounting_violations,
+               "recovery samples whose phase sum differed from total time"),
+      ADD_STAT(m_tcc_configured_recovery_pretoken_bound_cycles,
+               "configured recovery TSTART-to-token-request bound"),
+      ADD_STAT(m_tcc_configured_recovery_token_wait_bound_cycles,
+               "configured recovery early-token wait bound"),
+      ADD_STAT(m_tcc_configured_recovery_execution_bound_cycles,
+               "configured recovery token-protected execution bound"),
+      ADD_STAT(m_tcc_configured_recovery_commit_bound_cycles,
+               "configured recovery commit-service bound"),
+      ADD_STAT(m_tcc_configured_recovery_total_bound_cycles,
+               "sum of the four configured recovery phase bounds"),
+      ADD_STAT(m_tcc_retry_recovery_phase_bound_checks,
+               "individual recovery phases checked against configured bounds"),
+      ADD_STAT(m_tcc_retry_recovery_phase_bound_violations,
+               "individual recovery phases exceeding configured bounds"),
+      ADD_STAT(m_tcc_retry_recovery_pretoken_bound_violations,
+               "recovery pre-token phases exceeding their bound"),
+      ADD_STAT(m_tcc_retry_recovery_token_wait_bound_violations,
+               "recovery token-wait phases exceeding their bound"),
+      ADD_STAT(m_tcc_retry_recovery_execution_bound_violations,
+               "recovery protected-execution phases exceeding their bound"),
+      ADD_STAT(m_tcc_retry_recovery_commit_bound_violations,
+               "recovery commit-service phases exceeding their bound"),
+      ADD_STAT(m_tcc_retry_recovery_total_bound_checks,
+               "complete recoveries checked against the summed bound"),
+      ADD_STAT(m_tcc_retry_recovery_total_bound_violations,
+               "complete recoveries exceeding the summed bound"),
       ADD_STAT(m_tcc_fifo_e2e_bound_retry_recovery_exclusions,
                "FIFO end-to-end checks excluded by retry recovery"),
       ADD_STAT(m_tcc_fifo_wcl_bound_retry_recovery_exclusions,
@@ -679,8 +743,38 @@ TCCSequencer::TCCSequencer(const Params &p)
                  !m_ruby_system->tccFairCommitArbiter(),
              "Retry-abort bound enforcement requires the strict fair FIFO "
              "arbiter");
+    fatal_if(m_retry_recovery_timing_check &&
+                 !m_enforce_retry_abort_bound,
+             "Retry-recovery timing checking requires retry-bound "
+             "enforcement");
+    fatal_if(!m_retry_recovery_timing_check &&
+                 (m_bound_recovery_pretoken_cycles ||
+                  m_bound_recovery_token_wait_cycles ||
+                  m_bound_recovery_execution_cycles ||
+                  m_bound_recovery_commit_cycles),
+             "Retry-recovery timing bounds require timing checking");
     if (m_retry_abort_bound_check)
         m_tcc_configured_retry_abort_bound = m_bound_retry_aborts;
+    if (m_retry_recovery_timing_check) {
+        m_tcc_configured_recovery_pretoken_bound_cycles =
+            m_bound_recovery_pretoken_cycles;
+        m_tcc_configured_recovery_token_wait_bound_cycles =
+            m_bound_recovery_token_wait_cycles;
+        m_tcc_configured_recovery_execution_bound_cycles =
+            m_bound_recovery_execution_cycles;
+        m_tcc_configured_recovery_commit_bound_cycles =
+            m_bound_recovery_commit_cycles;
+        uint64_t total = checkedBoundAdd(
+            m_bound_recovery_pretoken_cycles,
+            m_bound_recovery_token_wait_cycles,
+            "recovery pre-token + token-wait bounds");
+        total = checkedBoundAdd(
+            total, m_bound_recovery_execution_cycles,
+            "recovery pre-token/wait + execution bounds");
+        m_tcc_configured_recovery_total_bound_cycles = checkedBoundAdd(
+            total, m_bound_recovery_commit_cycles,
+            "recovery phase bound sum");
+    }
     fatal_if(m_token_hold_bound_check &&
                  (!m_bound_collect_cycles_per_line ||
                   !m_bound_install_cycles_per_line ||
@@ -1032,6 +1126,10 @@ TCCSequencer::acquireForRetryBoundRecovery()
     if (!tryAcquireCommitToken())
         return false;
     m_retry_bound_recovery_token_acquired = true;
+    fatal_if(!m_retry_bound_recovery_token_request_seen,
+             "TCC context %u acquired a recovery token without a request "
+             "marker", m_version);
+    m_retry_bound_recovery_token_acquire_tick = curTick();
     ++m_tcc_retry_bound_recovery_acquisitions;
     return true;
 }
@@ -1230,6 +1328,10 @@ TCCSequencer::makeRequest(PacketPtr pkt)
     // invalidate this recovery attempt's read set.
     if (m_retry_bound_recovery_active &&
         !m_retry_bound_recovery_token_acquired) {
+        if (!m_retry_bound_recovery_token_request_seen) {
+            m_retry_bound_recovery_token_request_seen = true;
+            m_retry_bound_recovery_token_request_tick = curTick();
+        }
         if (!acquireForRetryBoundRecovery()) {
             m_retry_bound_recovery_waiting = true;
             ++m_tcc_retry_bound_recovery_acquire_stalls;
@@ -1376,6 +1478,11 @@ TCCSequencer::tmBegin()
         m_logical_retry_aborts >= m_bound_retry_aborts;
     m_retry_bound_recovery_token_acquired = false;
     m_retry_bound_recovery_waiting = false;
+    m_retry_bound_recovery_token_request_seen = false;
+    m_retry_bound_recovery_commit_seen = false;
+    m_retry_bound_recovery_token_request_tick = 0;
+    m_retry_bound_recovery_token_acquire_tick = 0;
+    m_retry_bound_recovery_commit_tick = 0;
     if (m_retry_bound_recovery_active)
         ++m_tcc_retry_bound_recovery_activations;
     m_overflow_waiting = false;
@@ -1656,6 +1763,148 @@ TCCSequencer::finishExecutionPhase()
     ++m_tcc_execution_attempts;
     m_tcc_execution_cycle_distribution.sample(cycles);
     m_execution_phase_active = false;
+}
+
+void
+TCCSequencer::finishRetryBoundRecoveryTiming(bool committed)
+{
+    if (!m_retry_bound_recovery_active)
+        return;
+    if (!committed) {
+        ++m_tcc_retry_recovery_timing_abort_exclusions;
+        return;
+    }
+    if (!m_retry_bound_recovery_token_acquired) {
+        ++m_tcc_retry_recovery_no_early_token_exclusions;
+        return;
+    }
+
+    fatal_if(!m_retry_bound_recovery_token_request_seen ||
+                 !m_retry_bound_recovery_commit_seen,
+             "TCC context %u committed recovery transaction %llu without "
+             "complete timing markers", m_version,
+             static_cast<unsigned long long>(m_transaction_serial));
+    const Tick terminal_tick = curTick();
+    fatal_if(m_retry_bound_recovery_token_request_tick < m_begin_tick ||
+                 m_retry_bound_recovery_token_acquire_tick <
+                     m_retry_bound_recovery_token_request_tick ||
+                 m_retry_bound_recovery_commit_tick <
+                     m_retry_bound_recovery_token_acquire_tick ||
+                 terminal_tick < m_retry_bound_recovery_commit_tick,
+             "TCC context %u recovery transaction %llu has unordered timing "
+             "markers", m_version,
+             static_cast<unsigned long long>(m_transaction_serial));
+
+    const Tick pretoken_ticks =
+        m_retry_bound_recovery_token_request_tick - m_begin_tick;
+    const Tick token_wait_ticks =
+        m_retry_bound_recovery_token_acquire_tick -
+        m_retry_bound_recovery_token_request_tick;
+    const Tick execution_ticks =
+        m_retry_bound_recovery_commit_tick -
+        m_retry_bound_recovery_token_acquire_tick;
+    const Tick commit_ticks =
+        terminal_tick - m_retry_bound_recovery_commit_tick;
+    const Tick total_ticks = terminal_tick - m_begin_tick;
+
+    ++m_tcc_retry_recovery_phase_accounting_checks;
+    if (pretoken_ticks + token_wait_ticks + execution_ticks + commit_ticks !=
+        total_ticks) {
+        ++m_tcc_retry_recovery_phase_accounting_violations;
+        fatal("TCC context %u recovery transaction %llu phase accounting "
+              "does not equal TSTART-to-terminal time", m_version,
+              static_cast<unsigned long long>(m_transaction_serial));
+    }
+
+    const uint64_t pretoken =
+        static_cast<uint64_t>(ticksToCycles(pretoken_ticks));
+    const uint64_t token_wait =
+        static_cast<uint64_t>(ticksToCycles(token_wait_ticks));
+    const uint64_t execution =
+        static_cast<uint64_t>(ticksToCycles(execution_ticks));
+    const uint64_t commit =
+        static_cast<uint64_t>(ticksToCycles(commit_ticks));
+    const uint64_t total =
+        static_cast<uint64_t>(ticksToCycles(total_ticks));
+
+    m_tcc_retry_recovery_pretoken_cycles += pretoken;
+    m_tcc_retry_recovery_token_wait_cycles += token_wait;
+    m_tcc_retry_recovery_execution_cycles += execution;
+    m_tcc_retry_recovery_commit_cycles += commit;
+    m_tcc_retry_recovery_total_cycles += total;
+    if (pretoken > m_tcc_max_retry_recovery_pretoken_cycles.value())
+        m_tcc_max_retry_recovery_pretoken_cycles = pretoken;
+    if (token_wait > m_tcc_max_retry_recovery_token_wait_cycles.value())
+        m_tcc_max_retry_recovery_token_wait_cycles = token_wait;
+    if (execution > m_tcc_max_retry_recovery_execution_cycles.value())
+        m_tcc_max_retry_recovery_execution_cycles = execution;
+    if (commit > m_tcc_max_retry_recovery_commit_cycles.value())
+        m_tcc_max_retry_recovery_commit_cycles = commit;
+    if (total > m_tcc_max_retry_recovery_total_cycles.value())
+        m_tcc_max_retry_recovery_total_cycles = total;
+    ++m_tcc_retry_recovery_timing_samples;
+
+    if (m_retry_recovery_timing_check) {
+        auto check_phase = [this](
+            const char *name, uint64_t actual, uint64_t bound,
+            statistics::Scalar &violations) {
+            ++m_tcc_retry_recovery_phase_bound_checks;
+            if (actual > bound) {
+                ++m_tcc_retry_recovery_phase_bound_violations;
+                ++violations;
+                warn("TCC context %u recovery transaction %llu %s phase "
+                     "%llu cycles exceeds configured bound %llu cycles",
+                     m_version,
+                     static_cast<unsigned long long>(m_transaction_serial),
+                     name, static_cast<unsigned long long>(actual),
+                     static_cast<unsigned long long>(bound));
+            }
+        };
+        check_phase("pre-token", pretoken,
+                    m_bound_recovery_pretoken_cycles,
+                    m_tcc_retry_recovery_pretoken_bound_violations);
+        check_phase("token-wait", token_wait,
+                    m_bound_recovery_token_wait_cycles,
+                    m_tcc_retry_recovery_token_wait_bound_violations);
+        check_phase("protected-execution", execution,
+                    m_bound_recovery_execution_cycles,
+                    m_tcc_retry_recovery_execution_bound_violations);
+        check_phase("commit-service", commit,
+                    m_bound_recovery_commit_cycles,
+                    m_tcc_retry_recovery_commit_bound_violations);
+
+        uint64_t total_bound = checkedBoundAdd(
+            m_bound_recovery_pretoken_cycles,
+            m_bound_recovery_token_wait_cycles,
+            "recovery pre-token + token-wait bounds");
+        total_bound = checkedBoundAdd(
+            total_bound, m_bound_recovery_execution_cycles,
+            "recovery pre-token/wait + execution bounds");
+        total_bound = checkedBoundAdd(
+            total_bound, m_bound_recovery_commit_cycles,
+            "recovery phase bound sum");
+        ++m_tcc_retry_recovery_total_bound_checks;
+        if (total > total_bound) {
+            ++m_tcc_retry_recovery_total_bound_violations;
+            warn("TCC context %u recovery transaction %llu total latency "
+                 "%llu cycles exceeds configured phase-sum bound %llu "
+                 "cycles", m_version,
+                 static_cast<unsigned long long>(m_transaction_serial),
+                 static_cast<unsigned long long>(total),
+                 static_cast<unsigned long long>(total_bound));
+        }
+    }
+
+    DPRINTF(RubySequencer,
+            "TCC_RECOVERY_TIMING core=%u tx=%llu pretoken=%llu wait=%llu "
+            "execution=%llu commit=%llu total=%llu\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(pretoken),
+            static_cast<unsigned long long>(token_wait),
+            static_cast<unsigned long long>(execution),
+            static_cast<unsigned long long>(commit),
+            static_cast<unsigned long long>(total));
 }
 
 void
@@ -2339,9 +2588,32 @@ TCCSequencer::validateTransactionState(const char *where) const
              "ownership without the commit token", where, m_version);
     fatal_if(m_retry_bound_recovery_waiting &&
                  (!m_retry_bound_recovery_active ||
-                  m_retry_bound_recovery_token_acquired),
+                  m_retry_bound_recovery_token_acquired ||
+                  !m_retry_bound_recovery_token_request_seen),
              "TCC invariant failure at %s: context %u retained invalid "
              "recovery-wait state", where, m_version);
+    fatal_if(m_retry_bound_recovery_token_request_seen &&
+                 !m_retry_bound_recovery_active,
+             "TCC invariant failure at %s: context %u retained a recovery "
+             "request marker outside recovery", where, m_version);
+    fatal_if(!m_retry_bound_recovery_token_request_seen &&
+                 (m_retry_bound_recovery_token_request_tick ||
+                  m_retry_bound_recovery_token_acquire_tick ||
+                  m_retry_bound_recovery_commit_tick),
+             "TCC invariant failure at %s: context %u retained recovery "
+             "ticks without a request marker", where, m_version);
+    fatal_if(m_retry_bound_recovery_token_acquired &&
+                 (!m_retry_bound_recovery_token_request_seen ||
+                  m_retry_bound_recovery_token_acquire_tick <
+                      m_retry_bound_recovery_token_request_tick),
+             "TCC invariant failure at %s: context %u retained invalid "
+             "recovery acquisition timing", where, m_version);
+    fatal_if(m_retry_bound_recovery_commit_seen &&
+                 (!m_retry_bound_recovery_token_acquired ||
+                  m_retry_bound_recovery_commit_tick <
+                      m_retry_bound_recovery_token_acquire_tick),
+             "TCC invariant failure at %s: context %u retained invalid "
+             "recovery commit timing", where, m_version);
     fatal_if(m_commit_token_acquired != owns_global,
              "TCC invariant failure at %s: local/global commit ownership "
              "disagree for context %u", where, m_version);
@@ -2523,6 +2795,11 @@ TCCSequencer::validateTransactionState(const char *where) const
              m_retry_bound_recovery_active ||
              m_retry_bound_recovery_token_acquired ||
              m_retry_bound_recovery_waiting ||
+             m_retry_bound_recovery_token_request_seen ||
+             m_retry_bound_recovery_commit_seen ||
+             m_retry_bound_recovery_token_request_tick ||
+             m_retry_bound_recovery_token_acquire_tick ||
+             m_retry_bound_recovery_commit_tick ||
              m_overflow_waiting || m_commit_packet_ready ||
              m_commit_packet_bytes ||
              m_commit_data_prepared || m_prepared_commit_sequence ||
@@ -2570,6 +2847,7 @@ TCCSequencer::recordTerminalEvent()
 void
 TCCSequencer::clearTransaction(bool committed)
 {
+    finishRetryBoundRecoveryTiming(committed);
     finishExecutionPhase();
     finishTokenWait();
     finishTokenHold(committed);
@@ -2610,6 +2888,8 @@ TCCSequencer::clearTransaction(bool committed)
     m_retry_bound_recovery_active = false;
     m_retry_bound_recovery_token_acquired = false;
     m_retry_bound_recovery_waiting = false;
+    m_retry_bound_recovery_token_request_seen = false;
+    m_retry_bound_recovery_commit_seen = false;
     m_overflow_waiting = false;
     m_read_overflowed = false;
     m_write_overflowed = false;
@@ -2645,6 +2925,9 @@ TCCSequencer::clearTransaction(bool committed)
     m_commit_l1_publish_completion_tick = 0;
     m_token_wait_start_tick = 0;
     m_token_hold_start_tick = 0;
+    m_retry_bound_recovery_token_request_tick = 0;
+    m_retry_bound_recovery_token_acquire_tick = 0;
+    m_retry_bound_recovery_commit_tick = 0;
     m_packet_wait_start_tick = 0;
     m_commit_service_wait_start_tick = 0;
     m_fifo_enqueue_tick = 0;
@@ -3627,6 +3910,14 @@ TCCSequencer::tmCommit()
                 static_cast<unsigned long long>(m_transaction_serial));
         m_commit_waiting = true;
         m_commit_attempt_tick = curTick();
+        if (m_retry_bound_recovery_token_acquired) {
+            fatal_if(m_retry_bound_recovery_commit_seen,
+                     "TCC context %u recovery transaction %llu recorded "
+                     "multiple first commit attempts", m_version,
+                     static_cast<unsigned long long>(m_transaction_serial));
+            m_retry_bound_recovery_commit_seen = true;
+            m_retry_bound_recovery_commit_tick = curTick();
+        }
         finishExecutionPhase();
     }
     if (m_doomed) {

@@ -124,6 +124,29 @@ def define_options(parser):
         ),
     )
     parser.add_argument(
+        "--tcc-retry-recovery-timing-check", action="store_true",
+        help=(
+            "check the four recovery phases and TSTART-to-terminal time "
+            "against configured cycle bounds"
+        ),
+    )
+    parser.add_argument(
+        "--tcc-bound-recovery-pretoken-cycles", type=int, default=0,
+        help="TSTART-to-first-token-request bound for a recovery attempt",
+    )
+    parser.add_argument(
+        "--tcc-bound-recovery-token-wait-cycles", type=int, default=0,
+        help="early-token arbitration wait bound for a recovery attempt",
+    )
+    parser.add_argument(
+        "--tcc-bound-recovery-execution-cycles", type=int, default=0,
+        help="token-grant-to-first-TCOMMIT bound for a recovery attempt",
+    )
+    parser.add_argument(
+        "--tcc-bound-recovery-commit-cycles", type=int, default=0,
+        help="first-TCOMMIT-to-terminal bound for a recovery attempt",
+    )
+    parser.add_argument(
         "--tcc-token-hold-bound-check", action="store_true",
         help=(
             "check each successful non-overflow token hold against a static "
@@ -334,6 +357,21 @@ def create_system(
             ),
             tcc_enforce_retry_abort_bound=(
                 options.tcc_enforce_retry_abort_bound
+            ),
+            tcc_retry_recovery_timing_check=(
+                options.tcc_retry_recovery_timing_check
+            ),
+            tcc_bound_recovery_pretoken_cycles=(
+                options.tcc_bound_recovery_pretoken_cycles
+            ),
+            tcc_bound_recovery_token_wait_cycles=(
+                options.tcc_bound_recovery_token_wait_cycles
+            ),
+            tcc_bound_recovery_execution_cycles=(
+                options.tcc_bound_recovery_execution_cycles
+            ),
+            tcc_bound_recovery_commit_cycles=(
+                options.tcc_bound_recovery_commit_cycles
             ),
             tcc_token_hold_bound_check=(
                 options.tcc_token_hold_bound_check

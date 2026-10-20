@@ -214,6 +214,22 @@ class TCCSequencer(RubySequencer):
         False,
         "serialize a retry before its first data access at the abort bound",
     )
+    tcc_retry_recovery_timing_check = Param.Bool(
+        False,
+        "check four serialized-recovery phases against configured bounds",
+    )
+    tcc_bound_recovery_pretoken_cycles = Param.Unsigned(
+        0, "TSTART-to-first-token-request recovery bound"
+    )
+    tcc_bound_recovery_token_wait_cycles = Param.Unsigned(
+        0, "early-token arbitration recovery bound"
+    )
+    tcc_bound_recovery_execution_cycles = Param.Unsigned(
+        0, "token-grant-to-first-TCOMMIT recovery bound"
+    )
+    tcc_bound_recovery_commit_cycles = Param.Unsigned(
+        0, "first-TCOMMIT-to-terminal recovery bound"
+    )
     tcc_token_hold_bound_check = Param.Bool(
         False,
         "check successful non-overflow token holds against a configured "
