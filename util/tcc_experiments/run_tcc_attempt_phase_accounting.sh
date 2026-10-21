@@ -19,22 +19,35 @@ check_exact_decomposition()
 {
     local case_name=$1
     local stats=${MATRIX_ROOT}/${case_name}/stats.txt
-    local total execution terminal samples checks violations
+    local total execution terminal pretoken posttoken samples checks violations
+    local split_checks split_violations
     total=$(stat_sum "${stats}" m_tcc_logical_attempt_cycles)
     execution=$(stat_sum "${stats}" m_tcc_logical_attempt_execution_cycles)
     terminal=$(stat_sum "${stats}" m_tcc_logical_attempt_terminal_cycles)
+    pretoken=$(stat_sum \
+        "${stats}" m_tcc_logical_attempt_terminal_pretoken_cycles)
+    posttoken=$(stat_sum \
+        "${stats}" m_tcc_logical_attempt_terminal_posttoken_cycles)
     samples=$(stat_sum "${stats}" m_tcc_logical_attempt_phase_samples)
     checks=$(stat_sum \
         "${stats}" m_tcc_logical_attempt_phase_accounting_checks)
     violations=$(stat_sum \
         "${stats}" m_tcc_logical_attempt_phase_accounting_violations)
+    split_checks=$(stat_sum \
+        "${stats}" m_tcc_logical_attempt_terminal_split_checks)
+    split_violations=$(stat_sum \
+        "${stats}" m_tcc_logical_attempt_terminal_split_violations)
 
     test "${samples}" -eq \
         "$(stat_sum "${stats}" m_tcc_logical_attempt_bound_checks)"
     test "${checks}" -eq "${samples}"
     test "${violations}" -eq 0
     test $((execution + terminal)) -eq "${total}"
+    test "${split_checks}" -eq "${samples}"
+    test "${split_violations}" -eq 0
+    test $((pretoken + posttoken)) -eq "${terminal}"
     echo "PASS ${case_name}: samples=${samples} execution=${execution} "\
+         "pretoken=${pretoken} posttoken=${posttoken} "\
          "terminal=${terminal} total=${total}"
 }
 

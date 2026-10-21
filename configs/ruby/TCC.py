@@ -173,6 +173,20 @@ def define_options(parser):
         help="ordinary TSTART-to-first-TCOMMIT execution budget",
     )
     parser.add_argument(
+        "--tcc-enforce-logical-terminal-pretoken-deadline",
+        action="store_true",
+        help=(
+            "abort and retry an ordinary attempt when its first-TCOMMIT-to-"
+            "token reversible terminal phase exceeds the configured budget"
+        ),
+    )
+    parser.add_argument(
+        "--tcc-bound-logical-terminal-pretoken-cycles",
+        type=int,
+        default=0,
+        help="ordinary first-TCOMMIT-to-token reversible terminal budget",
+    )
+    parser.add_argument(
         "--tcc-enforce-logical-retry-gap-deadline", action="store_true",
         help=(
             "clamp scheduled restart backoff to the configured logical "
@@ -427,6 +441,12 @@ def create_system(
             ),
             tcc_bound_logical_execution_cycles=(
                 options.tcc_bound_logical_execution_cycles
+            ),
+            tcc_enforce_logical_terminal_pretoken_deadline=(
+                options.tcc_enforce_logical_terminal_pretoken_deadline
+            ),
+            tcc_bound_logical_terminal_pretoken_cycles=(
+                options.tcc_bound_logical_terminal_pretoken_cycles
             ),
             tcc_enforce_logical_retry_gap_deadline=(
                 options.tcc_enforce_logical_retry_gap_deadline

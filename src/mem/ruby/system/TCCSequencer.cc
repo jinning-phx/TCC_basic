@@ -96,6 +96,10 @@ TCCSequencer::TCCSequencer(const Params &p)
           p.tcc_enforce_logical_execution_deadline),
       m_bound_logical_execution_cycles(
           p.tcc_bound_logical_execution_cycles),
+      m_enforce_logical_terminal_pretoken_deadline(
+          p.tcc_enforce_logical_terminal_pretoken_deadline),
+      m_bound_logical_terminal_pretoken_cycles(
+          p.tcc_bound_logical_terminal_pretoken_cycles),
       m_enforce_logical_retry_gap_deadline(
           p.tcc_enforce_logical_retry_gap_deadline),
       m_token_hold_bound_check(p.tcc_token_hold_bound_check),
@@ -498,6 +502,39 @@ TCCSequencer::TCCSequencer(const Params &p)
                "execution deadlines"),
       ADD_STAT(m_tcc_max_logical_execution_deadline_abort_cycles,
                "maximum elapsed execution cycles at a deadline abort"),
+      ADD_STAT(m_tcc_configured_logical_terminal_pretoken_bound_cycles,
+               "configured ordinary first-TCOMMIT-to-token deadline"),
+      ADD_STAT(m_tcc_logical_terminal_pretoken_deadline_arms,
+               "ordinary attempts protected by a pre-token terminal "
+               "deadline"),
+      ADD_STAT(m_tcc_logical_terminal_pretoken_deadline_met_grants,
+               "commit-token grants reaching the pre-token terminal "
+               "deadline on time"),
+      ADD_STAT(m_tcc_logical_terminal_pretoken_deadline_cancellations,
+               "pre-token terminal deadlines cancelled by another early "
+               "terminal"),
+      ADD_STAT(m_tcc_logical_terminal_pretoken_deadline_aborts,
+               "ordinary attempts aborted after exceeding their pre-token "
+               "terminal budget"),
+      ADD_STAT(m_tcc_logical_terminal_pretoken_deadline_event_aborts,
+               "pre-token terminal deadline aborts initiated by the "
+               "watchdog event"),
+      ADD_STAT(
+          m_tcc_logical_terminal_pretoken_deadline_synchronous_aborts,
+          "pre-token terminal deadline aborts detected synchronously"),
+      ADD_STAT(m_tcc_logical_terminal_pretoken_deadline_stale_events,
+               "pre-token terminal deadline events retired before firing"),
+      ADD_STAT(
+          m_tcc_logical_terminal_pretoken_deadline_recovery_exclusions,
+          "serialized recovery attempts excluded from ordinary pre-token "
+          "terminal deadlines"),
+      ADD_STAT(
+          m_tcc_logical_terminal_pretoken_deadline_preacquired_exclusions,
+          "ordinary overflow attempts already holding the token at first "
+          "TCOMMIT"),
+      ADD_STAT(
+          m_tcc_max_logical_terminal_pretoken_deadline_abort_cycles,
+          "maximum first-TCOMMIT-to-abort cycles at a pre-token deadline"),
       ADD_STAT(m_tcc_logical_attempt_phase_samples,
                "ordinary attempts with execution/terminal decomposition"),
       ADD_STAT(m_tcc_logical_attempt_execution_cycles,
@@ -509,6 +546,20 @@ TCCSequencer::TCCSequencer(const Params &p)
                "ordinary-attempt cycles from first TCOMMIT to terminal"),
       ADD_STAT(m_tcc_max_logical_attempt_terminal_cycles,
                "maximum ordinary-attempt terminal-control component"),
+      ADD_STAT(m_tcc_logical_attempt_terminal_pretoken_cycles,
+               "ordinary-attempt cycles from first TCOMMIT to token grant"),
+      ADD_STAT(m_tcc_max_logical_attempt_terminal_pretoken_cycles,
+               "maximum ordinary-attempt pre-token terminal component"),
+      ADD_STAT(m_tcc_logical_attempt_terminal_posttoken_cycles,
+               "ordinary-attempt cycles from token grant to terminal"),
+      ADD_STAT(m_tcc_max_logical_attempt_terminal_posttoken_cycles,
+               "maximum ordinary-attempt post-token terminal component"),
+      ADD_STAT(m_tcc_logical_attempt_terminal_split_checks,
+               "ordinary attempts checked for pre-token plus post-token "
+               "terminal accounting"),
+      ADD_STAT(m_tcc_logical_attempt_terminal_split_violations,
+               "ordinary attempts whose terminal split differed from the "
+               "terminal phase"),
       ADD_STAT(m_tcc_logical_attempt_phase_accounting_checks,
                "ordinary attempts checked for execution plus terminal "
                "accounting"),
@@ -930,6 +981,19 @@ TCCSequencer::TCCSequencer(const Params &p)
                      m_bound_logical_attempt_cycles,
              "The logical execution budget cannot exceed the complete "
              "ordinary-attempt bound");
+    fatal_if(m_enforce_logical_terminal_pretoken_deadline &&
+                 !m_logical_response_bound_check,
+             "Logical pre-token terminal deadline enforcement requires "
+             "logical response bound checking");
+    fatal_if(!m_enforce_logical_terminal_pretoken_deadline &&
+                 m_bound_logical_terminal_pretoken_cycles,
+             "A logical pre-token terminal budget requires deadline "
+             "enforcement");
+    fatal_if(m_enforce_logical_terminal_pretoken_deadline &&
+                 m_bound_logical_terminal_pretoken_cycles >
+                     m_bound_logical_attempt_cycles,
+             "The logical pre-token terminal budget cannot exceed the "
+             "complete ordinary-attempt bound");
     fatal_if(m_test_retry_gap_extra_delay_cycles &&
                  !m_enforce_logical_retry_gap_deadline,
              "The retry-gap test delay requires retry-gap deadline "
@@ -977,6 +1041,10 @@ TCCSequencer::TCCSequencer(const Params &p)
     if (m_enforce_logical_execution_deadline) {
         m_tcc_configured_logical_execution_bound_cycles =
             m_bound_logical_execution_cycles;
+    }
+    if (m_enforce_logical_terminal_pretoken_deadline) {
+        m_tcc_configured_logical_terminal_pretoken_bound_cycles =
+            m_bound_logical_terminal_pretoken_cycles;
     }
     fatal_if(m_token_hold_bound_check &&
                  (!m_bound_collect_cycles_per_line ||
@@ -1271,6 +1339,12 @@ TCCSequencer::tryAcquireCommitToken()
 {
     if (m_commit_token_acquired)
         return true;
+    // The complete pre-token terminal budget is authoritative over narrower
+    // FIFO deadlines.  Abort while all speculative state is still private.
+    if (expireLogicalTerminalPretokenDeadline(false)) {
+        tmAbort(false, false, false, true);
+        return false;
+    }
     // Close the same-tick race between a commit wakeup and the asynchronous
     // deadline event.  A request that has crossed A must be cancelled while
     // it is still in RubySystem's FIFO, before tccAcquireCommit() can pop it.
@@ -1291,6 +1365,7 @@ TCCSequencer::tryAcquireCommitToken()
              m_version);
     m_token_hold_active = true;
     m_token_hold_start_tick = curTick();
+    retireLogicalTerminalPretokenDeadline(true);
     finishTokenWait();
     ++m_tcc_commit_grants;
     return true;
@@ -1670,7 +1745,9 @@ TCCSequencer::tmBegin()
                  m_fifo_idle_head_deadline_armed ||
                  m_fifo_handoff_deadline_armed || m_token_hold_active ||
                  m_logical_execution_deadline_armed ||
-                 m_logical_execution_deadline_start_tick,
+                 m_logical_execution_deadline_start_tick ||
+                 m_logical_terminal_pretoken_deadline_armed ||
+                 m_logical_terminal_pretoken_deadline_start_tick,
              "TCC context %u began with stale arbiter state", m_version);
     m_tm_active = true;
     m_doomed = false;
@@ -2855,6 +2932,148 @@ TCCSequencer::expireLogicalExecutionDeadline(bool asynchronous)
 }
 
 void
+TCCSequencer::armLogicalTerminalPretokenDeadline()
+{
+    if (!m_enforce_logical_terminal_pretoken_deadline)
+        return;
+    if (m_retry_bound_recovery_active) {
+        ++m_tcc_logical_terminal_pretoken_deadline_recovery_exclusions;
+        return;
+    }
+    if (m_commit_token_acquired) {
+        ++m_tcc_logical_terminal_pretoken_deadline_preacquired_exclusions;
+        return;
+    }
+
+    fatal_if(m_logical_terminal_pretoken_deadline_armed || !m_tm_active ||
+                 !m_commit_waiting || m_execution_phase_active ||
+                 m_commit_data_sent || m_commit_attempt_tick != curTick(),
+             "TCC context %u armed an invalid logical pre-token terminal "
+             "deadline", m_version);
+    fatal_if(m_logical_terminal_pretoken_deadline_generation ==
+                 std::numeric_limits<uint64_t>::max(),
+             "TCC context %u exhausted logical pre-token terminal deadline "
+             "generations", m_version);
+
+    ++m_logical_terminal_pretoken_deadline_generation;
+    m_logical_terminal_pretoken_deadline_armed = true;
+    m_logical_terminal_pretoken_deadline_start_tick = m_commit_attempt_tick;
+    const uint64_t generation =
+        m_logical_terminal_pretoken_deadline_generation;
+    const uint64_t serial = m_transaction_serial;
+    const Tick start_tick = m_commit_attempt_tick;
+    ++m_tcc_logical_terminal_pretoken_deadline_arms;
+
+    const uint64_t delay = checkedBoundAdd(
+        static_cast<uint64_t>(m_bound_logical_terminal_pretoken_cycles), 1,
+        "logical pre-token terminal deadline edge");
+    schedule(new EventFunctionWrapper(
+        [this, generation, serial, start_tick] {
+            if (!m_logical_terminal_pretoken_deadline_armed ||
+                generation !=
+                    m_logical_terminal_pretoken_deadline_generation) {
+                ++m_tcc_logical_terminal_pretoken_deadline_stale_events;
+                return;
+            }
+            fatal_if(!m_tm_active || !m_commit_waiting ||
+                         m_commit_token_acquired || m_commit_data_sent ||
+                         serial != m_transaction_serial ||
+                         start_tick != m_commit_attempt_tick ||
+                         start_tick !=
+                             m_logical_terminal_pretoken_deadline_start_tick,
+                     "TCC context %u retained a live pre-token terminal "
+                     "deadline for a different transaction or phase",
+                     m_version);
+            fatal_if(!expireLogicalTerminalPretokenDeadline(true),
+                     "TCC context %u logical pre-token terminal deadline "
+                     "event fired before the configured bound elapsed",
+                     m_version);
+            tmAbort(false, false, false, true);
+            pseudo_inst::scheduleTmConflictRestart(m_version, false);
+        }, "TCC logical pre-token terminal deadline"),
+        clockEdge(Cycles(delay)));
+}
+
+void
+TCCSequencer::retireLogicalTerminalPretokenDeadline(bool token_acquired)
+{
+    if (!m_logical_terminal_pretoken_deadline_armed)
+        return;
+
+    fatal_if(!m_enforce_logical_terminal_pretoken_deadline || !m_tm_active ||
+                 !m_commit_waiting || m_commit_data_sent ||
+                 m_logical_terminal_pretoken_deadline_start_tick !=
+                     m_commit_attempt_tick ||
+                 curTick() < m_commit_attempt_tick ||
+                 (token_acquired && !m_commit_token_acquired),
+             "TCC context %u retired an invalid logical pre-token terminal "
+             "deadline", m_version);
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_commit_attempt_tick));
+    fatal_if(cycles > m_bound_logical_terminal_pretoken_cycles,
+             "TCC context %u retired an expired logical pre-token terminal "
+             "deadline", m_version);
+    fatal_if(m_logical_terminal_pretoken_deadline_generation ==
+                 std::numeric_limits<uint64_t>::max(),
+             "TCC context %u exhausted logical pre-token terminal deadline "
+             "generations", m_version);
+
+    m_logical_terminal_pretoken_deadline_armed = false;
+    m_logical_terminal_pretoken_deadline_start_tick = 0;
+    ++m_logical_terminal_pretoken_deadline_generation;
+    if (token_acquired)
+        ++m_tcc_logical_terminal_pretoken_deadline_met_grants;
+    else
+        ++m_tcc_logical_terminal_pretoken_deadline_cancellations;
+}
+
+bool
+TCCSequencer::expireLogicalTerminalPretokenDeadline(bool asynchronous)
+{
+    if (!m_logical_terminal_pretoken_deadline_armed)
+        return false;
+
+    fatal_if(!m_enforce_logical_terminal_pretoken_deadline || !m_tm_active ||
+                 !m_commit_waiting || m_commit_token_acquired ||
+                 m_commit_data_sent ||
+                 m_logical_terminal_pretoken_deadline_start_tick !=
+                     m_commit_attempt_tick ||
+                 curTick() < m_commit_attempt_tick,
+             "TCC context %u checked an invalid logical pre-token terminal "
+             "deadline", m_version);
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_commit_attempt_tick));
+    if (cycles <= m_bound_logical_terminal_pretoken_cycles)
+        return false;
+    fatal_if(m_logical_terminal_pretoken_deadline_generation ==
+                 std::numeric_limits<uint64_t>::max(),
+             "TCC context %u exhausted logical pre-token terminal deadline "
+             "generations", m_version);
+
+    m_logical_terminal_pretoken_deadline_armed = false;
+    m_logical_terminal_pretoken_deadline_start_tick = 0;
+    ++m_logical_terminal_pretoken_deadline_generation;
+    ++m_tcc_logical_terminal_pretoken_deadline_aborts;
+    if (asynchronous)
+        ++m_tcc_logical_terminal_pretoken_deadline_event_aborts;
+    else
+        ++m_tcc_logical_terminal_pretoken_deadline_synchronous_aborts;
+    if (cycles >
+        m_tcc_max_logical_terminal_pretoken_deadline_abort_cycles.value()) {
+        m_tcc_max_logical_terminal_pretoken_deadline_abort_cycles = cycles;
+    }
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"TERMINAL_PRETOKEN_DEADLINE_ABORT\","
+            "\"core\":%u,\"tx\":%llu,\"elapsed\":%llu,\"bound\":%u,"
+            "\"source\":\"%s\"}\n", m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(cycles),
+            m_bound_logical_terminal_pretoken_cycles,
+            asynchronous ? "event" : "terminal");
+    return true;
+}
+
+void
 TCCSequencer::startLogicalResponseAttempt()
 {
     if (!m_logical_response_bound_check)
@@ -2912,6 +3131,8 @@ TCCSequencer::recordLogicalAttemptPhases(
              m_version);
     Tick execution = total;
     Tick terminal = 0;
+    Tick terminal_pretoken = 0;
+    Tick terminal_posttoken = 0;
     if (entered_commit) {
         fatal_if(m_commit_attempt_tick < m_begin_tick ||
                      m_commit_attempt_tick > curTick(),
@@ -2919,6 +3140,22 @@ TCCSequencer::recordLogicalAttemptPhases(
                  "TCOMMIT marker", m_version);
         execution = m_commit_attempt_tick - m_begin_tick;
         terminal = curTick() - m_commit_attempt_tick;
+        if (!m_token_hold_active) {
+            terminal_pretoken = terminal;
+        } else {
+            fatal_if(m_token_hold_start_tick > curTick(),
+                     "TCC context %u ordinary attempt has a future token "
+                     "grant marker", m_version);
+            if (m_token_hold_start_tick <= m_commit_attempt_tick) {
+                // Capacity-overflow serialization can acquire the token
+                // before the architectural TCOMMIT boundary.
+                terminal_posttoken = terminal;
+            } else {
+                terminal_pretoken =
+                    m_token_hold_start_tick - m_commit_attempt_tick;
+                terminal_posttoken = curTick() - m_token_hold_start_tick;
+            }
+        }
     }
 
     ++m_tcc_logical_attempt_phase_accounting_checks;
@@ -2930,15 +3167,32 @@ TCCSequencer::recordLogicalAttemptPhases(
               static_cast<unsigned long long>(terminal),
               static_cast<unsigned long long>(total));
     }
+    ++m_tcc_logical_attempt_terminal_split_checks;
+    if (terminal_pretoken + terminal_posttoken != terminal) {
+        ++m_tcc_logical_attempt_terminal_split_violations;
+        fatal("TCC context %u ordinary attempt terminal split mismatch: "
+              "pretoken=%llu posttoken=%llu terminal=%llu", m_version,
+              static_cast<unsigned long long>(terminal_pretoken),
+              static_cast<unsigned long long>(terminal_posttoken),
+              static_cast<unsigned long long>(terminal));
+    }
 
     const uint64_t execution_cycles = static_cast<uint64_t>(
         ticksToCycles(execution));
     const uint64_t terminal_cycles = static_cast<uint64_t>(
         ticksToCycles(terminal));
+    const uint64_t terminal_pretoken_cycles = static_cast<uint64_t>(
+        ticksToCycles(terminal_pretoken));
+    const uint64_t terminal_posttoken_cycles = static_cast<uint64_t>(
+        ticksToCycles(terminal_posttoken));
     const uint64_t total_cycles = static_cast<uint64_t>(
         ticksToCycles(total));
     m_tcc_logical_attempt_execution_cycles += execution_cycles;
     m_tcc_logical_attempt_terminal_cycles += terminal_cycles;
+    m_tcc_logical_attempt_terminal_pretoken_cycles +=
+        terminal_pretoken_cycles;
+    m_tcc_logical_attempt_terminal_posttoken_cycles +=
+        terminal_posttoken_cycles;
     if (execution_cycles >
         m_tcc_max_logical_attempt_execution_cycles.value()) {
         m_tcc_max_logical_attempt_execution_cycles = execution_cycles;
@@ -2947,6 +3201,16 @@ TCCSequencer::recordLogicalAttemptPhases(
         m_tcc_max_logical_attempt_terminal_cycles.value();
     if (new_max_terminal) {
         m_tcc_max_logical_attempt_terminal_cycles = terminal_cycles;
+    }
+    if (terminal_pretoken_cycles >
+        m_tcc_max_logical_attempt_terminal_pretoken_cycles.value()) {
+        m_tcc_max_logical_attempt_terminal_pretoken_cycles =
+            terminal_pretoken_cycles;
+    }
+    if (terminal_posttoken_cycles >
+        m_tcc_max_logical_attempt_terminal_posttoken_cycles.value()) {
+        m_tcc_max_logical_attempt_terminal_posttoken_cycles =
+            terminal_posttoken_cycles;
     }
     ++m_tcc_logical_attempt_phase_samples;
 
@@ -3014,12 +3278,15 @@ TCCSequencer::recordLogicalAttemptPhases(
 
     DPRINTF(RubySequencer,
             "TCC_ATTEMPT_PHASE core=%u tx=%llu result=%s "
-            "execution=%llu terminal=%llu total=%llu blocker=%u "
+            "execution=%llu terminal=%llu terminal_pretoken=%llu "
+            "terminal_posttoken=%llu total=%llu blocker=%u "
             "blocker_core=%lld blocker_tx=%llu\n", m_version,
             static_cast<unsigned long long>(m_transaction_serial),
             committed ? "commit" : "abort",
             static_cast<unsigned long long>(execution_cycles),
             static_cast<unsigned long long>(terminal_cycles),
+            static_cast<unsigned long long>(terminal_pretoken_cycles),
+            static_cast<unsigned long long>(terminal_posttoken_cycles),
             static_cast<unsigned long long>(total_cycles),
             static_cast<unsigned>(blocker),
             static_cast<long long>(blocker_context),
@@ -3439,6 +3706,32 @@ TCCSequencer::validateTransactionState(const char *where) const
                  !m_logical_execution_deadline_armed,
              "TCC invariant failure at %s: context %u has an unprotected "
              "ordinary execution phase", where, m_version);
+    fatal_if(!m_enforce_logical_terminal_pretoken_deadline &&
+                 (m_logical_terminal_pretoken_deadline_armed ||
+                  m_logical_terminal_pretoken_deadline_start_tick),
+             "TCC invariant failure at %s: context %u retained pre-token "
+             "terminal deadline state while enforcement is disabled", where,
+             m_version);
+    fatal_if(m_logical_terminal_pretoken_deadline_armed &&
+                 (!m_tm_active || !m_commit_waiting ||
+                  m_commit_token_acquired || m_commit_data_sent ||
+                  m_retry_bound_recovery_active ||
+                  m_logical_terminal_pretoken_deadline_start_tick !=
+                      m_commit_attempt_tick ||
+                  m_commit_attempt_tick > curTick()),
+             "TCC invariant failure at %s: context %u retained an invalid "
+             "logical pre-token terminal deadline", where, m_version);
+    fatal_if(!m_logical_terminal_pretoken_deadline_armed &&
+                 m_logical_terminal_pretoken_deadline_start_tick,
+             "TCC invariant failure at %s: context %u retained a pre-token "
+             "terminal deadline tick without an armed watchdog", where,
+             m_version);
+    fatal_if(m_enforce_logical_terminal_pretoken_deadline && m_tm_active &&
+                 m_commit_waiting && !m_commit_token_acquired &&
+                 !m_retry_bound_recovery_active &&
+                 !m_logical_terminal_pretoken_deadline_armed,
+             "TCC invariant failure at %s: context %u has an unprotected "
+             "ordinary pre-token terminal phase", where, m_version);
     fatal_if(m_enforce_logical_retry_gap_deadline &&
                  (m_logical_response_gap_pending !=
                       (m_logical_retry_gap_deadline_armed ||
@@ -3751,6 +4044,10 @@ TCCSequencer::clearTransaction(bool committed)
                  m_logical_execution_deadline_start_tick,
              "TCC context %u cleared a transaction with a live logical "
              "execution deadline", m_version);
+    fatal_if(m_logical_terminal_pretoken_deadline_armed ||
+                 m_logical_terminal_pretoken_deadline_start_tick,
+             "TCC context %u cleared a transaction with a live logical "
+             "pre-token terminal deadline", m_version);
     finishRetryBoundRecoveryTiming(committed);
     finishExecutionPhase();
     finishTokenWait();
@@ -3834,6 +4131,8 @@ TCCSequencer::clearTransaction(bool committed)
     m_retry_bound_recovery_commit_tick = 0;
     m_logical_execution_deadline_armed = false;
     m_logical_execution_deadline_start_tick = 0;
+    m_logical_terminal_pretoken_deadline_armed = false;
+    m_logical_terminal_pretoken_deadline_start_tick = 0;
     m_packet_wait_start_tick = 0;
     m_commit_service_wait_start_tick = 0;
     m_fifo_enqueue_tick = 0;
@@ -3881,7 +4180,9 @@ TCCSequencer::tmAbort(
              m_version);
     const bool restartable_entry =
         conflict || outstanding || restart || deadline;
-    if (restartable_entry && expireLogicalExecutionDeadline(false)) {
+    if (restartable_entry &&
+        (expireLogicalExecutionDeadline(false) ||
+         expireLogicalTerminalPretokenDeadline(false))) {
         // At a same-tick terminal/deadline race, the elapsed execution budget
         // is authoritative.  Count one restartable deadline abort rather than
         // allowing a late restartable boundary to bypass the budget.  A plain
@@ -3894,6 +4195,7 @@ TCCSequencer::tmAbort(
         deadline = true;
     } else {
         retireLogicalExecutionDeadline(false);
+        retireLogicalTerminalPretokenDeadline(false);
     }
     const bool entered_commit = m_commit_waiting;
     DPRINTF(RubySequencer,
@@ -4894,6 +5196,7 @@ TCCSequencer::tmCommit()
             m_retry_bound_recovery_commit_tick = curTick();
         }
         finishExecutionPhase();
+        armLogicalTerminalPretokenDeadline();
     }
     if (m_doomed) {
         fatal_if(m_commit_data_sent,

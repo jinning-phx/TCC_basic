@@ -248,6 +248,14 @@ class TCCSequencer(RubySequencer):
     tcc_bound_logical_execution_cycles = Param.Unsigned(
         0, "ordinary TSTART-to-first-TCOMMIT execution budget"
     )
+    tcc_enforce_logical_terminal_pretoken_deadline = Param.Bool(
+        False,
+        "abort and retry an ordinary attempt whose first-TCOMMIT-to-token "
+        "reversible terminal phase exceeds its configured budget",
+    )
+    tcc_bound_logical_terminal_pretoken_cycles = Param.Unsigned(
+        0, "ordinary first-TCOMMIT-to-token reversible terminal budget"
+    )
     tcc_enforce_logical_retry_gap_deadline = Param.Bool(
         False,
         "clamp restart backoff and monitor the complete abort-to-TSTART "

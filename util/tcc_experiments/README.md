@@ -334,3 +334,42 @@ the retry-gap and recovery-phase assumptions in the composed formula:
 L_logical <= R * (A_exec + A_terminal + G_restart)
              + (P_pre-token + W_token + E_protected + C_commit)
 ```
+
+## Reversible pre-token terminal deadline
+
+`run_tcc_terminal_pretoken_deadline.sh` refines the ordinary terminal term at
+the exact commit-token grant boundary:
+
+```text
+A_terminal = A_pre-token + A_post-token
+```
+
+`A_pre-token` starts at the first TCOMMIT and ends when the global commit token
+is granted.  All transactional writes are still private in this interval, so
+`--tcc-enforce-logical-terminal-pretoken-deadline` can safely abort and retry
+an attempt that exceeds
+`--tcc-bound-logical-terminal-pretoken-cycles`.  The generation-tagged
+watchdog is retired before commit-data collection begins.  Serialized recovery
+and capacity-overflow attempts that already hold the token at TCOMMIT are
+reported as explicit exclusions rather than being misclassified.
+
+`A_post-token` runs from token grant through collect, publish, release, and
+terminal completion.  It is measured separately, but this actuator never
+aborts it: after commit-data collection begins, part of the transaction may
+already be externally visible.  Its finite bound remains the responsibility
+of the existing token-hold phase checks.
+
+```sh
+RESULT_ROOT=/path/to/results \
+    ./run_tcc_terminal_pretoken_deadline.sh
+```
+
+The focused positive case checks two on-time grants.  The negative control
+injects an eight-cycle verification-only delay before token acquisition under
+a four-cycle budget; the event must abort the ordinary attempt, serialized
+recovery must commit the correct result, and no post-token abort is allowed.
+The third case forces a real pre-token commit-prepare conflict and requires
+that it cancel, rather than trigger, the deadline before serialized recovery.
+Both this script and `run_tcc_attempt_phase_accounting.sh` verify the exact
+identities `A_exec + A_terminal = A_attempt` and
+`A_pre-token + A_post-token = A_terminal`.
