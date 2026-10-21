@@ -92,6 +92,8 @@ TCCSequencer::TCCSequencer(const Params &p)
           p.tcc_bound_logical_attempt_cycles),
       m_bound_logical_retry_gap_cycles(
           p.tcc_bound_logical_retry_gap_cycles),
+      m_compose_logical_attempt_bound(
+          p.tcc_compose_logical_attempt_bound),
       m_enforce_logical_execution_deadline(
           p.tcc_enforce_logical_execution_deadline),
       m_bound_logical_execution_cycles(
@@ -452,6 +454,10 @@ TCCSequencer::TCCSequencer(const Params &p)
                "complete recoveries exceeding the summed bound"),
       ADD_STAT(m_tcc_configured_logical_attempt_bound_cycles,
                "configured bound for each ordinary transaction attempt"),
+      ADD_STAT(m_tcc_configured_logical_terminal_posttoken_bound_cycles,
+               "derived token-grant-to-terminal ordinary-attempt bound"),
+      ADD_STAT(m_tcc_logical_attempt_bound_compositions,
+               "ordinary-attempt bound compositions from three phases"),
       ADD_STAT(m_tcc_configured_logical_retry_gap_bound_cycles,
                "configured abort-to-restart gap bound"),
       ADD_STAT(m_tcc_configured_logical_response_bound_cycles,
@@ -560,6 +566,15 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_logical_attempt_terminal_split_violations,
                "ordinary attempts whose terminal split differed from the "
                "terminal phase"),
+      ADD_STAT(m_tcc_logical_attempt_posttoken_bound_checks,
+               "ordinary committed post-token phases checked against the "
+               "protected service bound"),
+      ADD_STAT(m_tcc_logical_attempt_posttoken_bound_violations,
+               "ordinary committed post-token phases exceeding the protected "
+               "service bound"),
+      ADD_STAT(m_tcc_logical_attempt_posttoken_bound_overflow_exclusions,
+               "overflow-serialized post-token phases excluded because their "
+               "write sets exceed the configured capacity"),
       ADD_STAT(m_tcc_logical_attempt_phase_accounting_checks,
                "ordinary attempts checked for execution plus terminal "
                "accounting"),
@@ -961,9 +976,20 @@ TCCSequencer::TCCSequencer(const Params &p)
              "timing checking");
     fatal_if(!m_logical_response_bound_check &&
                  (m_bound_logical_attempt_cycles ||
-                  m_bound_logical_retry_gap_cycles),
+                  m_bound_logical_retry_gap_cycles ||
+                  m_compose_logical_attempt_bound),
              "Logical attempt and retry-gap bounds require logical "
              "response bound checking");
+    fatal_if(m_compose_logical_attempt_bound &&
+                 m_bound_logical_attempt_cycles,
+             "A composed logical attempt bound cannot be combined with a "
+             "manually configured complete attempt bound");
+    fatal_if(m_compose_logical_attempt_bound &&
+                 (!m_enforce_logical_execution_deadline ||
+                  !m_enforce_logical_terminal_pretoken_deadline ||
+                  !m_token_hold_bound_check),
+             "Composed logical attempt bounds require execution and "
+             "pre-token deadline enforcement plus token-hold bound checking");
     fatal_if(m_enforce_logical_retry_gap_deadline &&
                  !m_logical_response_bound_check,
              "Logical retry-gap deadline enforcement requires logical "
@@ -976,7 +1002,8 @@ TCCSequencer::TCCSequencer(const Params &p)
                  m_bound_logical_execution_cycles,
              "A logical execution budget requires execution deadline "
              "enforcement");
-    fatal_if(m_enforce_logical_execution_deadline &&
+    fatal_if(!m_compose_logical_attempt_bound &&
+                 m_enforce_logical_execution_deadline &&
                  m_bound_logical_execution_cycles >
                      m_bound_logical_attempt_cycles,
              "The logical execution budget cannot exceed the complete "
@@ -989,7 +1016,8 @@ TCCSequencer::TCCSequencer(const Params &p)
                  m_bound_logical_terminal_pretoken_cycles,
              "A logical pre-token terminal budget requires deadline "
              "enforcement");
-    fatal_if(m_enforce_logical_terminal_pretoken_deadline &&
+    fatal_if(!m_compose_logical_attempt_bound &&
+                 m_enforce_logical_terminal_pretoken_deadline &&
                  m_bound_logical_terminal_pretoken_cycles >
                      m_bound_logical_attempt_cycles,
              "The logical pre-token terminal budget cannot exceed the "
@@ -1021,22 +1049,24 @@ TCCSequencer::TCCSequencer(const Params &p)
             "recovery phase bound sum");
     }
     if (m_logical_response_bound_check) {
-        m_tcc_configured_logical_attempt_bound_cycles =
-            m_bound_logical_attempt_cycles;
         m_tcc_configured_logical_retry_gap_bound_cycles =
             m_bound_logical_retry_gap_cycles;
-        const uint64_t attempt_gap = checkedBoundAdd(
-            m_bound_logical_attempt_cycles,
-            m_bound_logical_retry_gap_cycles,
-            "logical ordinary-attempt + retry-gap bounds");
-        const uint64_t retries = checkedBoundMultiply(
-            m_bound_retry_aborts, attempt_gap,
-            "logical retry count * attempt/gap bounds");
-        m_tcc_configured_logical_response_bound_cycles = checkedBoundAdd(
-            retries,
-            static_cast<uint64_t>(
-                m_tcc_configured_recovery_total_bound_cycles.value()),
-            "logical retries + final recovery bound");
+        if (!m_compose_logical_attempt_bound) {
+            m_tcc_configured_logical_attempt_bound_cycles =
+                m_bound_logical_attempt_cycles;
+            const uint64_t attempt_gap = checkedBoundAdd(
+                m_bound_logical_attempt_cycles,
+                m_bound_logical_retry_gap_cycles,
+                "logical ordinary-attempt + retry-gap bounds");
+            const uint64_t retries = checkedBoundMultiply(
+                m_bound_retry_aborts, attempt_gap,
+                "logical retry count * attempt/gap bounds");
+            m_tcc_configured_logical_response_bound_cycles = checkedBoundAdd(
+                retries,
+                static_cast<uint64_t>(
+                    m_tcc_configured_recovery_total_bound_cycles.value()),
+                "logical retries + final recovery bound");
+        }
     }
     if (m_enforce_logical_execution_deadline) {
         m_tcc_configured_logical_execution_bound_cycles =
@@ -2307,6 +2337,61 @@ TCCSequencer::tokenHoldBoundCycles() const
 }
 
 uint64_t
+TCCSequencer::logicalAttemptBoundCycles() const
+{
+    if (!m_compose_logical_attempt_bound)
+        return m_bound_logical_attempt_cycles;
+
+    uint64_t bound = checkedBoundAdd(
+        m_bound_logical_execution_cycles,
+        m_bound_logical_terminal_pretoken_cycles,
+        "ordinary execution + pre-token terminal bounds");
+    return checkedBoundAdd(
+        bound, tokenHoldBoundCycles(),
+        "ordinary execution/pre-token + protected post-token bounds");
+}
+
+void
+TCCSequencer::refreshLogicalResponseBounds()
+{
+    if (!m_logical_response_bound_check)
+        return;
+
+    const uint64_t attempt = logicalAttemptBoundCycles();
+    m_tcc_configured_logical_attempt_bound_cycles = attempt;
+    m_tcc_configured_logical_retry_gap_bound_cycles =
+        m_bound_logical_retry_gap_cycles;
+    if (m_compose_logical_attempt_bound) {
+        m_tcc_configured_logical_terminal_posttoken_bound_cycles =
+            tokenHoldBoundCycles();
+        ++m_tcc_logical_attempt_bound_compositions;
+    }
+    const uint64_t attempt_gap = checkedBoundAdd(
+        attempt, m_bound_logical_retry_gap_cycles,
+        "logical ordinary-attempt + retry-gap bounds");
+    const uint64_t retries = checkedBoundMultiply(
+        m_bound_retry_aborts, attempt_gap,
+        "logical retry count * attempt/gap bounds");
+    m_tcc_configured_logical_response_bound_cycles = checkedBoundAdd(
+        retries,
+        static_cast<uint64_t>(
+            m_tcc_configured_recovery_total_bound_cycles.value()),
+        "logical retries + final recovery bound");
+    if (m_compose_logical_attempt_bound) {
+        DPRINTF(RubySequencer,
+                "TCC_ATTEMPT_BOUND core=%u execution=%u pretoken=%u "
+                "posttoken=%llu attempt=%llu gap=%u response=%llu\n",
+                m_version, m_bound_logical_execution_cycles,
+                m_bound_logical_terminal_pretoken_cycles,
+                static_cast<unsigned long long>(tokenHoldBoundCycles()),
+                static_cast<unsigned long long>(attempt),
+                m_bound_logical_retry_gap_cycles,
+                static_cast<unsigned long long>(
+                    m_tcc_configured_logical_response_bound_cycles.value()));
+    }
+}
+
+uint64_t
 TCCSequencer::fifoWclBoundCycles() const
 {
     const uint64_t cores = m_ruby_system->tccSequencerCount();
@@ -3078,6 +3163,7 @@ TCCSequencer::startLogicalResponseAttempt()
 {
     if (!m_logical_response_bound_check)
         return;
+    refreshLogicalResponseBounds();
 
     const Tick now = curTick();
     fatal_if(m_begin_tick != now,
@@ -3212,6 +3298,28 @@ TCCSequencer::recordLogicalAttemptPhases(
         m_tcc_max_logical_attempt_terminal_posttoken_cycles =
             terminal_posttoken_cycles;
     }
+    if (m_compose_logical_attempt_bound && committed) {
+        fatal_if(!entered_commit || !m_token_hold_active,
+                 "TCC context %u committed an ordinary attempt without a "
+                 "complete post-token interval", m_version);
+        if (m_overflow_serialized) {
+            ++m_tcc_logical_attempt_posttoken_bound_overflow_exclusions;
+        } else {
+            const uint64_t bound = tokenHoldBoundCycles();
+            m_tcc_configured_logical_terminal_posttoken_bound_cycles = bound;
+            ++m_tcc_logical_attempt_posttoken_bound_checks;
+            if (terminal_posttoken_cycles > bound) {
+                ++m_tcc_logical_attempt_posttoken_bound_violations;
+                warn("TCC context %u transaction %llu post-token terminal "
+                     "phase %llu cycles exceeds configured protected-service "
+                     "bound %llu cycles", m_version,
+                     static_cast<unsigned long long>(m_transaction_serial),
+                     static_cast<unsigned long long>(
+                         terminal_posttoken_cycles),
+                     static_cast<unsigned long long>(bound));
+            }
+        }
+    }
     ++m_tcc_logical_attempt_phase_samples;
 
     LogicalAttemptBlocker blocker = LogicalAttemptBlocker::None;
@@ -3323,12 +3431,13 @@ TCCSequencer::recordLogicalResponseAbort(
         if (cycles > m_tcc_max_logical_attempt_cycles.value())
             m_tcc_max_logical_attempt_cycles = cycles;
         ++m_tcc_logical_attempt_bound_checks;
-        if (cycles > m_bound_logical_attempt_cycles) {
+        const uint64_t bound = logicalAttemptBoundCycles();
+        if (cycles > bound) {
             ++m_tcc_logical_attempt_bound_violations;
             warn("TCC context %u logical transaction attempt %llu cycles "
-                 "exceeds configured bound %u cycles", m_version,
+                 "exceeds configured bound %llu cycles", m_version,
                  static_cast<unsigned long long>(cycles),
-                 m_bound_logical_attempt_cycles);
+                 static_cast<unsigned long long>(bound));
         }
     }
 
@@ -3489,12 +3598,13 @@ TCCSequencer::finishLogicalResponseCommit()
         if (cycles > m_tcc_max_logical_attempt_cycles.value())
             m_tcc_max_logical_attempt_cycles = cycles;
         ++m_tcc_logical_attempt_bound_checks;
-        if (cycles > m_bound_logical_attempt_cycles) {
+        const uint64_t bound = logicalAttemptBoundCycles();
+        if (cycles > bound) {
             ++m_tcc_logical_attempt_bound_violations;
             warn("TCC context %u final ordinary attempt %llu cycles exceeds "
-                 "configured bound %u cycles", m_version,
+                 "configured bound %llu cycles", m_version,
                  static_cast<unsigned long long>(cycles),
-                 m_bound_logical_attempt_cycles);
+                 static_cast<unsigned long long>(bound));
         }
     }
 

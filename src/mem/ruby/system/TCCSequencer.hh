@@ -195,6 +195,8 @@ class TCCSequencer : public Sequencer
     void finishTokenHold(bool committed);
     TokenHoldBudget tokenHoldBudget() const;
     uint64_t tokenHoldBoundCycles() const;
+    uint64_t logicalAttemptBoundCycles() const;
+    void refreshLogicalResponseBounds();
     uint64_t fifoWclBoundCycles() const;
     uint64_t fifoEndToEndBoundCycles() const;
     void finishPacketWait();
@@ -273,6 +275,7 @@ class TCCSequencer : public Sequencer
     const bool m_logical_response_bound_check;
     const unsigned m_bound_logical_attempt_cycles;
     const unsigned m_bound_logical_retry_gap_cycles;
+    const bool m_compose_logical_attempt_bound;
     const bool m_enforce_logical_execution_deadline;
     const unsigned m_bound_logical_execution_cycles;
     const bool m_enforce_logical_terminal_pretoken_deadline;
@@ -605,6 +608,8 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_retry_recovery_total_bound_checks;
     statistics::Scalar m_tcc_retry_recovery_total_bound_violations;
     statistics::Scalar m_tcc_configured_logical_attempt_bound_cycles;
+    statistics::Scalar m_tcc_configured_logical_terminal_posttoken_bound_cycles;
+    statistics::Scalar m_tcc_logical_attempt_bound_compositions;
     statistics::Scalar m_tcc_configured_logical_retry_gap_bound_cycles;
     statistics::Scalar m_tcc_configured_logical_response_bound_cycles;
     statistics::Scalar m_tcc_logical_response_samples;
@@ -655,6 +660,9 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_max_logical_attempt_terminal_posttoken_cycles;
     statistics::Scalar m_tcc_logical_attempt_terminal_split_checks;
     statistics::Scalar m_tcc_logical_attempt_terminal_split_violations;
+    statistics::Scalar m_tcc_logical_attempt_posttoken_bound_checks;
+    statistics::Scalar m_tcc_logical_attempt_posttoken_bound_violations;
+    statistics::Scalar m_tcc_logical_attempt_posttoken_bound_overflow_exclusions;
     statistics::Scalar m_tcc_logical_attempt_phase_accounting_checks;
     statistics::Scalar m_tcc_logical_attempt_phase_accounting_violations;
     statistics::Scalar m_tcc_logical_attempt_commit_terminals;

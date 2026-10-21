@@ -162,6 +162,13 @@ def define_options(parser):
         help="restartable-abort-to-next-TSTART bound in a logical transaction",
     )
     parser.add_argument(
+        "--tcc-compose-logical-attempt-bound", action="store_true",
+        help=(
+            "derive the ordinary-attempt bound from execution, reversible "
+            "pre-token terminal, and protected post-token service bounds"
+        ),
+    )
+    parser.add_argument(
         "--tcc-enforce-logical-execution-deadline", action="store_true",
         help=(
             "abort and retry an ordinary attempt when its TSTART-to-first-"
@@ -435,6 +442,9 @@ def create_system(
             ),
             tcc_bound_logical_retry_gap_cycles=(
                 options.tcc_bound_logical_retry_gap_cycles
+            ),
+            tcc_compose_logical_attempt_bound=(
+                options.tcc_compose_logical_attempt_bound
             ),
             tcc_enforce_logical_execution_deadline=(
                 options.tcc_enforce_logical_execution_deadline

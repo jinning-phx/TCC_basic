@@ -240,6 +240,11 @@ class TCCSequencer(RubySequencer):
     tcc_bound_logical_retry_gap_cycles = Param.Unsigned(
         0, "restartable-abort-to-next-TSTART bound"
     )
+    tcc_compose_logical_attempt_bound = Param.Bool(
+        False,
+        "derive the ordinary-attempt bound from execution, reversible "
+        "pre-token terminal, and protected post-token service bounds",
+    )
     tcc_enforce_logical_execution_deadline = Param.Bool(
         False,
         "abort and retry an ordinary attempt whose TSTART-to-first-TCOMMIT "
