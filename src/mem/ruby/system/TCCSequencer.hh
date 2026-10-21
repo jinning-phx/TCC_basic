@@ -46,7 +46,7 @@ class TCCSequencer : public Sequencer
     bool tmActive() const { return m_tm_active; }
     bool tmConsumeRestartPending();
     bool tmRestart();
-    Cycles tmRestartBackoffCycles() const { return m_restart_backoff_cycles; }
+    Cycles tmRestartBackoffCycles();
     bool tmCommitWaiting() const
     { return m_tm_active && m_commit_waiting; }
     bool tmCommitTokenAcquired() const { return m_commit_token_acquired; }
@@ -198,6 +198,9 @@ class TCCSequencer : public Sequencer
     void recordLogicalResponseAbort(bool restartable);
     void finishLogicalResponseCommit();
     void resetLogicalResponseTiming();
+    void armLogicalRetryGapDeadline();
+    void retireLogicalRetryGapDeadline();
+    bool expireLogicalRetryGapDeadline(bool asynchronous);
     void validateTransactionState(const char *where) const;
     void recordTerminalEvent();
     void clearTransaction(bool committed);
@@ -240,6 +243,7 @@ class TCCSequencer : public Sequencer
     const bool m_logical_response_bound_check;
     const unsigned m_bound_logical_attempt_cycles;
     const unsigned m_bound_logical_retry_gap_cycles;
+    const bool m_enforce_logical_retry_gap_deadline;
     const bool m_token_hold_bound_check;
     const unsigned m_bound_collect_cycles_per_line;
     const unsigned m_bound_install_cycles_per_line;
@@ -258,6 +262,7 @@ class TCCSequencer : public Sequencer
     const bool m_test_pretoken_delay_once;
     const unsigned m_test_release_to_grant_delay_cycles;
     const bool m_test_release_to_grant_delay_once;
+    const unsigned m_test_retry_gap_extra_delay_cycles;
 
     bool m_tm_active = false;
     bool m_doomed = false;
@@ -363,7 +368,7 @@ class TCCSequencer : public Sequencer
     uint64_t m_first_conflict_instruction = 0;
     uint64_t m_first_conflict_age_cycles = 0;
     uint64_t m_first_conflict_age_instructions = 0;
-    Cycles m_restart_backoff_cycles = Cycles(1);
+    uint64_t m_restart_backoff_cycles = 1;
     uint64_t m_consecutive_conflict_aborts = 0;
     uint64_t m_logical_retry_aborts = 0;
     uint64_t m_logical_retry_conflict_aborts = 0;
@@ -372,12 +377,16 @@ class TCCSequencer : public Sequencer
     bool m_logical_response_active = false;
     bool m_logical_response_gap_pending = false;
     bool m_logical_response_invalid_recovery_abort = false;
+    bool m_logical_retry_gap_deadline_armed = false;
+    bool m_logical_retry_gap_deadline_missed = false;
     Tick m_logical_response_start_tick = 0;
     Tick m_logical_response_last_abort_tick = 0;
     Tick m_logical_response_attempt_ticks = 0;
     Tick m_logical_response_gap_ticks = 0;
     uint64_t m_logical_response_attempt_count = 0;
     uint64_t m_logical_response_gap_count = 0;
+    uint64_t m_logical_retry_gap_deadline_generation = 0;
+    Tick m_logical_retry_gap_deadline_abort_tick = 0;
     uint64_t m_current_packet_wait_cycles = 0;
     uint64_t m_current_collect_wait_cycles = 0;
     uint64_t m_current_install_wait_cycles = 0;
@@ -574,6 +583,14 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_max_logical_retry_gap_cycles;
     statistics::Scalar m_tcc_logical_retry_gap_bound_checks;
     statistics::Scalar m_tcc_logical_retry_gap_bound_violations;
+    statistics::Scalar m_tcc_logical_retry_gap_deadline_arms;
+    statistics::Scalar m_tcc_logical_retry_gap_deadline_met_restarts;
+    statistics::Scalar m_tcc_logical_retry_gap_deadline_misses;
+    statistics::Scalar m_tcc_logical_retry_gap_deadline_event_misses;
+    statistics::Scalar m_tcc_logical_retry_gap_deadline_synchronous_misses;
+    statistics::Scalar m_tcc_logical_retry_gap_deadline_stale_events;
+    statistics::Scalar m_tcc_logical_retry_gap_backoff_clamps;
+    statistics::Scalar m_tcc_test_retry_gap_delay_activations;
     statistics::Scalar m_tcc_logical_response_accounting_checks;
     statistics::Scalar m_tcc_logical_response_accounting_violations;
     statistics::Scalar m_tcc_logical_response_bound_checks;

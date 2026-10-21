@@ -162,6 +162,20 @@ def define_options(parser):
         help="restartable-abort-to-next-TSTART bound in a logical transaction",
     )
     parser.add_argument(
+        "--tcc-enforce-logical-retry-gap-deadline", action="store_true",
+        help=(
+            "clamp scheduled restart backoff to the configured logical "
+            "retry-gap bound and monitor the complete abort-to-TSTART gap"
+        ),
+    )
+    parser.add_argument(
+        "--tcc-test-retry-gap-extra-delay-cycles", type=int, default=0,
+        help=(
+            "verification only: add delay after retry-backoff clamping to "
+            "exercise the retry-gap deadline monitor"
+        ),
+    )
+    parser.add_argument(
         "--tcc-token-hold-bound-check", action="store_true",
         help=(
             "check each successful non-overflow token hold against a static "
@@ -396,6 +410,12 @@ def create_system(
             ),
             tcc_bound_logical_retry_gap_cycles=(
                 options.tcc_bound_logical_retry_gap_cycles
+            ),
+            tcc_enforce_logical_retry_gap_deadline=(
+                options.tcc_enforce_logical_retry_gap_deadline
+            ),
+            tcc_test_retry_gap_extra_delay_cycles=(
+                options.tcc_test_retry_gap_extra_delay_cycles
             ),
             tcc_token_hold_bound_check=(
                 options.tcc_token_hold_bound_check

@@ -240,6 +240,16 @@ class TCCSequencer(RubySequencer):
     tcc_bound_logical_retry_gap_cycles = Param.Unsigned(
         0, "restartable-abort-to-next-TSTART bound"
     )
+    tcc_enforce_logical_retry_gap_deadline = Param.Bool(
+        False,
+        "clamp restart backoff and monitor the complete abort-to-TSTART "
+        "interval against the logical retry-gap bound",
+    )
+    tcc_test_retry_gap_extra_delay_cycles = Param.Unsigned(
+        0,
+        "verification-only delay added after retry-backoff clamping to "
+        "exercise the asynchronous retry-gap deadline monitor",
+    )
     tcc_token_hold_bound_check = Param.Bool(
         False,
         "check successful non-overflow token holds against a configured "

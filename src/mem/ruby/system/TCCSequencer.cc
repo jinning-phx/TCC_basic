@@ -92,6 +92,8 @@ TCCSequencer::TCCSequencer(const Params &p)
           p.tcc_bound_logical_attempt_cycles),
       m_bound_logical_retry_gap_cycles(
           p.tcc_bound_logical_retry_gap_cycles),
+      m_enforce_logical_retry_gap_deadline(
+          p.tcc_enforce_logical_retry_gap_deadline),
       m_token_hold_bound_check(p.tcc_token_hold_bound_check),
       m_bound_collect_cycles_per_line(
           p.tcc_bound_collect_cycles_per_line),
@@ -124,6 +126,8 @@ TCCSequencer::TCCSequencer(const Params &p)
           p.tcc_test_release_to_grant_delay_cycles),
       m_test_release_to_grant_delay_once(
           p.tcc_test_release_to_grant_delay_once),
+      m_test_retry_gap_extra_delay_cycles(
+          p.tcc_test_retry_gap_extra_delay_cycles),
       ADD_STAT(m_tm_begins, "TCC transaction begin operations"),
       ADD_STAT(m_tm_commits, "successfully committed TCC transactions"),
       ADD_STAT(m_tm_aborts, "aborted TCC transactions"),
@@ -476,6 +480,22 @@ TCCSequencer::TCCSequencer(const Params &p)
                "restart gaps checked against their configured bound"),
       ADD_STAT(m_tcc_logical_retry_gap_bound_violations,
                "restart gaps exceeding their configured bound"),
+      ADD_STAT(m_tcc_logical_retry_gap_deadline_arms,
+               "restartable aborts protected by a runtime retry-gap deadline"),
+      ADD_STAT(m_tcc_logical_retry_gap_deadline_met_restarts,
+               "restarts completing no later than the retry-gap deadline"),
+      ADD_STAT(m_tcc_logical_retry_gap_deadline_misses,
+               "abort-to-TSTART intervals crossing the runtime deadline"),
+      ADD_STAT(m_tcc_logical_retry_gap_deadline_event_misses,
+               "retry-gap deadline misses detected by the independent event"),
+      ADD_STAT(m_tcc_logical_retry_gap_deadline_synchronous_misses,
+               "retry-gap deadline misses first detected at TSTART"),
+      ADD_STAT(m_tcc_logical_retry_gap_deadline_stale_events,
+               "deadline events invalidated by an on-time restart"),
+      ADD_STAT(m_tcc_logical_retry_gap_backoff_clamps,
+               "restart backoffs clamped to the logical retry-gap bound"),
+      ADD_STAT(m_tcc_test_retry_gap_delay_activations,
+               "verification-only retry-gap delay injections"),
       ADD_STAT(m_tcc_logical_response_accounting_checks,
                "logical responses checked for exact interval accounting"),
       ADD_STAT(m_tcc_logical_response_accounting_violations,
@@ -814,6 +834,14 @@ TCCSequencer::TCCSequencer(const Params &p)
                   m_bound_logical_retry_gap_cycles),
              "Logical attempt and retry-gap bounds require logical "
              "response bound checking");
+    fatal_if(m_enforce_logical_retry_gap_deadline &&
+                 !m_logical_response_bound_check,
+             "Logical retry-gap deadline enforcement requires logical "
+             "response bound checking");
+    fatal_if(m_test_retry_gap_extra_delay_cycles &&
+                 !m_enforce_logical_retry_gap_deadline,
+             "The retry-gap test delay requires retry-gap deadline "
+             "enforcement");
     if (m_retry_abort_bound_check)
         m_tcc_configured_retry_abort_bound = m_bound_retry_aborts;
     if (m_retry_recovery_timing_check) {
@@ -2620,6 +2648,7 @@ TCCSequencer::startLogicalResponseAttempt()
                  now < m_logical_response_last_abort_tick,
              "TCC context %u restarted a logical timing episode without "
              "a valid abort-to-restart gap", m_version);
+    retireLogicalRetryGapDeadline();
     const Tick gap = now - m_logical_response_last_abort_tick;
     m_logical_response_gap_ticks = checkedBoundAdd(
         m_logical_response_gap_ticks, gap,
@@ -2679,11 +2708,124 @@ TCCSequencer::recordLogicalResponseAbort(bool restartable)
     if (restartable) {
         m_logical_response_gap_pending = true;
         m_logical_response_last_abort_tick = curTick();
+        armLogicalRetryGapDeadline();
         return;
     }
 
     ++m_tcc_logical_response_censored;
     resetLogicalResponseTiming();
+}
+
+void
+TCCSequencer::armLogicalRetryGapDeadline()
+{
+    if (!m_enforce_logical_retry_gap_deadline)
+        return;
+
+    fatal_if(!m_logical_response_active ||
+                 !m_logical_response_gap_pending || !m_tm_active ||
+                 m_logical_retry_gap_deadline_armed ||
+                 m_logical_retry_gap_deadline_missed ||
+                 m_logical_response_last_abort_tick != curTick(),
+             "TCC context %u armed an invalid logical retry-gap deadline",
+             m_version);
+    fatal_if(m_logical_retry_gap_deadline_generation ==
+                 std::numeric_limits<uint64_t>::max(),
+             "TCC context %u exhausted logical retry-gap generations",
+             m_version);
+
+    ++m_logical_retry_gap_deadline_generation;
+    m_logical_retry_gap_deadline_armed = true;
+    m_logical_retry_gap_deadline_abort_tick = curTick();
+    const uint64_t generation = m_logical_retry_gap_deadline_generation;
+    const Tick abort_tick = curTick();
+    ++m_tcc_logical_retry_gap_deadline_arms;
+
+    const uint64_t delay = checkedBoundAdd(
+        static_cast<uint64_t>(m_bound_logical_retry_gap_cycles), 1,
+        "logical retry-gap deadline edge");
+    schedule(new EventFunctionWrapper(
+        [this, generation, abort_tick] {
+            if (!m_logical_retry_gap_deadline_armed ||
+                generation != m_logical_retry_gap_deadline_generation) {
+                ++m_tcc_logical_retry_gap_deadline_stale_events;
+                return;
+            }
+            fatal_if(abort_tick != m_logical_response_last_abort_tick ||
+                         abort_tick !=
+                             m_logical_retry_gap_deadline_abort_tick ||
+                         !m_logical_response_active ||
+                         !m_logical_response_gap_pending || m_tm_active,
+                     "TCC context %u reached an inconsistent logical "
+                     "retry-gap deadline event", m_version);
+            fatal_if(!expireLogicalRetryGapDeadline(true),
+                     "TCC context %u logical retry-gap deadline event "
+                     "fired before the configured bound elapsed", m_version);
+        }, "TCC logical retry-gap deadline"),
+        clockEdge(Cycles(delay)));
+}
+
+bool
+TCCSequencer::expireLogicalRetryGapDeadline(bool asynchronous)
+{
+    if (!m_logical_retry_gap_deadline_armed)
+        return false;
+
+    fatal_if(!m_enforce_logical_retry_gap_deadline ||
+                 !m_logical_response_active ||
+                 !m_logical_response_gap_pending ||
+                 (asynchronous && m_tm_active) ||
+                 m_logical_response_last_abort_tick !=
+                     m_logical_retry_gap_deadline_abort_tick ||
+                 curTick() < m_logical_retry_gap_deadline_abort_tick,
+             "TCC context %u checked an invalid logical retry-gap deadline",
+             m_version);
+    const uint64_t cycles = static_cast<uint64_t>(ticksToCycles(
+        curTick() - m_logical_retry_gap_deadline_abort_tick));
+    if (cycles <= m_bound_logical_retry_gap_cycles)
+        return false;
+
+    m_logical_retry_gap_deadline_armed = false;
+    m_logical_retry_gap_deadline_missed = true;
+    ++m_logical_retry_gap_deadline_generation;
+    ++m_tcc_logical_retry_gap_deadline_misses;
+    if (asynchronous)
+        ++m_tcc_logical_retry_gap_deadline_event_misses;
+    else
+        ++m_tcc_logical_retry_gap_deadline_synchronous_misses;
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"RETRY_GAP_DEADLINE_MISS\","
+            "\"core\":%u,\"elapsed\":%llu,\"bound\":%u,"
+            "\"source\":\"%s\"}\n", m_version,
+            static_cast<unsigned long long>(cycles),
+            m_bound_logical_retry_gap_cycles,
+            asynchronous ? "event" : "TSTART");
+    return true;
+}
+
+void
+TCCSequencer::retireLogicalRetryGapDeadline()
+{
+    if (!m_enforce_logical_retry_gap_deadline)
+        return;
+
+    fatal_if((m_logical_retry_gap_deadline_armed ? 1 : 0) +
+                 (m_logical_retry_gap_deadline_missed ? 1 : 0) != 1 ||
+                 m_logical_retry_gap_deadline_abort_tick !=
+                     m_logical_response_last_abort_tick,
+             "TCC context %u restarted without one live retry-gap deadline",
+             m_version);
+    if (m_logical_retry_gap_deadline_armed &&
+        expireLogicalRetryGapDeadline(false)) {
+        // The TSTART event won a same-tick race with the watchdog.
+    }
+    if (!m_logical_retry_gap_deadline_missed) {
+        ++m_tcc_logical_retry_gap_deadline_met_restarts;
+        m_logical_retry_gap_deadline_armed = false;
+        ++m_logical_retry_gap_deadline_generation;
+    }
+    m_logical_retry_gap_deadline_missed = false;
+    m_logical_retry_gap_deadline_abort_tick = 0;
 }
 
 void
@@ -2809,6 +2951,14 @@ TCCSequencer::finishLogicalResponseCommit()
 void
 TCCSequencer::resetLogicalResponseTiming()
 {
+    if (m_logical_retry_gap_deadline_armed ||
+        m_logical_retry_gap_deadline_missed) {
+        fatal_if(m_logical_retry_gap_deadline_generation ==
+                     std::numeric_limits<uint64_t>::max(),
+                 "TCC context %u exhausted logical retry-gap generations",
+                 m_version);
+        ++m_logical_retry_gap_deadline_generation;
+    }
     m_logical_response_active = false;
     m_logical_response_gap_pending = false;
     m_logical_response_invalid_recovery_abort = false;
@@ -2818,6 +2968,9 @@ TCCSequencer::resetLogicalResponseTiming()
     m_logical_response_gap_ticks = 0;
     m_logical_response_attempt_count = 0;
     m_logical_response_gap_count = 0;
+    m_logical_retry_gap_deadline_armed = false;
+    m_logical_retry_gap_deadline_missed = false;
+    m_logical_retry_gap_deadline_abort_tick = 0;
 }
 
 bool
@@ -2883,6 +3036,9 @@ TCCSequencer::validateTransactionState(const char *where) const
                  (m_logical_response_active ||
                   m_logical_response_gap_pending ||
                   m_logical_response_invalid_recovery_abort ||
+                  m_logical_retry_gap_deadline_armed ||
+                  m_logical_retry_gap_deadline_missed ||
+                  m_logical_retry_gap_deadline_abort_tick ||
                   m_logical_response_start_tick ||
                   m_logical_response_last_abort_tick ||
                   m_logical_response_attempt_ticks ||
@@ -2891,6 +3047,26 @@ TCCSequencer::validateTransactionState(const char *where) const
                   m_logical_response_gap_count),
              "TCC invariant failure at %s: context %u retained logical "
              "timing state while checking is disabled", where, m_version);
+    fatal_if(!m_enforce_logical_retry_gap_deadline &&
+                 (m_logical_retry_gap_deadline_armed ||
+                  m_logical_retry_gap_deadline_missed ||
+                  m_logical_retry_gap_deadline_abort_tick),
+             "TCC invariant failure at %s: context %u retained retry-gap "
+             "deadline state while enforcement is disabled", where,
+             m_version);
+    fatal_if(m_enforce_logical_retry_gap_deadline &&
+                 (m_logical_response_gap_pending !=
+                      (m_logical_retry_gap_deadline_armed ||
+                       m_logical_retry_gap_deadline_missed) ||
+                  (m_logical_retry_gap_deadline_armed &&
+                   m_logical_retry_gap_deadline_missed) ||
+                  ((m_logical_retry_gap_deadline_armed ||
+                    m_logical_retry_gap_deadline_missed) &&
+                   (!m_logical_response_active || m_tm_active ||
+                    m_logical_retry_gap_deadline_abort_tick !=
+                        m_logical_response_last_abort_tick))),
+             "TCC invariant failure at %s: context %u retained invalid "
+             "logical retry-gap deadline state", where, m_version);
     fatal_if(m_logical_response_active &&
                  (m_logical_response_start_tick > curTick() ||
                   m_logical_response_attempt_count !=
@@ -3379,13 +3555,13 @@ TCCSequencer::tmAbort(
             ++m_tcc_conflict_backoff_events;
             m_tcc_conflict_backoff_cycles += delay;
         }
-        m_restart_backoff_cycles = Cycles(delay);
+        m_restart_backoff_cycles = delay;
     } else if (deadline) {
         // A timing-policy abort is restartable, but it is not evidence of a
         // data conflict.  Preserve any earlier conflict-recovery history and
         // do not apply the exponential conflict backoff policy.
         ++m_tm_deadline_aborts;
-        m_restart_backoff_cycles = Cycles(1);
+        m_restart_backoff_cycles = 1;
     } else {
         finishRetryEpisode(false);
         if (m_conflict_progress_pending) {
@@ -3394,7 +3570,7 @@ TCCSequencer::tmAbort(
         }
         ++m_tm_explicit_aborts;
         m_consecutive_conflict_aborts = 0;
-        m_restart_backoff_cycles = Cycles(1);
+        m_restart_backoff_cycles = 1;
         if (restart) {
             ++m_tm_restart_requests;
         } else {
@@ -3411,6 +3587,33 @@ TCCSequencer::tmConsumeRestartPending()
     bool pending = m_restart_pending;
     m_restart_pending = false;
     return pending;
+}
+
+Cycles
+TCCSequencer::tmRestartBackoffCycles()
+{
+    uint64_t effective = m_restart_backoff_cycles;
+    const bool bounded_gap = m_enforce_logical_retry_gap_deadline &&
+        m_logical_response_gap_pending;
+    fatal_if(bounded_gap &&
+                 (m_logical_retry_gap_deadline_armed ? 1 : 0) +
+                     (m_logical_retry_gap_deadline_missed ? 1 : 0) != 1,
+             "TCC context %u scheduled a bounded restart without exactly "
+             "one armed-or-missed retry-gap deadline", m_version);
+    const uint64_t effective_bound = m_logical_retry_gap_deadline_missed
+        ? 0 : m_bound_logical_retry_gap_cycles;
+    if (bounded_gap && effective > effective_bound) {
+        effective = effective_bound;
+        ++m_tcc_logical_retry_gap_backoff_clamps;
+    }
+    if (bounded_gap && m_logical_retry_gap_deadline_armed &&
+        m_test_retry_gap_extra_delay_cycles) {
+        effective = checkedBoundAdd(
+            effective, m_test_retry_gap_extra_delay_cycles,
+            "verification retry-gap extra delay");
+        ++m_tcc_test_retry_gap_delay_activations;
+    }
+    return Cycles(effective);
 }
 
 bool
@@ -4657,7 +4860,7 @@ TCCSequencer::tmCommit()
     finishCommitWait(true);
     clearTransaction(true);
     m_consecutive_conflict_aborts = 0;
-    m_restart_backoff_cycles = Cycles(1);
+    m_restart_backoff_cycles = 1;
     if (m_continuous_transactions) {
         fatal_if(!tmBegin(), "Failed to start continuous TCC transaction");
         ++m_tcc_continuous_begins;

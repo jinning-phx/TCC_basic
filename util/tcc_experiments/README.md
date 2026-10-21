@@ -248,3 +248,37 @@ The checker is an oracle, not a deadline actuator.  Passing a finite run only
 shows that the configured conditional bounds held on that run; static or
 enforced finite values for `A_attempt`, `G_restart`, and all four recovery
 phases are still required for a universal WCRT claim.
+
+## Runtime retry-gap deadline
+
+`run_tcc_retry_gap_deadline.sh` exercises the first runtime actuator for the
+outer logical-response model.  Enable it with
+`--tcc-enforce-logical-retry-gap-deadline`.  On every restartable abort it:
+
+1. clamps the requested conflict/deadline backoff to
+   `--tcc-bound-logical-retry-gap-cycles` (or to zero if the watchdog has
+   already reported a late restart);
+2. arms an independent event for `G_restart + 1` cycles after the abort;
+3. retires the deadline when the next TSTART begins;
+4. records whether the complete abort-to-TSTART interval met or missed the
+   deadline, independently of the post-hoc logical-response checker.
+
+Run the focused matrix with:
+
+```sh
+RESULT_ROOT=/path/to/results \
+    ./run_tcc_retry_gap_deadline.sh
+```
+
+The matrix includes an on-time one-cycle restart, a requested 64-cycle
+backoff clamped to `G_restart=4`, and a verification-only three-cycle delay
+inserted after that clamp.  The last case must complete correctly while the
+watchdog fires at cycle five and the later TSTART records a seven-cycle gap.
+The test-only delay is selected with
+`--tcc-test-retry-gap-extra-delay-cycles`; production runs must leave it zero.
+
+This mechanism enforces the programmable backoff part of `G_restart` and
+monitors the complete interval.  It cannot preempt an unavailable CPU thread
+or make a delayed CPU event run retroactively.  Therefore zero watchdog misses
+is required evidence for the CPU/restart-control timing assumption; a hard RTL
+guarantee still requires a bounded checkpoint-restore/restart controller.
