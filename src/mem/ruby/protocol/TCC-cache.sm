@@ -21,6 +21,16 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
        ordered="false", vnet_type="request";
    MessageBuffer * responseToCache, network="From", virtual_network="4",
        ordered="false", vnet_type="response";
+   // TCC commit traffic uses vnet 0 in both directions for publish messages
+   // and L1 acknowledgements. Directory acknowledgements use vnet 1. With
+   // SimpleNetwork physical-vnet channels these paths do not share link
+   // service with ordinary request vnet 2 or response vnet 4.
+   MessageBuffer * commitRequestFromCache, network="To", virtual_network="0",
+       ordered="true", vnet_type="request";
+   MessageBuffer * commitRequestToCache, network="From", virtual_network="0",
+       ordered="true", vnet_type="request";
+   MessageBuffer * commitResponseToCache, network="From", virtual_network="1",
+       ordered="true", vnet_type="response";
    MessageBuffer * mandatoryQueue;
 {
   state_declaration(State, desc="TCC cache states",
@@ -168,10 +178,11 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
   }
 
   out_port(requestNetwork_out, RequestMsg, requestFromCache);
+  out_port(commitRequestNetwork_out, RequestMsg, commitRequestFromCache);
 
   void tccInjectCommitData(Addr addr, uint64_t source, uint64_t order,
                            DataBlock data, int data_size) {
-    enqueue(requestNetwork_out, RequestMsg, l1_request_latency) {
+    enqueue(commitRequestNetwork_out, RequestMsg, l1_request_latency) {
       out_msg.addr := addr;
       out_msg.Type := CoherenceRequestType:TCC_COMMIT_DATA;
       out_msg.Requestor := machineID;
@@ -189,7 +200,7 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
 
   void tccInjectCommit(Addr addr, uint64_t source, uint64_t order,
                        NetDest destinations) {
-    enqueue(requestNetwork_out, RequestMsg, l1_request_latency) {
+    enqueue(commitRequestNetwork_out, RequestMsg, l1_request_latency) {
       out_msg.addr := addr;
       out_msg.Type := CoherenceRequestType:TCC_COMMIT;
       out_msg.Requestor := machineID;
@@ -205,7 +216,7 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
   }
 
   void tccInjectCommitRelease(Addr addr, uint64_t source, uint64_t order) {
-    enqueue(requestNetwork_out, RequestMsg, l1_request_latency) {
+    enqueue(commitRequestNetwork_out, RequestMsg, l1_request_latency) {
       out_msg.addr := addr;
       out_msg.Type := CoherenceRequestType:TCC_RELEASE;
       out_msg.Requestor := machineID;
@@ -226,12 +237,6 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
         TBE tbe := TBEs[in_msg.addr];
         if (in_msg.Type == CoherenceResponseType:DATA) {
           trigger(Event:Data, in_msg.addr, cache_entry, tbe);
-        } else if (in_msg.Type == CoherenceResponseType:TCC_COLLECT_ACK) {
-          trigger(Event:CommitDataAck, in_msg.addr, cache_entry, tbe);
-        } else if (in_msg.Type == CoherenceResponseType:TCC_INSTALL_ACK) {
-          trigger(Event:CommitInstallAck, in_msg.addr, cache_entry, tbe);
-        } else if (in_msg.Type == CoherenceResponseType:TCC_RELEASE_ACK) {
-          trigger(Event:CommitReleaseAck, in_msg.addr, cache_entry, tbe);
         } else {
           error("Unexpected response in basic TCC");
         }
@@ -239,9 +244,28 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
     }
   }
 
-  in_port(requestNetwork_in, RequestMsg, requestToCache, rank=0) {
-    if (requestNetwork_in.isReady(clockEdge())) {
-      peek(requestNetwork_in, RequestMsg, block_on="addr") {
+  in_port(commitResponseNetwork_in, ResponseMsg, commitResponseToCache,
+          rank=3) {
+    if (commitResponseNetwork_in.isReady(clockEdge())) {
+      peek(commitResponseNetwork_in, ResponseMsg, block_on="addr") {
+        Entry cache_entry := getL1CacheEntry(in_msg.addr);
+        TBE tbe := TBEs[in_msg.addr];
+        if (in_msg.Type == CoherenceResponseType:TCC_COLLECT_ACK) {
+          trigger(Event:CommitDataAck, in_msg.addr, cache_entry, tbe);
+        } else if (in_msg.Type == CoherenceResponseType:TCC_INSTALL_ACK) {
+          trigger(Event:CommitInstallAck, in_msg.addr, cache_entry, tbe);
+        } else if (in_msg.Type == CoherenceResponseType:TCC_RELEASE_ACK) {
+          trigger(Event:CommitReleaseAck, in_msg.addr, cache_entry, tbe);
+        } else {
+          error("Unexpected TCC response on the isolated commit vnet");
+        }
+      }
+    }
+  }
+
+  in_port(commitRequestNetwork_in, RequestMsg, commitRequestToCache, rank=2) {
+    if (commitRequestNetwork_in.isReady(clockEdge())) {
+      peek(commitRequestNetwork_in, RequestMsg, block_on="addr") {
         Entry cache_entry := getL1CacheEntry(in_msg.addr);
         TBE tbe := TBEs[in_msg.addr];
         if (in_msg.Type == CoherenceRequestType:TCC_COMMIT_ACK) {
@@ -252,7 +276,19 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
           } else {
             trigger(Event:Commit, in_msg.addr, cache_entry, tbe);
           }
-        } else if (in_msg.Type == CoherenceRequestType:WRITE) {
+        } else {
+          error("Unexpected TCC request on the isolated commit vnet");
+        }
+      }
+    }
+  }
+
+  in_port(requestNetwork_in, RequestMsg, requestToCache, rank=0) {
+    if (requestNetwork_in.isReady(clockEdge())) {
+      peek(requestNetwork_in, RequestMsg, block_on="addr") {
+        Entry cache_entry := getL1CacheEntry(in_msg.addr);
+        TBE tbe := TBEs[in_msg.addr];
+        if (in_msg.Type == CoherenceRequestType:WRITE) {
           if (in_msg.Requestor == machineID) {
             trigger(Event:OwnWrite, in_msg.addr, cache_entry, tbe);
           } else {
@@ -349,15 +385,15 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
   }
 
   action(observeCommit, "tc", desc="Track conflict on commit address") {
-    peek(requestNetwork_in, RequestMsg) {
+    peek(commitRequestNetwork_in, RequestMsg) {
       sequencer.tccObserveCommitLine(
           in_msg.addr, in_msg.Data, in_msg.DataOffset);
     }
   }
 
   action(sendPublishAck, "tpa", desc="Acknowledge commit publication") {
-    peek(requestNetwork_in, RequestMsg) {
-      enqueue(requestNetwork_out, RequestMsg, l1_request_latency) {
+    peek(commitRequestNetwork_in, RequestMsg) {
+      enqueue(commitRequestNetwork_out, RequestMsg, l1_request_latency) {
         out_msg.addr := address;
         out_msg.Type := CoherenceRequestType:TCC_COMMIT_ACK;
         out_msg.Requestor := machineID;
@@ -372,28 +408,28 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
   }
 
   action(observeCommitDataAck, "tcda", desc="Complete collect acknowledgement") {
-    peek(responseNetwork_in, ResponseMsg) {
+    peek(commitResponseNetwork_in, ResponseMsg) {
       sequencer.tccObserveCommitDataAck(
           in_msg.addr, in_msg.DataOffset);
     }
   }
 
   action(observeCommitInstallAck, "tcia", desc="Complete install acknowledgement") {
-    peek(responseNetwork_in, ResponseMsg) {
+    peek(commitResponseNetwork_in, ResponseMsg) {
       sequencer.tccObserveCommitInstallAck(
           in_msg.addr, in_msg.DataOffset);
     }
   }
 
   action(observeCommitReleaseAck, "tcra", desc="Complete release acknowledgement") {
-    peek(responseNetwork_in, ResponseMsg) {
+    peek(commitResponseNetwork_in, ResponseMsg) {
       sequencer.tccObserveCommitReleaseAck(
           in_msg.addr, in_msg.DataOffset);
     }
   }
 
   action(observeCommitPublishAck, "tcpa", desc="Complete L1 publish acknowledgement") {
-    peek(requestNetwork_in, RequestMsg) {
+    peek(commitRequestNetwork_in, RequestMsg) {
       sequencer.tccObserveCommitPublishAck(
           in_msg.addr, in_msg.DataOffset);
     }
@@ -464,6 +500,16 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
   action(popRequest, "pr", desc="Pop commit/update request") {
     Tick delay := requestNetwork_in.dequeue(clockEdge());
     profileMsgDelay(2, ticksToCycles(delay));
+  }
+
+  action(popCommitRequest, "pcr", desc="Pop isolated commit request") {
+    Tick delay := commitRequestNetwork_in.dequeue(clockEdge());
+    profileMsgDelay(0, ticksToCycles(delay));
+  }
+
+  action(popCommitResponse, "pcs", desc="Pop isolated commit response") {
+    Tick delay := commitResponseNetwork_in.dequeue(clockEdge());
+    profileMsgDelay(1, ticksToCycles(delay));
   }
 
   action(popResponse, "ps", desc="Pop data response") {
@@ -607,7 +653,7 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
     observeCommit;
     deallocateLine;
     sendPublishAck;
-    popRequest;
+    popCommitRequest;
     wakeAddress;
     wakeAll;
   }
@@ -615,76 +661,76 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
   transition(I, Commit) {
     observeCommit;
     sendPublishAck;
-    popRequest;
+    popCommitRequest;
   }
 
   transition({I, V}, OwnCommit) {
     sendPublishAck;
-    popRequest;
+    popCommitRequest;
   }
 
   transition({I, V, IL, II, IW, ILP, IIP, IWP}, CommitPublishAck) {
     observeCommitPublishAck;
-    popRequest;
+    popCommitRequest;
   }
 
   transition({I, V, IL, II, IW, ILP, IIP, IWP}, CommitDataAck) {
     observeCommitDataAck;
-    popResponse;
+    popCommitResponse;
   }
 
   transition({I, V, IL, II, IW, ILP, IIP, IWP}, CommitInstallAck) {
     observeCommitInstallAck;
-    popResponse;
+    popCommitResponse;
   }
 
   transition({I, V, IL, II, IW, ILP, IIP, IWP}, CommitReleaseAck) {
     observeCommitReleaseAck;
-    popResponse;
+    popCommitResponse;
   }
 
   transition(IL, Commit, ILP) {
     observeCommit;
     sendPublishAck;
-    popRequest;
+    popCommitRequest;
   }
 
   transition(II, Commit, IIP) {
     observeCommit;
     sendPublishAck;
-    popRequest;
+    popCommitRequest;
   }
 
   transition(IW, Commit, IWP) {
     observeCommit;
     sendPublishAck;
-    popRequest;
+    popCommitRequest;
   }
 
   transition({ILP, IIP, IWP}, Commit) {
     observeCommit;
     sendPublishAck;
-    popRequest;
+    popCommitRequest;
   }
 
   transition(IL, OwnCommit, ILP) {
     sendPublishAck;
-    popRequest;
+    popCommitRequest;
   }
 
   transition(II, OwnCommit, IIP) {
     sendPublishAck;
-    popRequest;
+    popCommitRequest;
   }
 
   transition(IW, OwnCommit, IWP) {
     sendPublishAck;
-    popRequest;
+    popCommitRequest;
   }
 
   transition({ILP, IIP, IWP}, OwnCommit) {
     sendPublishAck;
-    popRequest;
+    popCommitRequest;
   }
 
   transition({IL, II, IW, ILP, IIP, IWP}, OtherWrite) {

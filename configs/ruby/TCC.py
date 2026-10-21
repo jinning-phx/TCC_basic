@@ -6,6 +6,7 @@ import math
 import m5
 from m5.defines import buildEnv
 from m5.objects import *
+from m5.util import panic
 
 from .Ruby import create_directories, create_topology, send_evicts
 
@@ -222,6 +223,14 @@ def define_options(parser):
         ),
     )
     parser.add_argument(
+        "--tcc-isolated-commit-network", action="store_true",
+        help=(
+            "require the predictable commit transport profile: dedicated "
+            "TCC request/ack vnets on a SimpleNetwork Crossbar with one "
+            "physical channel per vnet"
+        ),
+    )
+    parser.add_argument(
         "--tcc-bound-collect-cycles-per-line", type=int, default=0,
         help="worst-case collect service assumption per write-set line",
     )
@@ -330,6 +339,24 @@ def create_system(
         panic("This script requires a TCC-family protocol.")
     if full_system or dma_ports:
         panic("The independent TCC protocol currently supports SE mode only.")
+    if options.tcc_isolated_commit_network:
+        if options.network != "simple":
+            panic("TCC isolated commit transport requires --network=simple")
+        if not options.simple_physical_channels:
+            panic(
+                "TCC isolated commit transport requires "
+                "--simple-physical-channels"
+            )
+        if options.topology != "Crossbar":
+            panic(
+                "TCC isolated commit transport currently requires "
+                "--topology=Crossbar"
+            )
+        if not options.tcc_fail_stop_protected_service_deadlines:
+            panic(
+                "TCC isolated commit transport requires protected service "
+                "fail-stop deadlines"
+            )
 
     # Shared memory is authoritative. Transactional stores stay private in the
     # TCC sequencer and successful commits publish through TCC_COMMIT packets.
@@ -541,6 +568,12 @@ def create_system(
         l1_cntrl.requestToCache.in_port = ruby_system.network.out_port
         l1_cntrl.responseToCache = MessageBuffer(ordered=True)
         l1_cntrl.responseToCache.in_port = ruby_system.network.out_port
+        l1_cntrl.commitRequestFromCache = MessageBuffer(ordered=True)
+        l1_cntrl.commitRequestFromCache.out_port = ruby_system.network.in_port
+        l1_cntrl.commitRequestToCache = MessageBuffer(ordered=True)
+        l1_cntrl.commitRequestToCache.in_port = ruby_system.network.out_port
+        l1_cntrl.commitResponseToCache = MessageBuffer(ordered=True)
+        l1_cntrl.commitResponseToCache.in_port = ruby_system.network.out_port
 
         cpu_sequencers.append(cpu_seq)
         l1_cntrl_nodes.append(l1_cntrl)
@@ -557,6 +590,10 @@ def create_system(
         dir_cntrl.requestToDir.in_port = ruby_system.network.out_port
         dir_cntrl.responseFromDir = MessageBuffer(ordered=True)
         dir_cntrl.responseFromDir.out_port = ruby_system.network.in_port
+        dir_cntrl.commitRequestToDir = MessageBuffer(ordered=True)
+        dir_cntrl.commitRequestToDir.in_port = ruby_system.network.out_port
+        dir_cntrl.commitResponseFromDir = MessageBuffer(ordered=True)
+        dir_cntrl.commitResponseFromDir.out_port = ruby_system.network.in_port
         dir_cntrl.requestToMemory = MessageBuffer()
         dir_cntrl.responseFromMemory = MessageBuffer()
 

@@ -14,6 +14,10 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
        ordered="false", vnet_type="request";
    MessageBuffer * responseFromDir, network="To", virtual_network="4",
        ordered="false", vnet_type="response";
+   MessageBuffer * commitRequestToDir, network="From", virtual_network="0",
+       ordered="true", vnet_type="request";
+   MessageBuffer * commitResponseFromDir, network="To", virtual_network="1",
+       ordered="true", vnet_type="response";
    MessageBuffer * requestToMemory;
    MessageBuffer * responseFromMemory;
 {
@@ -124,12 +128,13 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   }
 
   out_port(responseNetwork_out, ResponseMsg, responseFromDir);
+  out_port(commitResponseNetwork_out, ResponseMsg, commitResponseFromDir);
   out_port(memQueue_out, MemoryMsg, requestToMemory);
 
-  // Memory completions must win over new cache requests.  In SLICC, larger
-  // ranks have higher priority; wakeUpBuffers() then wakes ports below the
-  // currently executing rank.  Keeping requests at rank 0 is also required
-  // so a rank-1 memory completion can wake same-line requests stalled here.
+  // Memory completions must win over both commit and ordinary cache requests.
+  // In SLICC, larger ranks have higher priority; wakeUpBuffers() then wakes
+  // ports below the currently executing rank. Memory therefore uses rank 3,
+  // isolated commit traffic rank 2, and ordinary requests rank 0.
   in_port(requestNetwork_in, RequestMsg, requestToDir, rank=0) {
     if (requestNetwork_in.isReady(clockEdge())) {
       peek(requestNetwork_in, RequestMsg) {
@@ -139,12 +144,6 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
           trigger(Event:Read, in_msg.addr, tbe);
         } else if (in_msg.Type == CoherenceRequestType:WRITE) {
           trigger(Event:Write, in_msg.addr, tbe);
-        } else if (in_msg.Type == CoherenceRequestType:TCC_COMMIT_DATA) {
-          trigger(Event:CommitData, in_msg.addr, tbe);
-        } else if (in_msg.Type == CoherenceRequestType:TCC_COMMIT) {
-          trigger(Event:Publish, in_msg.addr, tbe);
-        } else if (in_msg.Type == CoherenceRequestType:TCC_RELEASE) {
-          trigger(Event:Release, in_msg.addr, tbe);
         } else {
           error("Unexpected request at TCC shared-memory endpoint");
         }
@@ -152,7 +151,26 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     }
   }
 
-  in_port(memQueue_in, MemoryMsg, responseFromMemory, rank=1) {
+  // Commit requests outrank ordinary cache traffic at the endpoint. The
+  // physical-vnet profile separately isolates their link service.
+  in_port(commitRequestNetwork_in, RequestMsg, commitRequestToDir, rank=2) {
+    if (commitRequestNetwork_in.isReady(clockEdge())) {
+      peek(commitRequestNetwork_in, RequestMsg) {
+        TBE tbe := TBEs[in_msg.addr];
+        if (in_msg.Type == CoherenceRequestType:TCC_COMMIT_DATA) {
+          trigger(Event:CommitData, in_msg.addr, tbe);
+        } else if (in_msg.Type == CoherenceRequestType:TCC_COMMIT) {
+          trigger(Event:Publish, in_msg.addr, tbe);
+        } else if (in_msg.Type == CoherenceRequestType:TCC_RELEASE) {
+          trigger(Event:Release, in_msg.addr, tbe);
+        } else {
+          error("Unexpected TCC request on the isolated commit vnet");
+        }
+      }
+    }
+  }
+
+  in_port(memQueue_in, MemoryMsg, responseFromMemory, rank=3) {
     if (memQueue_in.isReady(clockEdge())) {
       peek(memQueue_in, MemoryMsg) {
         if (in_msg.Type == MemoryRequestType:MEMORY_READ) {
@@ -209,7 +227,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   }
 
   action(allocateCommitTBE, "ac", desc="Privately collect commit data") {
-    peek(requestNetwork_in, RequestMsg) {
+    peek(commitRequestNetwork_in, RequestMsg) {
       check_allocate(TBEs);
       TBEs.allocate(address);
       set_tbe(TBEs[address]);
@@ -226,7 +244,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   }
 
   action(checkCommitIdentity, "cci", desc="Match publish/release to collected line") {
-    peek(requestNetwork_in, RequestMsg) {
+    peek(commitRequestNetwork_in, RequestMsg) {
       assert(tbe.PendingRequestor == in_msg.Requestor);
       assert(tbe.CommitSource == in_msg.Data);
       assert(tbe.CommitOrder == in_msg.DataOffset);
@@ -247,6 +265,20 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
 
   action(queueWrite, "qw", desc="Write authoritative memory") {
     peek(requestNetwork_in, RequestMsg) {
+      enqueue(memQueue_out, MemoryMsg, to_mem_ctrl_latency) {
+        out_msg.addr := address + tbe.DataOffset;
+        out_msg.Type := MemoryRequestType:MEMORY_WB;
+        out_msg.Sender := in_msg.Requestor;
+        out_msg.MessageSize := MessageSizeType:Writeback_Data;
+        out_msg.DataBlk := tbe.DataBlk;
+        out_msg.Len := tbe.DataSize;
+      }
+    }
+  }
+
+  action(queueCommitWrite, "qcw",
+         desc="Publish an isolated commit line to authoritative memory") {
+    peek(commitRequestNetwork_in, RequestMsg) {
       enqueue(memQueue_out, MemoryMsg, to_mem_ctrl_latency) {
         out_msg.addr := address + tbe.DataOffset;
         out_msg.Type := MemoryRequestType:MEMORY_WB;
@@ -306,8 +338,8 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   }
 
   action(sendCollectAck, "sca", desc="Acknowledge private line collection") {
-    peek(requestNetwork_in, RequestMsg) {
-      enqueue(responseNetwork_out, ResponseMsg, directory_latency) {
+    peek(commitRequestNetwork_in, RequestMsg) {
+      enqueue(commitResponseNetwork_out, ResponseMsg, directory_latency) {
         out_msg.addr := address;
         out_msg.Type := CoherenceResponseType:TCC_COLLECT_ACK;
         out_msg.Sender := machineID;
@@ -321,7 +353,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   }
 
   action(sendInstallAck, "sia", desc="Acknowledge published line installation") {
-    enqueue(responseNetwork_out, ResponseMsg, directory_latency) {
+    enqueue(commitResponseNetwork_out, ResponseMsg, directory_latency) {
       out_msg.addr := address;
       out_msg.Type := CoherenceResponseType:TCC_INSTALL_ACK;
       out_msg.Sender := machineID;
@@ -334,8 +366,8 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   }
 
   action(sendReleaseAck, "sra", desc="Acknowledge atomic line release") {
-    peek(requestNetwork_in, RequestMsg) {
-      enqueue(responseNetwork_out, ResponseMsg, directory_latency) {
+    peek(commitRequestNetwork_in, RequestMsg) {
+      enqueue(commitResponseNetwork_out, ResponseMsg, directory_latency) {
         out_msg.addr := address;
         out_msg.Type := CoherenceResponseType:TCC_RELEASE_ACK;
         out_msg.Sender := machineID;
@@ -366,6 +398,10 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     requestNetwork_in.dequeue(clockEdge());
   }
 
+  action(popCommitRequest, "pcr", desc="Pop isolated commit request") {
+    commitRequestNetwork_in.dequeue(clockEdge());
+  }
+
   action(popMemory, "pm", desc="Pop memory response") {
     // gem5 v25 memory ports may have a response waiting for queue space.
     // This helper dequeues and sends the required retry notification.
@@ -379,6 +415,10 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
 
   action(stallRequest, "sr", desc="Retry serialized same-line traffic") {
     stall_and_wait(requestNetwork_in, address);
+  }
+
+  action(stallCommitRequest, "scr", desc="Retry isolated commit traffic") {
+    stall_and_wait(commitRequestNetwork_in, address);
   }
 
   action(wakeAddress, "wa", desc="Wake serialized requests") {
@@ -433,19 +473,19 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   }
 
   transition(W, CommitData) {
-    stallRequest;
+    stallCommitRequest;
   }
 
   transition(I, CommitData, C) {
     allocateCommitTBE;
     sendCollectAck;
-    popRequest;
+    popCommitRequest;
   }
 
   transition(C, Publish, P) {
     checkCommitIdentity;
-    queueWrite;
-    popRequest;
+    queueCommitWrite;
+    popCommitRequest;
   }
 
   transition(P, MemoryAck, A) {
@@ -456,20 +496,24 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   transition(A, Release, I) {
     checkCommitIdentity;
     sendReleaseAck;
-    popRequest;
+    popCommitRequest;
     deallocateTBE;
     wakeAllAddress;
   }
 
-  transition({R, C, P, A}, {Read, Write, CommitData}) {
+  transition({R, C, P, A}, {Read, Write}) {
     stallRequest;
+  }
+
+  transition({R, C, P, A}, CommitData) {
+    stallCommitRequest;
   }
 
   transition({R, W, P, A}, Publish) {
-    stallRequest;
+    stallCommitRequest;
   }
 
   transition({R, W, C, P}, Release) {
-    stallRequest;
+    stallCommitRequest;
   }
 }
