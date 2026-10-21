@@ -123,4 +123,3 @@ The next behavior-changing step should therefore be explicit and narrow:
 2. keep the existing commit/FIFO/network actuators for `A_terminal`;
 3. run positive, boundary, and over-budget negative controls before enabling
    the execution deadline in application experiments.
-
