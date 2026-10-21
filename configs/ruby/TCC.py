@@ -162,6 +162,17 @@ def define_options(parser):
         help="restartable-abort-to-next-TSTART bound in a logical transaction",
     )
     parser.add_argument(
+        "--tcc-enforce-logical-execution-deadline", action="store_true",
+        help=(
+            "abort and retry an ordinary attempt when its TSTART-to-first-"
+            "TCOMMIT execution phase exceeds the configured budget"
+        ),
+    )
+    parser.add_argument(
+        "--tcc-bound-logical-execution-cycles", type=int, default=0,
+        help="ordinary TSTART-to-first-TCOMMIT execution budget",
+    )
+    parser.add_argument(
         "--tcc-enforce-logical-retry-gap-deadline", action="store_true",
         help=(
             "clamp scheduled restart backoff to the configured logical "
@@ -410,6 +421,12 @@ def create_system(
             ),
             tcc_bound_logical_retry_gap_cycles=(
                 options.tcc_bound_logical_retry_gap_cycles
+            ),
+            tcc_enforce_logical_execution_deadline=(
+                options.tcc_enforce_logical_execution_deadline
+            ),
+            tcc_bound_logical_execution_cycles=(
+                options.tcc_bound_logical_execution_cycles
             ),
             tcc_enforce_logical_retry_gap_deadline=(
                 options.tcc_enforce_logical_retry_gap_deadline

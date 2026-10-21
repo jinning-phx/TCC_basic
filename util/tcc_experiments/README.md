@@ -302,3 +302,35 @@ commit deferral, retry priority, FIFO/token arbitration, data preparation, or
 packet/network wait). `TCC_ATTEMPT_PHASE` traces carry the two phase lengths
 and, where available, the blocking core and transaction serial. This stage is
 observational and does not impose an execution deadline.
+
+## Ordinary execution-phase deadline
+
+`run_tcc_execution_deadline.sh` turns the ordinary `A_exec` term into a
+runtime control. Enable it with
+`--tcc-enforce-logical-execution-deadline` and set the budget with
+`--tcc-bound-logical-execution-cycles`. Each ordinary TSTART arms a
+generation-tagged watchdog for `A_exec + 1` cycles. The first TCOMMIT retires
+an on-time watchdog; a late terminal request or watchdog event produces one
+restartable deadline abort. Once the configured retry limit is reached, the
+serialized recovery attempt is deliberately excluded and remains covered by
+the existing `P_pre-token/W_token/E_protected/C_commit` bounds.
+
+```sh
+RESULT_ROOT=/path/to/results \
+    ./run_tcc_execution_deadline.sh
+```
+
+The five cases check on-time retirement, a watchdog abort followed by a
+correct serialized recovery commit, token acquisition by an empty recovery,
+cancellation by a real RAW-conflict abort, and cancellation by a
+program-requested explicit abort. The last case also checks that a plain
+TMABORT is never converted into an automatic retry.
+
+This actuator bounds `A_exec`, not the complete ordinary attempt. A complete
+bound still requires a separately justified or enforced `A_terminal`, plus
+the retry-gap and recovery-phase assumptions in the composed formula:
+
+```text
+L_logical <= R * (A_exec + A_terminal + G_restart)
+             + (P_pre-token + W_token + E_protected + C_commit)
+```

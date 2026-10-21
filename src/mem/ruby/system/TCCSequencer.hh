@@ -214,6 +214,9 @@ class TCCSequencer : public Sequencer
     void recordRestartableAbort(bool conflict, bool deadline);
     void finishRetryEpisode(bool committed);
     void startLogicalResponseAttempt();
+    void armLogicalExecutionDeadline();
+    void retireLogicalExecutionDeadline(bool terminal_request);
+    bool expireLogicalExecutionDeadline(bool asynchronous);
     void recordLogicalResponseAbort(
         bool restartable, bool entered_commit, bool conflict,
         bool outstanding, bool deadline);
@@ -267,6 +270,8 @@ class TCCSequencer : public Sequencer
     const bool m_logical_response_bound_check;
     const unsigned m_bound_logical_attempt_cycles;
     const unsigned m_bound_logical_retry_gap_cycles;
+    const bool m_enforce_logical_execution_deadline;
+    const unsigned m_bound_logical_execution_cycles;
     const bool m_enforce_logical_retry_gap_deadline;
     const bool m_token_hold_bound_check;
     const unsigned m_bound_collect_cycles_per_line;
@@ -401,6 +406,7 @@ class TCCSequencer : public Sequencer
     bool m_logical_response_active = false;
     bool m_logical_response_gap_pending = false;
     bool m_logical_response_invalid_recovery_abort = false;
+    bool m_logical_execution_deadline_armed = false;
     bool m_logical_retry_gap_deadline_armed = false;
     bool m_logical_retry_gap_deadline_missed = false;
     Tick m_logical_response_start_tick = 0;
@@ -409,6 +415,8 @@ class TCCSequencer : public Sequencer
     Tick m_logical_response_gap_ticks = 0;
     uint64_t m_logical_response_attempt_count = 0;
     uint64_t m_logical_response_gap_count = 0;
+    uint64_t m_logical_execution_deadline_generation = 0;
+    Tick m_logical_execution_deadline_start_tick = 0;
     uint64_t m_logical_retry_gap_deadline_generation = 0;
     Tick m_logical_retry_gap_deadline_abort_tick = 0;
     uint64_t m_current_packet_wait_cycles = 0;
@@ -603,6 +611,16 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_max_logical_attempt_cycles;
     statistics::Scalar m_tcc_logical_attempt_bound_checks;
     statistics::Scalar m_tcc_logical_attempt_bound_violations;
+    statistics::Scalar m_tcc_configured_logical_execution_bound_cycles;
+    statistics::Scalar m_tcc_logical_execution_deadline_arms;
+    statistics::Scalar m_tcc_logical_execution_deadline_met_commits;
+    statistics::Scalar m_tcc_logical_execution_deadline_cancellations;
+    statistics::Scalar m_tcc_logical_execution_deadline_aborts;
+    statistics::Scalar m_tcc_logical_execution_deadline_event_aborts;
+    statistics::Scalar m_tcc_logical_execution_deadline_synchronous_aborts;
+    statistics::Scalar m_tcc_logical_execution_deadline_stale_events;
+    statistics::Scalar m_tcc_logical_execution_deadline_recovery_exclusions;
+    statistics::Scalar m_tcc_max_logical_execution_deadline_abort_cycles;
     statistics::Scalar m_tcc_logical_attempt_phase_samples;
     statistics::Scalar m_tcc_logical_attempt_execution_cycles;
     statistics::Scalar m_tcc_max_logical_attempt_execution_cycles;

@@ -92,6 +92,10 @@ TCCSequencer::TCCSequencer(const Params &p)
           p.tcc_bound_logical_attempt_cycles),
       m_bound_logical_retry_gap_cycles(
           p.tcc_bound_logical_retry_gap_cycles),
+      m_enforce_logical_execution_deadline(
+          p.tcc_enforce_logical_execution_deadline),
+      m_bound_logical_execution_cycles(
+          p.tcc_bound_logical_execution_cycles),
       m_enforce_logical_retry_gap_deadline(
           p.tcc_enforce_logical_retry_gap_deadline),
       m_token_hold_bound_check(p.tcc_token_hold_bound_check),
@@ -472,6 +476,28 @@ TCCSequencer::TCCSequencer(const Params &p)
                "ordinary attempts checked against their configured bound"),
       ADD_STAT(m_tcc_logical_attempt_bound_violations,
                "ordinary attempts exceeding their configured bound"),
+      ADD_STAT(m_tcc_configured_logical_execution_bound_cycles,
+               "configured ordinary TSTART-to-first-TCOMMIT deadline"),
+      ADD_STAT(m_tcc_logical_execution_deadline_arms,
+               "ordinary attempts protected by an execution deadline"),
+      ADD_STAT(m_tcc_logical_execution_deadline_met_commits,
+               "first TCOMMIT requests reaching the execution deadline "
+               "on time"),
+      ADD_STAT(m_tcc_logical_execution_deadline_cancellations,
+               "execution deadlines cancelled by another early terminal"),
+      ADD_STAT(m_tcc_logical_execution_deadline_aborts,
+               "ordinary attempts aborted after exceeding execution budget"),
+      ADD_STAT(m_tcc_logical_execution_deadline_event_aborts,
+               "execution deadline aborts initiated by the watchdog event"),
+      ADD_STAT(m_tcc_logical_execution_deadline_synchronous_aborts,
+               "execution deadline aborts detected at TCOMMIT or abort"),
+      ADD_STAT(m_tcc_logical_execution_deadline_stale_events,
+               "execution deadline events retired before they fired"),
+      ADD_STAT(m_tcc_logical_execution_deadline_recovery_exclusions,
+               "serialized recovery attempts excluded from ordinary "
+               "execution deadlines"),
+      ADD_STAT(m_tcc_max_logical_execution_deadline_abort_cycles,
+               "maximum elapsed execution cycles at a deadline abort"),
       ADD_STAT(m_tcc_logical_attempt_phase_samples,
                "ordinary attempts with execution/terminal decomposition"),
       ADD_STAT(m_tcc_logical_attempt_execution_cycles,
@@ -891,6 +917,19 @@ TCCSequencer::TCCSequencer(const Params &p)
                  !m_logical_response_bound_check,
              "Logical retry-gap deadline enforcement requires logical "
              "response bound checking");
+    fatal_if(m_enforce_logical_execution_deadline &&
+                 !m_logical_response_bound_check,
+             "Logical execution deadline enforcement requires logical "
+             "response bound checking");
+    fatal_if(!m_enforce_logical_execution_deadline &&
+                 m_bound_logical_execution_cycles,
+             "A logical execution budget requires execution deadline "
+             "enforcement");
+    fatal_if(m_enforce_logical_execution_deadline &&
+                 m_bound_logical_execution_cycles >
+                     m_bound_logical_attempt_cycles,
+             "The logical execution budget cannot exceed the complete "
+             "ordinary-attempt bound");
     fatal_if(m_test_retry_gap_extra_delay_cycles &&
                  !m_enforce_logical_retry_gap_deadline,
              "The retry-gap test delay requires retry-gap deadline "
@@ -934,6 +973,10 @@ TCCSequencer::TCCSequencer(const Params &p)
             static_cast<uint64_t>(
                 m_tcc_configured_recovery_total_bound_cycles.value()),
             "logical retries + final recovery bound");
+    }
+    if (m_enforce_logical_execution_deadline) {
+        m_tcc_configured_logical_execution_bound_cycles =
+            m_bound_logical_execution_cycles;
     }
     fatal_if(m_token_hold_bound_check &&
                  (!m_bound_collect_cycles_per_line ||
@@ -1625,7 +1668,9 @@ TCCSequencer::tmBegin()
         return false;
     fatal_if(m_fifo_queue_active || m_fifo_admission_valid ||
                  m_fifo_idle_head_deadline_armed ||
-                 m_fifo_handoff_deadline_armed || m_token_hold_active,
+                 m_fifo_handoff_deadline_armed || m_token_hold_active ||
+                 m_logical_execution_deadline_armed ||
+                 m_logical_execution_deadline_start_tick,
              "TCC context %u began with stale arbiter state", m_version);
     m_tm_active = true;
     m_doomed = false;
@@ -1727,6 +1772,7 @@ TCCSequencer::tmBegin()
     m_begin_tick = curTick();
     m_begin_instruction = currentInstructionCount();
     startLogicalResponseAttempt();
+    armLogicalExecutionDeadline();
     m_conflict_recorded_this_transaction = false;
     m_read_versions.clear();
     m_write_buffer.clear();
@@ -2679,6 +2725,136 @@ TCCSequencer::finishRetryEpisode(bool committed)
 }
 
 void
+TCCSequencer::armLogicalExecutionDeadline()
+{
+    if (!m_enforce_logical_execution_deadline)
+        return;
+    if (m_retry_bound_recovery_active) {
+        ++m_tcc_logical_execution_deadline_recovery_exclusions;
+        return;
+    }
+
+    fatal_if(m_logical_execution_deadline_armed || !m_tm_active ||
+                 !m_execution_phase_active || m_commit_waiting ||
+                 m_begin_tick != curTick(),
+             "TCC context %u armed an invalid logical execution deadline",
+             m_version);
+    fatal_if(m_logical_execution_deadline_generation ==
+                 std::numeric_limits<uint64_t>::max(),
+             "TCC context %u exhausted logical execution deadline "
+             "generations", m_version);
+
+    ++m_logical_execution_deadline_generation;
+    m_logical_execution_deadline_armed = true;
+    m_logical_execution_deadline_start_tick = m_begin_tick;
+    const uint64_t generation = m_logical_execution_deadline_generation;
+    const uint64_t serial = m_transaction_serial;
+    const Tick start_tick = m_begin_tick;
+    ++m_tcc_logical_execution_deadline_arms;
+
+    const uint64_t delay = checkedBoundAdd(
+        static_cast<uint64_t>(m_bound_logical_execution_cycles), 1,
+        "logical execution deadline edge");
+    schedule(new EventFunctionWrapper(
+        [this, generation, serial, start_tick] {
+            if (!m_logical_execution_deadline_armed ||
+                generation != m_logical_execution_deadline_generation) {
+                ++m_tcc_logical_execution_deadline_stale_events;
+                return;
+            }
+            fatal_if(!m_tm_active || !m_execution_phase_active ||
+                         m_commit_waiting ||
+                         serial != m_transaction_serial ||
+                         start_tick != m_begin_tick ||
+                         start_tick !=
+                             m_logical_execution_deadline_start_tick,
+                     "TCC context %u retained a live execution deadline "
+                     "for a different transaction or phase", m_version);
+            fatal_if(!expireLogicalExecutionDeadline(true),
+                     "TCC context %u logical execution deadline event fired "
+                     "before the configured bound elapsed", m_version);
+            tmAbort(false, false, false, true);
+            pseudo_inst::scheduleTmConflictRestart(m_version, false);
+        }, "TCC logical execution deadline"),
+        clockEdge(Cycles(delay)));
+}
+
+void
+TCCSequencer::retireLogicalExecutionDeadline(bool terminal_request)
+{
+    if (!m_logical_execution_deadline_armed)
+        return;
+
+    fatal_if(!m_enforce_logical_execution_deadline || !m_tm_active ||
+                 !m_execution_phase_active ||
+                 m_logical_execution_deadline_start_tick != m_begin_tick ||
+                 curTick() < m_begin_tick,
+             "TCC context %u retired an invalid logical execution deadline",
+             m_version);
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_begin_tick));
+    fatal_if(cycles > m_bound_logical_execution_cycles,
+             "TCC context %u retired an expired logical execution deadline",
+             m_version);
+    fatal_if(m_logical_execution_deadline_generation ==
+                 std::numeric_limits<uint64_t>::max(),
+             "TCC context %u exhausted logical execution deadline "
+             "generations", m_version);
+
+    m_logical_execution_deadline_armed = false;
+    m_logical_execution_deadline_start_tick = 0;
+    ++m_logical_execution_deadline_generation;
+    if (terminal_request)
+        ++m_tcc_logical_execution_deadline_met_commits;
+    else
+        ++m_tcc_logical_execution_deadline_cancellations;
+}
+
+bool
+TCCSequencer::expireLogicalExecutionDeadline(bool asynchronous)
+{
+    if (!m_logical_execution_deadline_armed)
+        return false;
+
+    fatal_if(!m_enforce_logical_execution_deadline || !m_tm_active ||
+                 !m_execution_phase_active || m_commit_waiting ||
+                 m_logical_execution_deadline_start_tick != m_begin_tick ||
+                 curTick() < m_begin_tick,
+             "TCC context %u checked an invalid logical execution deadline",
+             m_version);
+    const uint64_t cycles = static_cast<uint64_t>(
+        ticksToCycles(curTick() - m_begin_tick));
+    if (cycles <= m_bound_logical_execution_cycles)
+        return false;
+    fatal_if(m_logical_execution_deadline_generation ==
+                 std::numeric_limits<uint64_t>::max(),
+             "TCC context %u exhausted logical execution deadline "
+             "generations", m_version);
+
+    m_logical_execution_deadline_armed = false;
+    m_logical_execution_deadline_start_tick = 0;
+    ++m_logical_execution_deadline_generation;
+    ++m_tcc_logical_execution_deadline_aborts;
+    if (asynchronous)
+        ++m_tcc_logical_execution_deadline_event_aborts;
+    else
+        ++m_tcc_logical_execution_deadline_synchronous_aborts;
+    if (cycles >
+        m_tcc_max_logical_execution_deadline_abort_cycles.value()) {
+        m_tcc_max_logical_execution_deadline_abort_cycles = cycles;
+    }
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"EXECUTION_DEADLINE_ABORT\","
+            "\"core\":%u,\"tx\":%llu,\"elapsed\":%llu,\"bound\":%u,"
+            "\"source\":\"%s\"}\n", m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(cycles),
+            m_bound_logical_execution_cycles,
+            asynchronous ? "event" : "terminal");
+    return true;
+}
+
+void
 TCCSequencer::startLogicalResponseAttempt()
 {
     if (!m_logical_response_bound_check)
@@ -3240,6 +3416,29 @@ TCCSequencer::validateTransactionState(const char *where) const
              "TCC invariant failure at %s: context %u retained retry-gap "
              "deadline state while enforcement is disabled", where,
              m_version);
+    fatal_if(!m_enforce_logical_execution_deadline &&
+                 (m_logical_execution_deadline_armed ||
+                  m_logical_execution_deadline_start_tick),
+             "TCC invariant failure at %s: context %u retained execution "
+             "deadline state while enforcement is disabled", where,
+             m_version);
+    fatal_if(m_logical_execution_deadline_armed &&
+                 (!m_tm_active || !m_execution_phase_active ||
+                  m_commit_waiting || m_retry_bound_recovery_active ||
+                  m_logical_execution_deadline_start_tick != m_begin_tick ||
+                  m_begin_tick > curTick()),
+             "TCC invariant failure at %s: context %u retained an invalid "
+             "logical execution deadline", where, m_version);
+    fatal_if(!m_logical_execution_deadline_armed &&
+                 m_logical_execution_deadline_start_tick,
+             "TCC invariant failure at %s: context %u retained an execution "
+             "deadline tick without an armed watchdog", where, m_version);
+    fatal_if(m_enforce_logical_execution_deadline && m_tm_active &&
+                 m_execution_phase_active &&
+                 !m_retry_bound_recovery_active &&
+                 !m_logical_execution_deadline_armed,
+             "TCC invariant failure at %s: context %u has an unprotected "
+             "ordinary execution phase", where, m_version);
     fatal_if(m_enforce_logical_retry_gap_deadline &&
                  (m_logical_response_gap_pending !=
                       (m_logical_retry_gap_deadline_armed ||
@@ -3548,6 +3747,10 @@ TCCSequencer::recordTerminalEvent()
 void
 TCCSequencer::clearTransaction(bool committed)
 {
+    fatal_if(m_logical_execution_deadline_armed ||
+                 m_logical_execution_deadline_start_tick,
+             "TCC context %u cleared a transaction with a live logical "
+             "execution deadline", m_version);
     finishRetryBoundRecoveryTiming(committed);
     finishExecutionPhase();
     finishTokenWait();
@@ -3629,6 +3832,8 @@ TCCSequencer::clearTransaction(bool committed)
     m_retry_bound_recovery_token_request_tick = 0;
     m_retry_bound_recovery_token_acquire_tick = 0;
     m_retry_bound_recovery_commit_tick = 0;
+    m_logical_execution_deadline_armed = false;
+    m_logical_execution_deadline_start_tick = 0;
     m_packet_wait_start_tick = 0;
     m_commit_service_wait_start_tick = 0;
     m_fifo_enqueue_tick = 0;
@@ -3674,6 +3879,22 @@ TCCSequencer::tmAbort(
     fatal_if(m_commit_data_sent,
              "Cannot abort TCC context %u after commit-data collection began",
              m_version);
+    const bool restartable_entry =
+        conflict || outstanding || restart || deadline;
+    if (restartable_entry && expireLogicalExecutionDeadline(false)) {
+        // At a same-tick terminal/deadline race, the elapsed execution budget
+        // is authoritative.  Count one restartable deadline abort rather than
+        // allowing a late restartable boundary to bypass the budget.  A plain
+        // program-requested TMABORT is deliberately excluded: its caller
+        // discards the checkpoint instead of scheduling a retry, so converting
+        // it into a deadline abort here would violate the caller contract.
+        conflict = false;
+        outstanding = false;
+        restart = false;
+        deadline = true;
+    } else {
+        retireLogicalExecutionDeadline(false);
+    }
     const bool entered_commit = m_commit_waiting;
     DPRINTF(RubySequencer,
             "TCC_TRACE {\"event\":\"ABORT\",\"core\":%u,\"tx\":%llu,"
@@ -4635,7 +4856,29 @@ TCCSequencer::tmCommit()
 {
     if (!m_tm_active)
         return false;
+    // A non-empty bounded-retry recovery acquires the token before its first
+    // data access.  An empty recovery has no such access, so close that hole
+    // at its first commit boundary.  This preserves the invariant that every
+    // recovery attempt is serialized before it can complete.
+    if (!m_commit_waiting && m_retry_bound_recovery_active &&
+        !m_retry_bound_recovery_token_acquired) {
+        if (!m_retry_bound_recovery_token_request_seen) {
+            m_retry_bound_recovery_token_request_seen = true;
+            m_retry_bound_recovery_token_request_tick = curTick();
+        }
+        if (!acquireForRetryBoundRecovery()) {
+            m_retry_bound_recovery_waiting = true;
+            ++m_tcc_retry_bound_recovery_acquire_stalls;
+            return false;
+        }
+        m_retry_bound_recovery_waiting = false;
+    }
+    if (!m_commit_waiting && expireLogicalExecutionDeadline(false)) {
+        tmAbort(false, false, false, true);
+        return false;
+    }
     if (!m_commit_waiting) {
+        retireLogicalExecutionDeadline(true);
         DPRINTF(RubySequencer,
                 "TCC_TRACE {\"event\":\"COMMIT_START\",\"core\":%u,"
                 "\"tx\":%llu}\n", m_version,
