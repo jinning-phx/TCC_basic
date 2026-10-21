@@ -276,6 +276,11 @@ class TCCSequencer(RubySequencer):
         "check successful non-overflow token holds against a configured "
         "static service bound",
     )
+    tcc_fail_stop_protected_service_deadlines = Param.Bool(
+        False,
+        "stop simulation when an ordinary token hold or one of its packet, "
+        "collect, publish, or release phases exceeds its service bound",
+    )
     tcc_bound_collect_cycles_per_line = Param.Unsigned(
         0, "assumed worst-case collect service cycles per write-set line"
     )

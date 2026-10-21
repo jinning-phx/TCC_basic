@@ -163,6 +163,15 @@ class TCCSequencer : public Sequencer
         ReleaseToFinish,
     };
 
+    enum class ProtectedServicePhase : uint8_t
+    {
+        None,
+        Packet,
+        Collect,
+        Publish,
+        Release,
+    };
+
     // Stable numeric encoding exported through
     // m_tcc_max_logical_attempt_terminal_blocker_class.  This is an
     // observation taxonomy, not a new transaction state machine.
@@ -193,6 +202,13 @@ class TCCSequencer : public Sequencer
     void finishTokenBlockerSegment();
     void finishTokenWait();
     void finishTokenHold(bool committed);
+    void armProtectedTokenDeadline();
+    void retireProtectedTokenDeadline(bool committed);
+    void armProtectedServicePhase(
+        ProtectedServicePhase phase, uint64_t bound);
+    void retireProtectedServicePhase(ProtectedServicePhase phase);
+    void cancelProtectedServicePhase();
+    static const char *protectedServicePhaseName(ProtectedServicePhase phase);
     TokenHoldBudget tokenHoldBudget() const;
     uint64_t tokenHoldBoundCycles() const;
     uint64_t logicalAttemptBoundCycles() const;
@@ -282,6 +298,7 @@ class TCCSequencer : public Sequencer
     const unsigned m_bound_logical_terminal_pretoken_cycles;
     const bool m_enforce_logical_retry_gap_deadline;
     const bool m_token_hold_bound_check;
+    const bool m_fail_stop_protected_service_deadlines;
     const unsigned m_bound_collect_cycles_per_line;
     const unsigned m_bound_install_cycles_per_line;
     const unsigned m_bound_l1_ack_cycles_per_message;
@@ -316,6 +333,7 @@ class TCCSequencer : public Sequencer
     bool m_execution_phase_active = false;
     bool m_token_wait_active = false;
     bool m_token_hold_active = false;
+    bool m_protected_token_deadline_armed = false;
     bool m_packet_wait_active = false;
     bool m_fifo_queue_active = false;
     bool m_fifo_admission_valid = false;
@@ -386,6 +404,13 @@ class TCCSequencer : public Sequencer
     uint64_t m_retry_priority_consumed_cycles = 0;
     Tick m_token_wait_start_tick = 0;
     Tick m_token_hold_start_tick = 0;
+    uint64_t m_protected_token_deadline_generation = 0;
+    Tick m_protected_token_deadline_start_tick = 0;
+    ProtectedServicePhase m_protected_service_phase =
+        ProtectedServicePhase::None;
+    uint64_t m_protected_service_phase_generation = 0;
+    Tick m_protected_service_phase_start_tick = 0;
+    uint64_t m_protected_service_phase_bound_cycles = 0;
     Tick m_packet_wait_start_tick = 0;
     Tick m_fifo_enqueue_tick = 0;
     Tick m_fifo_grant_ready_tick = 0;
@@ -710,6 +735,14 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_token_hold_cycles;
     statistics::Scalar m_tcc_max_token_hold_cycles;
     statistics::Scalar m_tcc_token_hold_transactions;
+    statistics::Scalar m_tcc_protected_token_deadline_arms;
+    statistics::Scalar m_tcc_protected_token_deadline_completions;
+    statistics::Scalar m_tcc_protected_token_deadline_cancellations;
+    statistics::Scalar m_tcc_protected_token_deadline_stale_events;
+    statistics::Scalar m_tcc_protected_service_phase_deadline_arms;
+    statistics::Scalar m_tcc_protected_service_phase_deadline_completions;
+    statistics::Scalar m_tcc_protected_service_phase_deadline_cancellations;
+    statistics::Scalar m_tcc_protected_service_phase_deadline_stale_events;
     statistics::Scalar m_tcc_configured_token_hold_bound_cycles;
     statistics::Scalar m_tcc_token_hold_bound_checks;
     statistics::Scalar m_tcc_token_hold_bound_violations;

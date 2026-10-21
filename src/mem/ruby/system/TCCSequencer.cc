@@ -105,6 +105,8 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_enforce_logical_retry_gap_deadline(
           p.tcc_enforce_logical_retry_gap_deadline),
       m_token_hold_bound_check(p.tcc_token_hold_bound_check),
+      m_fail_stop_protected_service_deadlines(
+          p.tcc_fail_stop_protected_service_deadlines),
       m_bound_collect_cycles_per_line(
           p.tcc_bound_collect_cycles_per_line),
       m_bound_install_cycles_per_line(
@@ -673,6 +675,22 @@ TCCSequencer::TCCSequencer(const Params &p)
                "maximum commit-token hold time in cycles"),
       ADD_STAT(m_tcc_token_hold_transactions,
                "transaction attempts that released an acquired token"),
+      ADD_STAT(m_tcc_protected_token_deadline_arms,
+               "ordinary token holds monitored by a live service deadline"),
+      ADD_STAT(m_tcc_protected_token_deadline_completions,
+               "monitored ordinary token holds completed within the bound"),
+      ADD_STAT(m_tcc_protected_token_deadline_cancellations,
+               "monitored token holds cancelled before commit"),
+      ADD_STAT(m_tcc_protected_token_deadline_stale_events,
+               "retired token service deadline events ignored"),
+      ADD_STAT(m_tcc_protected_service_phase_deadline_arms,
+               "packet, collect, publish, or release deadlines armed"),
+      ADD_STAT(m_tcc_protected_service_phase_deadline_completions,
+               "protected service phases completed within their bound"),
+      ADD_STAT(m_tcc_protected_service_phase_deadline_cancellations,
+               "protected service phase deadlines cancelled before commit"),
+      ADD_STAT(m_tcc_protected_service_phase_deadline_stale_events,
+               "retired protected service phase deadline events ignored"),
       ADD_STAT(m_tcc_configured_token_hold_bound_cycles,
                "configured static upper bound for a non-overflow token hold"),
       ADD_STAT(m_tcc_token_hold_bound_checks,
@@ -1083,6 +1101,10 @@ TCCSequencer::TCCSequencer(const Params &p)
                   !m_bound_release_cycles_per_line),
              "TCC token-hold bound checking requires non-zero collect, "
              "install, L1-ack, and release service assumptions");
+    fatal_if(m_fail_stop_protected_service_deadlines &&
+                 !m_compose_logical_attempt_bound,
+             "Protected service fail-stop deadlines require the composed "
+             "ordinary-attempt bound");
     fatal_if(m_fifo_wcl_bound_check && !m_token_hold_bound_check,
              "FIFO WCL checking requires token-hold bound checking");
     fatal_if(m_fifo_wcl_bound_check &&
@@ -1397,6 +1419,7 @@ TCCSequencer::tryAcquireCommitToken()
     m_token_hold_start_tick = curTick();
     retireLogicalTerminalPretokenDeadline(true);
     finishTokenWait();
+    armProtectedTokenDeadline();
     ++m_tcc_commit_grants;
     return true;
 }
@@ -2336,6 +2359,219 @@ TCCSequencer::tokenHoldBoundCycles() const
     return tokenHoldBudget().total;
 }
 
+const char *
+TCCSequencer::protectedServicePhaseName(ProtectedServicePhase phase)
+{
+    switch (phase) {
+      case ProtectedServicePhase::None: return "control";
+      case ProtectedServicePhase::Packet: return "packet";
+      case ProtectedServicePhase::Collect: return "collect";
+      case ProtectedServicePhase::Publish: return "publish";
+      case ProtectedServicePhase::Release: return "release";
+    }
+    return "unknown";
+}
+
+void
+TCCSequencer::armProtectedTokenDeadline()
+{
+    if (!m_fail_stop_protected_service_deadlines || !m_commit_waiting ||
+        m_retry_bound_recovery_active || m_overflow_serialized) {
+        return;
+    }
+    fatal_if(m_protected_token_deadline_armed || !m_tm_active ||
+                 !m_commit_token_acquired || !m_token_hold_active ||
+                 !m_ruby_system->tccCommitOwnedBy(m_version),
+             "TCC context %u armed a protected token deadline without "
+             "owning an ordinary commit", m_version);
+    fatal_if(m_protected_token_deadline_generation ==
+                 std::numeric_limits<uint64_t>::max(),
+             "TCC context %u exhausted protected token deadline generations",
+             m_version);
+
+    m_protected_token_deadline_armed = true;
+    m_protected_token_deadline_start_tick = m_token_hold_start_tick;
+    const uint64_t generation = ++m_protected_token_deadline_generation;
+    const uint64_t serial = m_transaction_serial;
+    const Tick start = m_token_hold_start_tick;
+    const uint64_t bound = tokenHoldBoundCycles();
+    ++m_tcc_protected_token_deadline_arms;
+    const uint64_t delay = checkedBoundAdd(
+        bound, 1, "protected token service deadline edge");
+    schedule(new EventFunctionWrapper(
+        [this, generation, serial, start, bound] {
+            if (!m_protected_token_deadline_armed ||
+                generation != m_protected_token_deadline_generation) {
+                ++m_tcc_protected_token_deadline_stale_events;
+                return;
+            }
+            fatal_if(!m_tm_active || !m_token_hold_active ||
+                         !m_commit_token_acquired ||
+                         !m_ruby_system->tccCommitOwnedBy(m_version) ||
+                         m_transaction_serial != serial ||
+                         m_protected_token_deadline_start_tick != start,
+                     "TCC context %u protected token deadline lost its "
+                     "transaction or owner", m_version);
+            const uint64_t elapsed = static_cast<uint64_t>(
+                ticksToCycles(curTick() - start));
+            fatal_if(elapsed <= bound,
+                     "TCC context %u protected token deadline fired early",
+                     m_version);
+            fatal("TCC protected token service deadline miss: core=%u "
+                  "tx=%llu phase=%s elapsed=%llu bound=%llu "
+                  "data_acks=%llu install_acks=%llu publish_acks=%llu "
+                  "release_acks=%llu", m_version,
+                  static_cast<unsigned long long>(serial),
+                  protectedServicePhaseName(m_protected_service_phase),
+                  static_cast<unsigned long long>(elapsed),
+                  static_cast<unsigned long long>(bound),
+                  static_cast<unsigned long long>(m_commit_data_acks_pending),
+                  static_cast<unsigned long long>(
+                      m_commit_install_acks_pending),
+                  static_cast<unsigned long long>(
+                      m_commit_publish_acks_pending),
+                  static_cast<unsigned long long>(
+                      m_commit_release_acks_pending));
+        }, "TCC protected token service deadline"),
+        clockEdge(Cycles(delay)));
+}
+
+void
+TCCSequencer::retireProtectedTokenDeadline(bool committed)
+{
+    if (!m_protected_token_deadline_armed)
+        return;
+    fatal_if(!m_fail_stop_protected_service_deadlines ||
+                 !m_token_hold_active ||
+                 m_protected_token_deadline_start_tick !=
+                     m_token_hold_start_tick,
+             "TCC context %u retired an invalid protected token deadline",
+             m_version);
+    const uint64_t elapsed = static_cast<uint64_t>(ticksToCycles(
+        curTick() - m_protected_token_deadline_start_tick));
+    if (committed) {
+        fatal_if(m_protected_service_phase != ProtectedServicePhase::None,
+                 "TCC context %u committed with an active protected %s phase",
+                 m_version,
+                 protectedServicePhaseName(m_protected_service_phase));
+        fatal_if(elapsed > tokenHoldBoundCycles(),
+                 "TCC protected token service deadline miss at completion: "
+                 "core=%u tx=%llu elapsed=%llu bound=%llu", m_version,
+                 static_cast<unsigned long long>(m_transaction_serial),
+                 static_cast<unsigned long long>(elapsed),
+                 static_cast<unsigned long long>(tokenHoldBoundCycles()));
+        ++m_tcc_protected_token_deadline_completions;
+    } else {
+        cancelProtectedServicePhase();
+        ++m_tcc_protected_token_deadline_cancellations;
+    }
+    m_protected_token_deadline_armed = false;
+    m_protected_token_deadline_start_tick = 0;
+    ++m_protected_token_deadline_generation;
+}
+
+void
+TCCSequencer::armProtectedServicePhase(
+    ProtectedServicePhase phase, uint64_t bound)
+{
+    if (!m_protected_token_deadline_armed)
+        return;
+    fatal_if(phase == ProtectedServicePhase::None ||
+                 m_protected_service_phase != ProtectedServicePhase::None ||
+                 !m_token_hold_active || !m_commit_token_acquired ||
+                 !m_ruby_system->tccCommitOwnedBy(m_version),
+             "TCC context %u armed an invalid protected service phase",
+             m_version);
+    fatal_if(m_protected_service_phase_generation ==
+                 std::numeric_limits<uint64_t>::max(),
+             "TCC context %u exhausted protected phase generations",
+             m_version);
+    m_protected_service_phase = phase;
+    m_protected_service_phase_start_tick = curTick();
+    m_protected_service_phase_bound_cycles = bound;
+    const uint64_t generation = ++m_protected_service_phase_generation;
+    const uint64_t serial = m_transaction_serial;
+    const Tick start = curTick();
+    ++m_tcc_protected_service_phase_deadline_arms;
+    const uint64_t delay = checkedBoundAdd(
+        bound, 1, "protected service phase deadline edge");
+    schedule(new EventFunctionWrapper(
+        [this, phase, generation, serial, start, bound] {
+            if (m_protected_service_phase != phase ||
+                generation != m_protected_service_phase_generation) {
+                ++m_tcc_protected_service_phase_deadline_stale_events;
+                return;
+            }
+            fatal_if(!m_protected_token_deadline_armed ||
+                         !m_token_hold_active || !m_commit_token_acquired ||
+                         !m_ruby_system->tccCommitOwnedBy(m_version) ||
+                         m_transaction_serial != serial ||
+                         m_protected_service_phase_start_tick != start,
+                     "TCC context %u protected %s deadline lost its "
+                     "transaction or owner", m_version,
+                     protectedServicePhaseName(phase));
+            const uint64_t elapsed = static_cast<uint64_t>(
+                ticksToCycles(curTick() - start));
+            fatal_if(elapsed <= bound,
+                     "TCC context %u protected %s deadline fired early",
+                     m_version, protectedServicePhaseName(phase));
+            fatal("TCC protected service phase deadline miss: core=%u "
+                  "tx=%llu phase=%s elapsed=%llu bound=%llu "
+                  "data_acks=%llu install_acks=%llu publish_acks=%llu "
+                  "release_acks=%llu", m_version,
+                  static_cast<unsigned long long>(serial),
+                  protectedServicePhaseName(phase),
+                  static_cast<unsigned long long>(elapsed),
+                  static_cast<unsigned long long>(bound),
+                  static_cast<unsigned long long>(m_commit_data_acks_pending),
+                  static_cast<unsigned long long>(
+                      m_commit_install_acks_pending),
+                  static_cast<unsigned long long>(
+                      m_commit_publish_acks_pending),
+                  static_cast<unsigned long long>(
+                      m_commit_release_acks_pending));
+        }, "TCC protected service phase deadline"),
+        clockEdge(Cycles(delay)));
+}
+
+void
+TCCSequencer::retireProtectedServicePhase(ProtectedServicePhase phase)
+{
+    if (!m_protected_token_deadline_armed)
+        return;
+    fatal_if(m_protected_service_phase != phase ||
+                 !m_ruby_system->tccCommitOwnedBy(m_version),
+             "TCC context %u retired an invalid protected %s phase",
+             m_version, protectedServicePhaseName(phase));
+    const uint64_t elapsed = static_cast<uint64_t>(ticksToCycles(
+        curTick() - m_protected_service_phase_start_tick));
+    fatal_if(elapsed > m_protected_service_phase_bound_cycles,
+             "TCC protected service phase deadline miss at completion: "
+             "core=%u tx=%llu phase=%s elapsed=%llu bound=%llu", m_version,
+             static_cast<unsigned long long>(m_transaction_serial),
+             protectedServicePhaseName(phase),
+             static_cast<unsigned long long>(elapsed),
+             static_cast<unsigned long long>(
+                 m_protected_service_phase_bound_cycles));
+    m_protected_service_phase = ProtectedServicePhase::None;
+    m_protected_service_phase_start_tick = 0;
+    m_protected_service_phase_bound_cycles = 0;
+    ++m_protected_service_phase_generation;
+    ++m_tcc_protected_service_phase_deadline_completions;
+}
+
+void
+TCCSequencer::cancelProtectedServicePhase()
+{
+    if (m_protected_service_phase == ProtectedServicePhase::None)
+        return;
+    m_protected_service_phase = ProtectedServicePhase::None;
+    m_protected_service_phase_start_tick = 0;
+    m_protected_service_phase_bound_cycles = 0;
+    ++m_protected_service_phase_generation;
+    ++m_tcc_protected_service_phase_deadline_cancellations;
+}
+
 uint64_t
 TCCSequencer::logicalAttemptBoundCycles() const
 {
@@ -2428,6 +2664,7 @@ TCCSequencer::finishTokenHold(bool committed)
 {
     if (!m_token_hold_active)
         return;
+    retireProtectedTokenDeadline(committed);
     const uint64_t cycles = static_cast<uint64_t>(
         ticksToCycles(curTick() - m_token_hold_start_tick));
     m_tcc_token_hold_cycles += cycles;
@@ -3842,6 +4079,32 @@ TCCSequencer::validateTransactionState(const char *where) const
                  !m_logical_terminal_pretoken_deadline_armed,
              "TCC invariant failure at %s: context %u has an unprotected "
              "ordinary pre-token terminal phase", where, m_version);
+    fatal_if(!m_fail_stop_protected_service_deadlines &&
+                 (m_protected_token_deadline_armed ||
+                  m_protected_token_deadline_start_tick ||
+                  m_protected_service_phase != ProtectedServicePhase::None ||
+                  m_protected_service_phase_start_tick ||
+                  m_protected_service_phase_bound_cycles),
+             "TCC invariant failure at %s: context %u retained protected "
+             "service state while monitoring is disabled", where, m_version);
+    fatal_if(m_protected_token_deadline_armed &&
+                 (!m_tm_active || !m_commit_waiting ||
+                  !m_commit_token_acquired || !m_token_hold_active ||
+                  m_retry_bound_recovery_active || m_overflow_serialized ||
+                  !owns_global ||
+                  m_protected_token_deadline_start_tick !=
+                      m_token_hold_start_tick),
+             "TCC invariant failure at %s: context %u retained an invalid "
+             "protected token deadline", where, m_version);
+    fatal_if(m_protected_service_phase != ProtectedServicePhase::None &&
+                 (!m_protected_token_deadline_armed || !owns_global),
+             "TCC invariant failure at %s: context %u retained an invalid "
+             "protected service phase", where, m_version);
+    fatal_if(m_protected_service_phase == ProtectedServicePhase::None &&
+                 (m_protected_service_phase_start_tick ||
+                  m_protected_service_phase_bound_cycles),
+             "TCC invariant failure at %s: context %u retained a stale "
+             "protected service deadline", where, m_version);
     fatal_if(m_enforce_logical_retry_gap_deadline &&
                  (m_logical_response_gap_pending !=
                       (m_logical_retry_gap_deadline_armed ||
@@ -4127,6 +4390,11 @@ TCCSequencer::validateTransactionState(const char *where) const
              m_fifo_head_transfer_seen ||
              m_fifo_handoff_deadline_start_tick ||
              m_token_hold_active ||
+             m_protected_token_deadline_armed ||
+             m_protected_token_deadline_start_tick ||
+             m_protected_service_phase != ProtectedServicePhase::None ||
+             m_protected_service_phase_start_tick ||
+             m_protected_service_phase_bound_cycles ||
              !m_read_versions.empty() || !m_write_buffer.empty() ||
              !m_write_lines.empty() || !m_prepared_commit_lines.empty() ||
              !m_prepared_commit_versions.empty(),
@@ -4162,6 +4430,10 @@ TCCSequencer::clearTransaction(bool committed)
     finishExecutionPhase();
     finishTokenWait();
     finishTokenHold(committed);
+    fatal_if(m_protected_token_deadline_armed ||
+                 m_protected_service_phase != ProtectedServicePhase::None,
+             "TCC context %u cleared a transaction with an active protected "
+             "service deadline", m_version);
     finishPacketWait();
     finishTimestampOrderWait();
     finishConflictCommitDeferral();
@@ -5141,6 +5413,7 @@ TCCSequencer::finishCommitPublishPhase()
                  m_commit_l1_publish_wait_active,
              "TCC publish phase completed with an active sub-path timer on "
              "context %u", m_version);
+    retireProtectedServicePhase(ProtectedServicePhase::Publish);
     const uint64_t cycles = static_cast<uint64_t>(
         ticksToCycles(curTick() - m_commit_publish_wait_start_tick));
     m_tcc_commit_publish_wait_cycles += cycles;
@@ -5179,6 +5452,7 @@ TCCSequencer::tccObserveCommitDataAck(Addr line, uint64_t order)
     --m_commit_data_acks_pending;
     ++m_tcc_commit_data_acks;
     if (!m_commit_data_acks_pending) {
+        retireProtectedServicePhase(ProtectedServicePhase::Collect);
         const uint64_t cycles = static_cast<uint64_t>(
             ticksToCycles(curTick() - m_commit_data_wait_start_tick));
         m_tcc_commit_data_wait_cycles += cycles;
@@ -5250,6 +5524,7 @@ TCCSequencer::tccObserveCommitReleaseAck(Addr line, uint64_t order)
     --m_commit_release_acks_pending;
     ++m_tcc_commit_release_acks;
     if (!m_commit_release_acks_pending) {
+        retireProtectedServicePhase(ProtectedServicePhase::Release);
         const uint64_t cycles = static_cast<uint64_t>(
             ticksToCycles(curTick() - m_commit_release_wait_start_tick));
         m_tcc_commit_release_wait_cycles += cycles;
@@ -5523,11 +5798,14 @@ TCCSequencer::tmCommit()
         if (!m_packet_wait_active) {
             m_packet_wait_active = true;
             m_packet_wait_start_tick = curTick();
+            armProtectedServicePhase(
+                ProtectedServicePhase::Packet, tokenHoldBudget().packet);
         }
         if (!m_ruby_system->tccCommitPacketReady(m_version, packet_bytes)) {
             ++m_tcc_network_waits;
             return false;
         }
+        retireProtectedServicePhase(ProtectedServicePhase::Packet);
         finishPacketWait();
         m_commit_packet_bytes = packet_bytes;
         m_commit_packet_ready = true;
@@ -5538,8 +5816,11 @@ TCCSequencer::tmCommit()
         m_commit_data_order = m_ruby_system->tccCommitSequence() + 1;
         m_commit_data_acks_pending = m_prepared_commit_lines.size();
         m_commit_data_sent = true;
-        if (m_commit_data_acks_pending)
+        if (m_commit_data_acks_pending) {
             m_commit_data_wait_start_tick = curTick();
+            armProtectedServicePhase(
+                ProtectedServicePhase::Collect, tokenHoldBudget().collect);
+        }
         for (const auto &[line, data] : m_prepared_commit_lines) {
             DPRINTF(RubySequencer,
                     "TCC_TRACE {\"event\":\"COMMIT_COLLECT\","
@@ -5581,6 +5862,10 @@ TCCSequencer::tmCommit()
         m_commit_publish_sent = true;
         m_commit_install_acks_pending = m_write_lines.size();
         m_commit_publish_wait_start_tick = m_write_lines.empty() ? 0 : curTick();
+        if (!m_write_lines.empty()) {
+            armProtectedServicePhase(
+                ProtectedServicePhase::Publish, tokenHoldBudget().publish);
+        }
         m_commit_install_wait_active = !m_write_lines.empty();
         m_commit_l1_publish_wait_active = !m_write_lines.empty();
         m_commit_install_completion_tick = 0;
@@ -5659,6 +5944,10 @@ TCCSequencer::tmCommit()
         m_commit_release_acks_pending = m_write_lines.size();
         m_commit_release_wait_start_tick =
             m_write_lines.empty() ? 0 : curTick();
+        if (!m_write_lines.empty()) {
+            armProtectedServicePhase(
+                ProtectedServicePhase::Release, tokenHoldBudget().release);
+        }
         for (Addr line : m_write_lines) {
             DPRINTF(RubySequencer,
                     "TCC_TRACE {\"event\":\"COMMIT_RELEASE\","

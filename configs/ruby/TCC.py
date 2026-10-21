@@ -215,6 +215,13 @@ def define_options(parser):
         ),
     )
     parser.add_argument(
+        "--tcc-fail-stop-protected-service-deadlines", action="store_true",
+        help=(
+            "stop simulation at the first ordinary token-hold or protected "
+            "packet, collect, publish, or release service deadline miss"
+        ),
+    )
+    parser.add_argument(
         "--tcc-bound-collect-cycles-per-line", type=int, default=0,
         help="worst-case collect service assumption per write-set line",
     )
@@ -466,6 +473,9 @@ def create_system(
             ),
             tcc_token_hold_bound_check=(
                 options.tcc_token_hold_bound_check
+            ),
+            tcc_fail_stop_protected_service_deadlines=(
+                options.tcc_fail_stop_protected_service_deadlines
             ),
             tcc_bound_collect_cycles_per_line=(
                 options.tcc_bound_collect_cycles_per_line
