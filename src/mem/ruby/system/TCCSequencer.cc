@@ -472,6 +472,59 @@ TCCSequencer::TCCSequencer(const Params &p)
                "ordinary attempts checked against their configured bound"),
       ADD_STAT(m_tcc_logical_attempt_bound_violations,
                "ordinary attempts exceeding their configured bound"),
+      ADD_STAT(m_tcc_logical_attempt_phase_samples,
+               "ordinary attempts with execution/terminal decomposition"),
+      ADD_STAT(m_tcc_logical_attempt_execution_cycles,
+               "ordinary-attempt cycles from TSTART to first TCOMMIT or "
+               "pre-TCOMMIT abort"),
+      ADD_STAT(m_tcc_max_logical_attempt_execution_cycles,
+               "maximum ordinary-attempt execution component"),
+      ADD_STAT(m_tcc_logical_attempt_terminal_cycles,
+               "ordinary-attempt cycles from first TCOMMIT to terminal"),
+      ADD_STAT(m_tcc_max_logical_attempt_terminal_cycles,
+               "maximum ordinary-attempt terminal-control component"),
+      ADD_STAT(m_tcc_logical_attempt_phase_accounting_checks,
+               "ordinary attempts checked for execution plus terminal "
+               "accounting"),
+      ADD_STAT(m_tcc_logical_attempt_phase_accounting_violations,
+               "ordinary attempts whose phase sum differed from total"),
+      ADD_STAT(m_tcc_logical_attempt_commit_terminals,
+               "ordinary attempts ending in commit"),
+      ADD_STAT(m_tcc_logical_attempt_abort_before_commit,
+               "ordinary attempts aborted before their first TCOMMIT"),
+      ADD_STAT(m_tcc_logical_attempt_blocked_by_conflict,
+               "ordinary aborts attributed to a TCC conflict/violation"),
+      ADD_STAT(m_tcc_logical_attempt_blocked_by_outstanding,
+               "ordinary aborts attributed to outstanding Ruby requests"),
+      ADD_STAT(m_tcc_logical_attempt_blocked_in_execution,
+               "ordinary non-conflict aborts occurring before TCOMMIT"),
+      ADD_STAT(m_tcc_logical_attempt_blocked_by_timestamp,
+               "ordinary aborts while waiting for timestamp order"),
+      ADD_STAT(m_tcc_logical_attempt_blocked_by_conflict_deferral,
+               "ordinary aborts during conflict-aware commit deferral"),
+      ADD_STAT(m_tcc_logical_attempt_blocked_by_retry_priority,
+               "ordinary aborts during retry-priority deferral"),
+      ADD_STAT(m_tcc_logical_attempt_blocked_by_arbitration,
+               "ordinary aborts while queued for or waiting on commit token"),
+      ADD_STAT(m_tcc_logical_attempt_blocked_by_data_source,
+               "ordinary aborts while preparing private commit data"),
+      ADD_STAT(m_tcc_logical_attempt_blocked_by_packet_network,
+               "ordinary aborts while waiting for commit packet/network"),
+      ADD_STAT(m_tcc_logical_attempt_blocked_by_deadline_other,
+               "ordinary deadline aborts without a narrower live blocker"),
+      ADD_STAT(m_tcc_logical_attempt_blocked_by_terminal_other,
+               "ordinary post-TCOMMIT aborts without a classified blocker"),
+      ADD_STAT(m_tcc_max_logical_attempt_terminal_blocker_class,
+               "blocker class for maximum terminal phase: 0 none/commit, "
+               "1 conflict, 2 outstanding, 3 execution, 4 timestamp, "
+               "5 conflict-deferral, 6 retry-priority, 7 arbitration, "
+               "8 data-source, 9 packet/network, 10 other-deadline, "
+               "11 other-terminal"),
+      ADD_STAT(m_tcc_max_logical_attempt_terminal_blocker_context_plus_one,
+               "blocking context plus one for maximum terminal phase; zero "
+               "means unavailable"),
+      ADD_STAT(m_tcc_max_logical_attempt_terminal_blocker_transaction,
+               "blocking transaction serial for maximum terminal phase"),
       ADD_STAT(m_tcc_logical_retry_gap_cycles,
                "cycles from restartable aborts to subsequent TSTARTs"),
       ADD_STAT(m_tcc_max_logical_retry_gap_cycles,
@@ -2671,7 +2724,136 @@ TCCSequencer::startLogicalResponseAttempt()
 }
 
 void
-TCCSequencer::recordLogicalResponseAbort(bool restartable)
+TCCSequencer::recordLogicalAttemptPhases(
+    Tick total, bool committed, bool entered_commit, bool conflict,
+    bool outstanding, bool deadline)
+{
+    if (!m_logical_response_bound_check || m_retry_bound_recovery_active)
+        return;
+
+    fatal_if(curTick() < m_begin_tick,
+             "TCC context %u ordinary attempt ended before TSTART",
+             m_version);
+    Tick execution = total;
+    Tick terminal = 0;
+    if (entered_commit) {
+        fatal_if(m_commit_attempt_tick < m_begin_tick ||
+                     m_commit_attempt_tick > curTick(),
+                 "TCC context %u ordinary attempt has an invalid first "
+                 "TCOMMIT marker", m_version);
+        execution = m_commit_attempt_tick - m_begin_tick;
+        terminal = curTick() - m_commit_attempt_tick;
+    }
+
+    ++m_tcc_logical_attempt_phase_accounting_checks;
+    if (execution + terminal != total) {
+        ++m_tcc_logical_attempt_phase_accounting_violations;
+        fatal("TCC context %u ordinary attempt phase accounting mismatch: "
+              "execution=%llu terminal=%llu total=%llu", m_version,
+              static_cast<unsigned long long>(execution),
+              static_cast<unsigned long long>(terminal),
+              static_cast<unsigned long long>(total));
+    }
+
+    const uint64_t execution_cycles = static_cast<uint64_t>(
+        ticksToCycles(execution));
+    const uint64_t terminal_cycles = static_cast<uint64_t>(
+        ticksToCycles(terminal));
+    const uint64_t total_cycles = static_cast<uint64_t>(
+        ticksToCycles(total));
+    m_tcc_logical_attempt_execution_cycles += execution_cycles;
+    m_tcc_logical_attempt_terminal_cycles += terminal_cycles;
+    if (execution_cycles >
+        m_tcc_max_logical_attempt_execution_cycles.value()) {
+        m_tcc_max_logical_attempt_execution_cycles = execution_cycles;
+    }
+    const bool new_max_terminal = terminal_cycles >
+        m_tcc_max_logical_attempt_terminal_cycles.value();
+    if (new_max_terminal) {
+        m_tcc_max_logical_attempt_terminal_cycles = terminal_cycles;
+    }
+    ++m_tcc_logical_attempt_phase_samples;
+
+    LogicalAttemptBlocker blocker = LogicalAttemptBlocker::None;
+    int64_t blocker_context = -1;
+    uint64_t blocker_transaction = 0;
+    if (committed) {
+        ++m_tcc_logical_attempt_commit_terminals;
+    } else {
+        if (!entered_commit)
+            ++m_tcc_logical_attempt_abort_before_commit;
+        if (conflict || m_doomed_by_conflict) {
+            blocker = LogicalAttemptBlocker::Conflict;
+            ++m_tcc_logical_attempt_blocked_by_conflict;
+        } else if (outstanding) {
+            blocker = LogicalAttemptBlocker::OutstandingRequest;
+            ++m_tcc_logical_attempt_blocked_by_outstanding;
+        } else if (!entered_commit) {
+            blocker = LogicalAttemptBlocker::Execution;
+            ++m_tcc_logical_attempt_blocked_in_execution;
+        } else if (m_timestamp_order_wait_active) {
+            blocker = LogicalAttemptBlocker::TimestampOrder;
+            ++m_tcc_logical_attempt_blocked_by_timestamp;
+        } else if (m_retry_priority_deferral_active) {
+            blocker = LogicalAttemptBlocker::RetryPriority;
+            blocker_context = m_retry_priority_blocker_context;
+            blocker_transaction = m_retry_priority_blocker_transaction;
+            ++m_tcc_logical_attempt_blocked_by_retry_priority;
+        } else if (m_conflict_commit_deferral_active) {
+            blocker = LogicalAttemptBlocker::ConflictDeferral;
+            ++m_tcc_logical_attempt_blocked_by_conflict_deferral;
+        } else if (m_commit_data_prepare_wait_active ||
+                   m_commit_prepare_waiting_for_owner ||
+                   m_current_data_source_waits) {
+            blocker = LogicalAttemptBlocker::DataSource;
+            ++m_tcc_logical_attempt_blocked_by_data_source;
+        } else if (m_packet_wait_active) {
+            blocker = LogicalAttemptBlocker::PacketNetwork;
+            ++m_tcc_logical_attempt_blocked_by_packet_network;
+        } else if (m_fifo_queue_active || m_token_wait_active ||
+                   (!m_commit_token_acquired &&
+                    m_commit_service_wait_active)) {
+            blocker = LogicalAttemptBlocker::CommitArbitration;
+            blocker_context = m_token_blocker_context;
+            blocker_transaction = m_token_blocker_transaction;
+            ++m_tcc_logical_attempt_blocked_by_arbitration;
+        } else if (deadline) {
+            blocker = LogicalAttemptBlocker::DeadlineOther;
+            ++m_tcc_logical_attempt_blocked_by_deadline_other;
+        } else {
+            blocker = LogicalAttemptBlocker::TerminalOther;
+            ++m_tcc_logical_attempt_blocked_by_terminal_other;
+        }
+    }
+
+    if (new_max_terminal) {
+        m_tcc_max_logical_attempt_terminal_blocker_class =
+            static_cast<uint8_t>(blocker);
+        m_tcc_max_logical_attempt_terminal_blocker_context_plus_one =
+            blocker_context < 0 ? 0 :
+                static_cast<uint64_t>(blocker_context) + 1;
+        m_tcc_max_logical_attempt_terminal_blocker_transaction =
+            blocker_transaction;
+    }
+
+    DPRINTF(RubySequencer,
+            "TCC_ATTEMPT_PHASE core=%u tx=%llu result=%s "
+            "execution=%llu terminal=%llu total=%llu blocker=%u "
+            "blocker_core=%lld blocker_tx=%llu\n", m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            committed ? "commit" : "abort",
+            static_cast<unsigned long long>(execution_cycles),
+            static_cast<unsigned long long>(terminal_cycles),
+            static_cast<unsigned long long>(total_cycles),
+            static_cast<unsigned>(blocker),
+            static_cast<long long>(blocker_context),
+            static_cast<unsigned long long>(blocker_transaction));
+}
+
+void
+TCCSequencer::recordLogicalResponseAbort(
+    bool restartable, bool entered_commit, bool conflict, bool outstanding,
+    bool deadline)
 {
     if (!m_logical_response_bound_check)
         return;
@@ -2682,6 +2864,8 @@ TCCSequencer::recordLogicalResponseAbort(bool restartable)
              "TCC context %u aborted with invalid logical timing state",
              m_version);
     const Tick attempt = curTick() - m_begin_tick;
+    recordLogicalAttemptPhases(
+        attempt, false, entered_commit, conflict, outstanding, deadline);
     m_logical_response_attempt_ticks = checkedBoundAdd(
         m_logical_response_attempt_ticks, attempt,
         "logical accumulated attempt ticks");
@@ -2850,6 +3034,8 @@ TCCSequencer::finishLogicalResponseCommit()
                  "recovery markers", m_version);
         recovery_ticks = final_attempt;
     } else {
+        recordLogicalAttemptPhases(
+            final_attempt, true, true, false, false, false);
         m_logical_response_attempt_ticks = checkedBoundAdd(
             m_logical_response_attempt_ticks, final_attempt,
             "logical final ordinary-attempt ticks");
@@ -3488,6 +3674,7 @@ TCCSequencer::tmAbort(
     fatal_if(m_commit_data_sent,
              "Cannot abort TCC context %u after commit-data collection began",
              m_version);
+    const bool entered_commit = m_commit_waiting;
     DPRINTF(RubySequencer,
             "TCC_TRACE {\"event\":\"ABORT\",\"core\":%u,\"tx\":%llu,"
             "\"reason\":\"%s\"}\n", m_version,
@@ -3511,7 +3698,9 @@ TCCSequencer::tmAbort(
         if (m_retry_bound_recovery_token_acquired)
             ++m_tcc_retry_bound_recovery_post_acquire_aborts;
     }
-    recordLogicalResponseAbort(conflict || deadline);
+    recordLogicalResponseAbort(
+        conflict || deadline, entered_commit, conflict, outstanding,
+        deadline);
     if (conflict || deadline)
         recordRestartableAbort(conflict, deadline);
     if (conflict || restart || deadline) {

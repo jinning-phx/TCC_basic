@@ -282,3 +282,23 @@ monitors the complete interval.  It cannot preempt an unavailable CPU thread
 or make a delayed CPU event run retroactively.  Therefore zero watchdog misses
 is required evidence for the CPU/restart-control timing assumption; a hard RTL
 guarantee still requires a bounded checkpoint-restore/restart controller.
+
+## Ordinary-attempt phase accounting
+
+`run_tcc_attempt_phase_accounting.sh` decomposes the ordinary-attempt term in
+the logical response bound as `A = A_exec + A_terminal`. It reuses the six
+logical-response cases, checks exact phase accounting, attributes the forced
+conflict abort to its live blocker, and confirms that serialized recovery
+remains exclusively covered by the existing `P/W/E/C` decomposition.
+
+```sh
+RESULT_ROOT=/path/to/results \
+    ./run_tcc_attempt_phase_accounting.sh
+```
+
+The new `m_tcc_logical_attempt_blocked_by_*` statistics classify the state
+observed at an abort (conflict, outstanding Ruby request, timestamp order,
+commit deferral, retry priority, FIFO/token arbitration, data preparation, or
+packet/network wait). `TCC_ATTEMPT_PHASE` traces carry the two phase lengths
+and, where available, the blocking core and transaction serial. This stage is
+observational and does not impose an execution deadline.

@@ -163,6 +163,25 @@ class TCCSequencer : public Sequencer
         ReleaseToFinish,
     };
 
+    // Stable numeric encoding exported through
+    // m_tcc_max_logical_attempt_terminal_blocker_class.  This is an
+    // observation taxonomy, not a new transaction state machine.
+    enum class LogicalAttemptBlocker : uint8_t
+    {
+        None = 0,
+        Conflict = 1,
+        OutstandingRequest = 2,
+        Execution = 3,
+        TimestampOrder = 4,
+        ConflictDeferral = 5,
+        RetryPriority = 6,
+        CommitArbitration = 7,
+        DataSource = 8,
+        PacketNetwork = 9,
+        DeadlineOther = 10,
+        TerminalOther = 11,
+    };
+
     void finishCommitWait(bool committed);
     void finishCommitServiceWait(bool committed);
     void finishTimestampOrderWait();
@@ -195,7 +214,12 @@ class TCCSequencer : public Sequencer
     void recordRestartableAbort(bool conflict, bool deadline);
     void finishRetryEpisode(bool committed);
     void startLogicalResponseAttempt();
-    void recordLogicalResponseAbort(bool restartable);
+    void recordLogicalResponseAbort(
+        bool restartable, bool entered_commit, bool conflict,
+        bool outstanding, bool deadline);
+    void recordLogicalAttemptPhases(
+        Tick total, bool committed, bool entered_commit, bool conflict,
+        bool outstanding, bool deadline);
     void finishLogicalResponseCommit();
     void resetLogicalResponseTiming();
     void armLogicalRetryGapDeadline();
@@ -579,6 +603,30 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_max_logical_attempt_cycles;
     statistics::Scalar m_tcc_logical_attempt_bound_checks;
     statistics::Scalar m_tcc_logical_attempt_bound_violations;
+    statistics::Scalar m_tcc_logical_attempt_phase_samples;
+    statistics::Scalar m_tcc_logical_attempt_execution_cycles;
+    statistics::Scalar m_tcc_max_logical_attempt_execution_cycles;
+    statistics::Scalar m_tcc_logical_attempt_terminal_cycles;
+    statistics::Scalar m_tcc_max_logical_attempt_terminal_cycles;
+    statistics::Scalar m_tcc_logical_attempt_phase_accounting_checks;
+    statistics::Scalar m_tcc_logical_attempt_phase_accounting_violations;
+    statistics::Scalar m_tcc_logical_attempt_commit_terminals;
+    statistics::Scalar m_tcc_logical_attempt_abort_before_commit;
+    statistics::Scalar m_tcc_logical_attempt_blocked_by_conflict;
+    statistics::Scalar m_tcc_logical_attempt_blocked_by_outstanding;
+    statistics::Scalar m_tcc_logical_attempt_blocked_in_execution;
+    statistics::Scalar m_tcc_logical_attempt_blocked_by_timestamp;
+    statistics::Scalar m_tcc_logical_attempt_blocked_by_conflict_deferral;
+    statistics::Scalar m_tcc_logical_attempt_blocked_by_retry_priority;
+    statistics::Scalar m_tcc_logical_attempt_blocked_by_arbitration;
+    statistics::Scalar m_tcc_logical_attempt_blocked_by_data_source;
+    statistics::Scalar m_tcc_logical_attempt_blocked_by_packet_network;
+    statistics::Scalar m_tcc_logical_attempt_blocked_by_deadline_other;
+    statistics::Scalar m_tcc_logical_attempt_blocked_by_terminal_other;
+    statistics::Scalar m_tcc_max_logical_attempt_terminal_blocker_class;
+    statistics::Scalar
+        m_tcc_max_logical_attempt_terminal_blocker_context_plus_one;
+    statistics::Scalar m_tcc_max_logical_attempt_terminal_blocker_transaction;
     statistics::Scalar m_tcc_logical_retry_gap_cycles;
     statistics::Scalar m_tcc_max_logical_retry_gap_cycles;
     statistics::Scalar m_tcc_logical_retry_gap_bound_checks;
