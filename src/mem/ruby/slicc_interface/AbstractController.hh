@@ -273,6 +273,10 @@ class AbstractController : public ClockedObject, public Consumer
     void profileRequest(const std::string &request);
     //! Profiles the delay associated with messages.
     void profileMsgDelay(uint32_t virtualNetwork, Cycles delay);
+    //! Profiles bounded draining when a TCC commit meets an ordinary W line.
+    void profileTccSameLineCommitBlock();
+    void profileTccSameLineWriteDeferral();
+    void profileTccSameLineCommitDrain(unsigned int acknowledgements);
 
     // Tracks outstanding transactions for latency profiling
     struct TransMapPair { unsigned transaction; unsigned state; Tick time; };
@@ -550,6 +554,14 @@ class AbstractController : public ClockedObject, public Consumer
         statistics::Scalar priorityMemBackpressure;
         //! Maximum residence time of a dispatched priority request.
         statistics::Scalar maxPriorityMemQueueDelayCycles;
+        //! TCC commit-data requests that encountered a compatibility W line.
+        statistics::Scalar tccSameLineCommitBlocks;
+        //! Compatibility writes held back after a same-line commit arrived.
+        statistics::Scalar tccSameLineWritesDeferred;
+        //! Completed bounded W-line drains on behalf of a waiting commit.
+        statistics::Scalar tccSameLineCommitDrains;
+        //! Maximum memory acknowledgements required by one bounded drain.
+        statistics::Scalar maxTccSameLineCommitDrainAcks;
 
         //! Histogram for profiling delay for the messages this controller
         //! cares for

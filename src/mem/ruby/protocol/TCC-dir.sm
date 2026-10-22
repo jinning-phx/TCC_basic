@@ -30,6 +30,8 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     R, AccessPermission:Busy, desc="Waiting for a memory read";
     W, AccessPermission:Maybe_Stale,
        desc="Write-through data is buffered while memory catches up";
+    F, AccessPermission:Busy,
+       desc="Compatibility write drained; reserve line for blocked commit";
     C, AccessPermission:Busy, desc="Complete TCC line collected privately";
     P, AccessPermission:Busy, desc="Published TCC line installing to memory";
     A, AccessPermission:Busy, desc="Installed TCC line awaiting release";
@@ -39,12 +41,15 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     Read,       desc="Read or instruction fetch";
     Write,      desc="Write-through compatibility update",
                 in_trans="yes";
+    WriteDeferred, desc="Same-line compatibility write waits for commit";
     CommitData, desc="Collect one complete private TCC line";
     Publish,    desc="Install a collected TCC line";
     Release,    desc="Make an installed TCC line readable";
     MemoryData, desc="Memory read completed";
     MemoryAck,  desc="Memory write completed";
     MemoryAckMore, desc="Memory write completed with a newer buffered update";
+    MemoryAckForCommit,
+       desc="Final compatibility write completed for a waiting commit";
   }
 
   structure(Entry, desc="Ownerless TCC directory entry",
@@ -60,6 +65,8 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     int DataOffset,            desc="First modified byte in the line";
     int DataSize,              desc="Number of modified bytes";
     bool WritePending,         desc="A newer compatibility write is buffered";
+    bool CommitBlocked,        desc="A commit is waiting for W to drain";
+    int CommitDrainAcks,       desc="Memory acknowledgements since block";
     uint64_t CommitSource,     desc="TCC committing context";
     uint64_t CommitOrder,      desc="TCC global commit order";
   }
@@ -82,6 +89,9 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   Cycles ticksToCycles(Tick t);
   void incomingTransactionStart(Addr, Event, State, bool);
   void incomingTransactionEnd(Addr, State);
+  void profileTccSameLineCommitBlock();
+  void profileTccSameLineWriteDeferral();
+  void profileTccSameLineCommitDrain(int acknowledgements);
 
   State getState(TBE tbe, Addr addr) {
     if (is_valid(tbe)) {
@@ -146,7 +156,13 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
             in_msg.Type == CoherenceRequestType:IFETCH) {
           trigger(Event:Read, in_msg.addr, tbe);
         } else if (in_msg.Type == CoherenceRequestType:WRITE) {
-          trigger(Event:Write, in_msg.addr, tbe);
+          if (is_valid(tbe) &&
+              getState(tbe, in_msg.addr) == State:W &&
+              tbe.CommitBlocked) {
+            trigger(Event:WriteDeferred, in_msg.addr, tbe);
+          } else {
+            trigger(Event:Write, in_msg.addr, tbe);
+          }
         } else {
           error("Unexpected request at TCC shared-memory endpoint");
         }
@@ -185,6 +201,10 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
               getState(tbe, line_addr) == State:W &&
               tbe.WritePending) {
             trigger(Event:MemoryAckMore, line_addr, tbe);
+          } else if (is_valid(tbe) &&
+                     getState(tbe, line_addr) == State:W &&
+                     tbe.CommitBlocked) {
+            trigger(Event:MemoryAckForCommit, line_addr, tbe);
           } else {
             trigger(Event:MemoryAck, line_addr, tbe);
           }
@@ -216,6 +236,8 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
       tbe.DataOffset := in_msg.WriteOffset;
       tbe.DataSize := in_msg.DataSize;
       tbe.WritePending := false;
+      tbe.CommitBlocked := false;
+      tbe.CommitDrainAcks := 0;
     }
   }
 
@@ -243,6 +265,22 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
       tbe.DataSize := 0;
       tbe.CommitSource := in_msg.Data;
       tbe.CommitOrder := in_msg.DataOffset;
+    }
+  }
+
+  action(convertWriteTBEToCommit, "cwtc",
+         desc="Reuse the reserved drained-line TBE for private commit data") {
+    peek(commitRequestNetwork_in, RequestMsg) {
+      assert(tbe.CommitBlocked);
+      assert(!tbe.WritePending);
+      tbe.PendingRequestor := in_msg.Requestor;
+      tbe.DataBlk := in_msg.DataBlk;
+      tbe.DataOffset := 0;
+      tbe.DataSize := 0;
+      tbe.CommitSource := in_msg.Data;
+      tbe.CommitOrder := in_msg.DataOffset;
+      tbe.CommitBlocked := false;
+      tbe.CommitDrainAcks := 0;
     }
   }
 
@@ -334,6 +372,38 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   action(clearBufferedWrite, "cbw",
          desc="Mark the coalesced line write as in flight") {
     tbe.WritePending := false;
+  }
+
+  action(armSameLineCommitDrain, "ascd",
+         desc="Freeze new compatibility writes and bound W-line drain") {
+    if (!tbe.CommitBlocked) {
+      tbe.CommitBlocked := true;
+      tbe.CommitDrainAcks := 0;
+      profileTccSameLineCommitBlock();
+    }
+  }
+
+  action(deferSameLineWrite, "dsw",
+         desc="Hold an ordinary write behind the waiting same-line commit") {
+    profileTccSameLineWriteDeferral();
+    stall_and_wait(requestNetwork_in, address);
+  }
+
+  action(countSameLineCommitDrainAck, "csda",
+         desc="Count one acknowledgement in the bounded W-line drain") {
+    if (tbe.CommitBlocked) {
+      tbe.CommitDrainAcks := tbe.CommitDrainAcks + 1;
+      assert(tbe.CommitDrainAcks <= 2);
+    }
+  }
+
+  action(finishSameLineCommitDrain, "fscd",
+         desc="Record the completed bounded drain before waking commit") {
+    if (tbe.CommitBlocked) {
+      assert(tbe.CommitDrainAcks >= 1);
+      assert(tbe.CommitDrainAcks <= 2);
+      profileTccSameLineCommitDrain(tbe.CommitDrainAcks);
+    }
   }
 
   action(sendBufferedData, "sbd",
@@ -469,9 +539,21 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     wakeAddress;
   }
 
+  transition(W, MemoryAckForCommit, F) {
+    endWriteResidency;
+    countSameLineCommitDrainAck;
+    finishSameLineCommitDrain;
+    popMemory;
+    wakeAddress;
+  }
+
   transition(W, Write) {
     mergeBufferedWrite;
     popRequest;
+  }
+
+  transition(W, WriteDeferred) {
+    deferSameLineWrite;
   }
 
   transition(W, Read) {
@@ -480,6 +562,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   }
 
   transition(W, MemoryAckMore) {
+    countSameLineCommitDrainAck;
     popMemory;
     queueBufferedWrite;
     clearBufferedWrite;
@@ -487,11 +570,18 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   }
 
   transition(W, CommitData) {
+    armSameLineCommitDrain;
     stallCommitRequest;
   }
 
   transition(I, CommitData, C) {
     allocateCommitTBE;
+    sendCollectAck;
+    popCommitRequest;
+  }
+
+  transition(F, CommitData, C) {
+    convertWriteTBEToCommit;
     sendCollectAck;
     popCommitRequest;
   }
@@ -515,7 +605,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     wakeAllAddress;
   }
 
-  transition({R, C, P, A}, {Read, Write}) {
+  transition({R, F, C, P, A}, {Read, Write}) {
     stallRequest;
   }
 
@@ -523,11 +613,11 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     stallCommitRequest;
   }
 
-  transition({R, W, P, A}, Publish) {
+  transition({R, W, F, P, A}, Publish) {
     stallCommitRequest;
   }
 
-  transition({R, W, C, P}, Release) {
+  transition({R, W, F, C, P}, Release) {
     stallCommitRequest;
   }
 }

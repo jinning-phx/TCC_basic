@@ -149,6 +149,27 @@ AbstractController::profileMsgDelay(uint32_t virtualNetwork, Cycles delay)
 }
 
 void
+AbstractController::profileTccSameLineCommitBlock()
+{
+    stats.tccSameLineCommitBlocks++;
+}
+
+void
+AbstractController::profileTccSameLineWriteDeferral()
+{
+    stats.tccSameLineWritesDeferred++;
+}
+
+void
+AbstractController::profileTccSameLineCommitDrain(
+    unsigned int acknowledgements)
+{
+    stats.tccSameLineCommitDrains++;
+    if (acknowledgements > stats.maxTccSameLineCommitDrainAcks.value())
+        stats.maxTccSameLineCommitDrainAcks = acknowledgements;
+}
+
+void
 AbstractController::stallBuffer(MessageBuffer* buf, Addr addr)
 {
     if (m_waiting_buffers.count(addr) == 0) {
@@ -600,6 +621,14 @@ ControllerStats::ControllerStats(statistics::Group *parent)
                "priority request sends rejected by the downstream memory"),
       ADD_STAT(maxPriorityMemQueueDelayCycles,
                "maximum priority memory queue delay in controller cycles"),
+      ADD_STAT(tccSameLineCommitBlocks,
+               "TCC commits blocked by an ordinary same-line W state"),
+      ADD_STAT(tccSameLineWritesDeferred,
+               "ordinary same-line writes deferred for a waiting commit"),
+      ADD_STAT(tccSameLineCommitDrains,
+               "bounded ordinary W-state drains completed for TCC commits"),
+      ADD_STAT(maxTccSameLineCommitDrainAcks,
+               "maximum memory acknowledgements in a same-line commit drain"),
       ADD_STAT(delayHistogram, "delay_histogram")
 {
     fullyBusyCycles
@@ -609,6 +638,10 @@ ControllerStats::ControllerStats(statistics::Group *parent)
     priorityMemOverOrdinary.flags(statistics::nozero);
     priorityMemBackpressure.flags(statistics::nozero);
     maxPriorityMemQueueDelayCycles.flags(statistics::nozero);
+    tccSameLineCommitBlocks.flags(statistics::nozero);
+    tccSameLineWritesDeferred.flags(statistics::nozero);
+    tccSameLineCommitDrains.flags(statistics::nozero);
+    maxTccSameLineCommitDrainAcks.flags(statistics::nozero);
     delayHistogram
         .flags(statistics::nozero);
 }
