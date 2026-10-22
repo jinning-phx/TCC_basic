@@ -10,6 +10,22 @@ CORES=${CORES:-"4 8 16"}
 TIMEOUT=${TIMEOUT:-10m}
 BOUND=${BOUND:-1000000000}
 RUN=${RUN:-1}
+RETRY_ABORT_BOUND=${RETRY_ABORT_BOUND:-1}
+RECOVERY_PRETOKEN_BOUND=${RECOVERY_PRETOKEN_BOUND:-${BOUND}}
+RECOVERY_TOKEN_WAIT_BOUND=${RECOVERY_TOKEN_WAIT_BOUND:-${BOUND}}
+RECOVERY_EXECUTION_BOUND=${RECOVERY_EXECUTION_BOUND:-${BOUND}}
+RECOVERY_COMMIT_BOUND=${RECOVERY_COMMIT_BOUND:-${BOUND}}
+LOGICAL_RETRY_GAP_BOUND=${LOGICAL_RETRY_GAP_BOUND:-${BOUND}}
+LOGICAL_EXECUTION_BOUND=${LOGICAL_EXECUTION_BOUND:-${BOUND}}
+LOGICAL_TERMINAL_PRETOKEN_BOUND=${LOGICAL_TERMINAL_PRETOKEN_BOUND:-${BOUND}}
+RELEASE_TO_GRANT_BOUND=${RELEASE_TO_GRANT_BOUND:-${BOUND}}
+IDLE_HEAD_TO_GRANT_BOUND=${IDLE_HEAD_TO_GRANT_BOUND:-${BOUND}}
+COLLECT_PER_LINE_BOUND=${COLLECT_PER_LINE_BOUND:-${BOUND}}
+INSTALL_PER_LINE_BOUND=${INSTALL_PER_LINE_BOUND:-${BOUND}}
+L1_ACK_PER_MESSAGE_BOUND=${L1_ACK_PER_MESSAGE_BOUND:-${BOUND}}
+RELEASE_PER_LINE_BOUND=${RELEASE_PER_LINE_BOUND:-${BOUND}}
+CONTROL_BOUND=${CONTROL_BOUND:-${BOUND}}
+COMMIT_PREPARE_RETRY_BUDGET=${COMMIT_PREPARE_RETRY_BUDGET:-1}
 
 sum_stat()
 {
@@ -34,32 +50,36 @@ profile_args=(
     --tcc-protected-commit-memory
     --tcc-event-driven-commit
     --tcc-retry-abort-bound-check
-    --tcc-bound-retry-aborts=1
+    --tcc-bound-retry-aborts="${RETRY_ABORT_BOUND}"
     --tcc-enforce-retry-abort-bound
     --tcc-retry-recovery-timing-check
-    --tcc-bound-recovery-pretoken-cycles="${BOUND}"
-    --tcc-bound-recovery-token-wait-cycles="${BOUND}"
-    --tcc-bound-recovery-execution-cycles="${BOUND}"
-    --tcc-bound-recovery-commit-cycles="${BOUND}"
+    --tcc-bound-recovery-pretoken-cycles="${RECOVERY_PRETOKEN_BOUND}"
+    --tcc-bound-recovery-token-wait-cycles="${RECOVERY_TOKEN_WAIT_BOUND}"
+    --tcc-bound-recovery-execution-cycles="${RECOVERY_EXECUTION_BOUND}"
+    --tcc-bound-recovery-commit-cycles="${RECOVERY_COMMIT_BOUND}"
     --tcc-logical-response-bound-check
-    --tcc-bound-logical-retry-gap-cycles="${BOUND}"
+    --tcc-bound-logical-retry-gap-cycles="${LOGICAL_RETRY_GAP_BOUND}"
     --tcc-enforce-logical-retry-gap-deadline
     --tcc-compose-logical-attempt-bound
     --tcc-enforce-logical-execution-deadline
-    --tcc-bound-logical-execution-cycles="${BOUND}"
+    --tcc-bound-logical-execution-cycles="${LOGICAL_EXECUTION_BOUND}"
     --tcc-enforce-logical-terminal-pretoken-deadline
-    --tcc-bound-logical-terminal-pretoken-cycles="${BOUND}"
+    --tcc-bound-logical-terminal-pretoken-cycles="${LOGICAL_TERMINAL_PRETOKEN_BOUND}"
     --tcc-token-hold-bound-check
+    --tcc-fifo-wcl-bound-check
+    --tcc-fifo-end-to-end-bound-check
+    --tcc-bounded-commit-prepare
+    --tcc-commit-prepare-retry-budget="${COMMIT_PREPARE_RETRY_BUDGET}"
     --tcc-enforce-release-to-grant-deadline
-    --tcc-bound-release-to-grant-cycles="${BOUND}"
+    --tcc-bound-release-to-grant-cycles="${RELEASE_TO_GRANT_BOUND}"
     --tcc-enforce-idle-head-to-grant-deadline
-    --tcc-bound-idle-head-to-grant-cycles="${BOUND}"
+    --tcc-bound-idle-head-to-grant-cycles="${IDLE_HEAD_TO_GRANT_BOUND}"
     --tcc-fail-stop-protected-service-deadlines
-    --tcc-bound-collect-cycles-per-line="${BOUND}"
-    --tcc-bound-install-cycles-per-line="${BOUND}"
-    --tcc-bound-l1-ack-cycles-per-message="${BOUND}"
-    --tcc-bound-release-cycles-per-line="${BOUND}"
-    --tcc-bound-control-cycles="${BOUND}"
+    --tcc-bound-collect-cycles-per-line="${COLLECT_PER_LINE_BOUND}"
+    --tcc-bound-install-cycles-per-line="${INSTALL_PER_LINE_BOUND}"
+    --tcc-bound-l1-ack-cycles-per-message="${L1_ACK_PER_MESSAGE_BOUND}"
+    --tcc-bound-release-cycles-per-line="${RELEASE_PER_LINE_BOUND}"
+    --tcc-bound-control-cycles="${CONTROL_BOUND}"
 )
 printf -v extra_args '%q ' "${profile_args[@]}"
 
@@ -90,10 +110,12 @@ violation_stats=(
     m_tcc_token_hold_phase_bound_violations
     m_tcc_fifo_handoff_deadline_aborts
     m_tcc_idle_head_deadline_aborts
+    m_tcc_fifo_wcl_bound_violations
+    m_tcc_fifo_e2e_bound_violations
 )
 
 predictable=${OUT_ROOT}/predictability.tsv
-printf 'benchmark\tcores\tvalidation\tsimTicks\tcommits\taborts\tdeadline_aborts\tviolations\tmax_logical_response\tmax_recovery\tmax_token_hold\tmax_collect\tmax_install\tmax_release\tprotected_token_arms\tprotected_token_completions\tprotected_phase_arms\tprotected_phase_completions\tsame_line_blocks\tmax_same_line_drain_acks\n' \
+printf 'benchmark\tcores\tvalidation\tsimTicks\tcommits\taborts\tdeadline_aborts\tviolations\tcoverage_errors\tconfigured_logical_response\tconfigured_recovery\tconfigured_token_hold\tmax_logical_response\tmax_recovery\tmax_checked_token_hold\tmax_collect\tmax_install\tmax_release\tordinary_hold_checks\trecovery_hold_exclusions\toverflow_hold_exclusions\tprotected_token_arms\tprotected_token_completions\tprotected_token_cancellations\tprotected_phase_arms\tprotected_phase_completions\tprotected_phase_cancellations\tsame_line_blocks\tmax_same_line_drain_acks\n' \
     > "${predictable}"
 
 expected=0
@@ -105,8 +127,9 @@ for app in ${BENCHMARKS}; do
         out=${OUT_ROOT}/${app}_fifo_p${cores}
         if [[ ! -s "${out}/stats.txt" || ! -s "${out}/validation.status" ||
               "$(cat "${out}/validation.status" 2>/dev/null || true)" != PASS ]]; then
-            printf '%s\t%s\tFAIL\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\n' \
-                "${app}" "${cores}" >> "${predictable}"
+            printf '%s\t%s\tFAIL' "${app}" "${cores}" >> "${predictable}"
+            for _ in $(seq 1 26); do printf '\tNA' >> "${predictable}"; done
+            printf '\n' >> "${predictable}"
             failed=$((failed + 1))
             continue
         fi
@@ -116,26 +139,63 @@ for app in ${BENCHMARKS}; do
             violations=$((violations + $(sum_stat "${stats}" "${stat}")))
         done
         deadline_aborts=$(sum_stat "${stats}" m_tm_deadline_aborts)
+        commits=$(sum_stat "${stats}" m_tm_commits)
+        ordinary_hold_checks=$(sum_stat "${stats}" m_tcc_token_hold_bound_checks)
+        recovery_hold_exclusions=$(sum_stat \
+            "${stats}" m_tcc_token_hold_bound_retry_recovery_exclusions)
+        overflow_hold_exclusions=$(sum_stat \
+            "${stats}" m_tcc_token_hold_bound_overflow_exclusions)
+        protected_token_arms=$(sum_stat \
+            "${stats}" m_tcc_protected_token_deadline_arms)
+        protected_token_completions=$(sum_stat \
+            "${stats}" m_tcc_protected_token_deadline_completions)
+        protected_token_cancellations=$(sum_stat \
+            "${stats}" m_tcc_protected_token_deadline_cancellations)
+        protected_phase_arms=$(sum_stat \
+            "${stats}" m_tcc_protected_service_phase_deadline_arms)
+        protected_phase_completions=$(sum_stat \
+            "${stats}" m_tcc_protected_service_phase_deadline_completions)
+        protected_phase_cancellations=$(sum_stat \
+            "${stats}" m_tcc_protected_service_phase_deadline_cancellations)
+        coverage_errors=0
+        if (( commits != ordinary_hold_checks + recovery_hold_exclusions +
+              overflow_hold_exclusions )); then
+            coverage_errors=$((coverage_errors + 1))
+        fi
+        if (( protected_token_arms != protected_token_completions +
+              protected_token_cancellations )); then
+            coverage_errors=$((coverage_errors + 1))
+        fi
+        if (( protected_phase_arms != protected_phase_completions +
+              protected_phase_cancellations )); then
+            coverage_errors=$((coverage_errors + 1))
+        fi
         validation=PASS
-        if (( violations != 0 || deadline_aborts != 0 )); then
+        if (( violations != 0 || deadline_aborts != 0 ||
+              coverage_errors != 0 )); then
             validation=FAIL
         fi
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
             "${app}" "${cores}" "${validation}" \
             "$(awk '$1=="simTicks" {printf "%.0f", $2; exit}' "${stats}")" \
-            "$(sum_stat "${stats}" m_tm_commits)" \
+            "${commits}" \
             "$(sum_stat "${stats}" m_tm_aborts)" \
-            "${deadline_aborts}" "${violations}" \
+            "${deadline_aborts}" "${violations}" "${coverage_errors}" \
+            "$(max_stat "${stats}" m_tcc_configured_logical_response_bound_cycles)" \
+            "$(max_stat "${stats}" m_tcc_configured_recovery_total_bound_cycles)" \
+            "$(max_stat "${stats}" m_tcc_configured_token_hold_bound_cycles)" \
             "$(max_stat "${stats}" m_tcc_max_logical_response_cycles)" \
             "$(max_stat "${stats}" m_tcc_max_retry_recovery_total_cycles)" \
-            "$(max_stat "${stats}" m_tcc_max_token_hold_cycles)" \
+            "$(max_stat "${stats}" m_tcc_max_checked_token_hold_cycles)" \
             "$(max_stat "${stats}" m_tcc_max_checked_collect_cycles)" \
             "$(max_stat "${stats}" m_tcc_max_checked_install_cycles)" \
             "$(max_stat "${stats}" m_tcc_max_checked_release_cycles)" \
-            "$(sum_stat "${stats}" m_tcc_protected_token_deadline_arms)" \
-            "$(sum_stat "${stats}" m_tcc_protected_token_deadline_completions)" \
-            "$(sum_stat "${stats}" m_tcc_protected_service_phase_deadline_arms)" \
-            "$(sum_stat "${stats}" m_tcc_protected_service_phase_deadline_completions)" \
+            "${ordinary_hold_checks}" "${recovery_hold_exclusions}" \
+            "${overflow_hold_exclusions}" \
+            "${protected_token_arms}" "${protected_token_completions}" \
+            "${protected_token_cancellations}" \
+            "${protected_phase_arms}" "${protected_phase_completions}" \
+            "${protected_phase_cancellations}" \
             "$(sum_stat "${stats}" tccSameLineCommitBlocks)" \
             "$(max_stat "${stats}" maxTccSameLineCommitDrainAcks)" \
             >> "${predictable}"
