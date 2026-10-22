@@ -4,7 +4,7 @@
 
 This stage extends finite timing validation from Kmeans, Genome, and SSCA2 to
 all eight STAMP applications.  The target is one reproducible four-core
-configuration at both four and eight cores in which:
+configuration at four, eight, and sixteen cores in which:
 
 1. every application-specific correctness oracle passes;
 2. all configured runtime timing and accounting contracts pass;
@@ -20,7 +20,7 @@ universal hardware WCET proof.
 ```bash
 STAMP_ROOT=<patched-stamp-root-with-TCC_ORACLE> \
 OUT_ROOT=<result-root> \
-CORES="4 8" \
+CORES="4 8 16" \
 SSCA2_SCALE=12 \
 bash util/tcc_experiments/stamp/run_stamp_full_finite_profile.sh
 ```
@@ -88,7 +88,7 @@ execution limits were not relaxed.
 
 ## 5. Full-STAMP finite configuration
 
-The common 4/8-core profile uses:
+The common 4/8/16-core profile uses:
 
 | parameter | value |
 |---|---:|
@@ -177,10 +177,30 @@ cycles, is 14.0% of the configured response bound.  The largest checked token
 hold remains only 27.6% of `H`, confirming that pre-token work rather than
 commit publication determines the profile increase.
 
-## 8. What this result proves
+## 8. Final sixteen-core results
+
+| application | oracle | simTicks | commits | aborts | max response | max recovery | max checked `H` |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Bayes | PASS | 1,823,081,000 | 75 | 48 | 170,811 | 80,297 | 9,851 |
+| Genome | PASS | 2,862,570,000 | 393 | 60 | 219,937 | 52,303 | 4,049 |
+| Intruder | PASS | 1,402,616,500 | 64 | 78 | 118,023 | 62,353 | 27,133 |
+| Kmeans | PASS | 4,403,234,000 | 149 | 206 | 41,088 | 18,039 | 2,187 |
+| Labyrinth | PASS | 1,482,503,000 | 40 | 43 | 580,223 | 270,553 | 12,987 |
+| SSCA2 scale 12 | PASS | 85,292,945,500 | 23,671 | 216 | 37,620 | 24,757 | 12,067 |
+| Vacation | PASS | 5,307,245,000 | 64 | 13 | 240,169 | 11,559 | 3,252 |
+| Yada | PASS | 2,723,036,000 | 92 | 60 | 691,872 | 257,981 | 16,771 |
+
+The sixteen-core matrix is also 8/8 PASS with zero deadline aborts,
+violations, coverage errors, and capacity overflows.  Yada has the largest
+logical response at 691,872 cycles (13.5% of the configured bound), while
+Intruder has the largest checked token hold at 27,133 cycles (44.6% of `H`).
+Thus the same finite constants cover all three evaluated core counts without
+weakening the post-token service contract.
+
+## 9. What this result proves
 
 The matrix provides execution evidence that, for the stated gem5
-configuration at both four and eight cores, all eight STAMP programs can
+configuration at four, eight, and sixteen cores, all eight STAMP programs can
 simultaneously satisfy:
 
 - application output correctness;
@@ -190,13 +210,15 @@ simultaneously satisfy:
 - exact phase accounting and commit-coverage conservation; and
 - finite read/write-set capacities without overflow fallback.
 
-It does not prove that the constants are tight or that they remain valid at
+Across the three core counts this is a 24/24 passing matrix.
+
+It does not prove that the constants are tight or that they remain valid above
 16 cores, on different memory/network parameters, or in a future RTL
 implementation.  In particular, Yada's long software-visible restart gap is
 now bounded empirically but remains the dominant source of response-bound
 slack.
 
-## 9. Evidence
+## 10. Evidence
 
 - initial tight-profile screen:
   `results/stamp_finite_remaining_p4_20261023/`
@@ -206,7 +228,7 @@ slack.
   `results/stamp_remaining_finite_candidate_p4_20261023/`
 - Yada capacity pilot:
   `results/stamp_full_finite_yada_capacity_p4_20261023/`
-- final accepted four-core matrix (rerun with the shared 4/8-core profile):
+- final accepted four-core matrix (rerun with the shared 4/8/16-core profile):
   `results/stamp_full_finite_profile_capacity_p4_v2_20261023/`
 - initial eight-core negative run:
   `results/stamp_full_finite_profile_capacity_p8_20261023/`
@@ -214,16 +236,19 @@ slack.
   `results/stamp_full_finite_measure_p8_20261023/`
 - final accepted eight-core matrix:
   `results/stamp_full_finite_profile_capacity_p8_v2_20261023/`
+- final accepted sixteen-core matrix:
+  `results/stamp_full_finite_profile_capacity_p16_20261023/`
 
 Each point retains `command.txt`, `config.ini`, `config.json`, `console.log`,
 `stats.txt`, `simulator.exit.status`, and `validation.status`.  Aggregate
 results are in `summary.tsv` and `predictability.tsv`.
 
-## 10. Next work
+## 11. Next work
 
-1. repeat the full no-overflow profile at 16 cores;
-2. split Yada's abort-to-restart gap into simulator wakeup, pthread/barrier,
+1. split Yada's abort-to-restart gap into simulator wakeup, pthread/barrier,
    and application scheduling components;
+2. quantify per-phase slack and determine which constants should scale with
+   core count or topology;
 3. derive the 512/256-entry metadata structures and service assumptions as
    explicit SystemC/RTL resources rather than treating them only as gem5
    parameters.

@@ -7,7 +7,7 @@ GEM5_ROOT=${GEM5_ROOT:-$(cd -- "${SCRIPT_DIR}/../../.." && pwd)}
 export OUT_ROOT=${OUT_ROOT:-${GEM5_ROOT}/results/stamp_full_finite_profile}
 export BENCHMARKS=${BENCHMARKS:-
     "bayes genome intruder kmeans labyrinth ssca2 vacation yada"}
-export CORES=${CORES:-"4 8"}
+export CORES=${CORES:-"4 8 16"}
 export TIMEOUT=${TIMEOUT:-15m}
 export SSCA2_SCALE=${SSCA2_SCALE:-12}
 export RETRY_ABORT_BOUND=${RETRY_ABORT_BOUND:-2}
@@ -16,7 +16,7 @@ export TCC_WRITE_BUFFER_BYTES=${TCC_WRITE_BUFFER_BYTES:-8192}
 export TCC_WRITE_SET_LINES=${TCC_WRITE_SET_LINES:-256}
 export TCC_READ_SET_LINES=${TCC_READ_SET_LINES:-512}
 
-# Common empirical contract for all eight STAMP applications at 4 and 8 cores.
+# Common empirical contract for all eight STAMP applications at 4/8/16 cores.
 # Keep this profile separate from the tighter Kmeans/Genome/SSCA2 calibration.
 export RECOVERY_PRETOKEN_BOUND=${RECOVERY_PRETOKEN_BOUND:-64}
 export RECOVERY_TOKEN_WAIT_BOUND=${RECOVERY_TOKEN_WAIT_BOUND:-524288}
