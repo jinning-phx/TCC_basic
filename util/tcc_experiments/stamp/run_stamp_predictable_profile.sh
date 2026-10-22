@@ -11,6 +11,10 @@ TIMEOUT=${TIMEOUT:-10m}
 BOUND=${BOUND:-1000000000}
 RUN=${RUN:-1}
 RETRY_ABORT_BOUND=${RETRY_ABORT_BOUND:-1}
+REQUIRE_ZERO_OVERFLOW=${REQUIRE_ZERO_OVERFLOW:-0}
+TCC_WRITE_BUFFER_BYTES=${TCC_WRITE_BUFFER_BYTES:-8192}
+TCC_WRITE_SET_LINES=${TCC_WRITE_SET_LINES:-128}
+TCC_READ_SET_LINES=${TCC_READ_SET_LINES:-192}
 RECOVERY_PRETOKEN_BOUND=${RECOVERY_PRETOKEN_BOUND:-${BOUND}}
 RECOVERY_TOKEN_WAIT_BOUND=${RECOVERY_TOKEN_WAIT_BOUND:-${BOUND}}
 RECOVERY_EXECUTION_BOUND=${RECOVERY_EXECUTION_BOUND:-${BOUND}}
@@ -40,6 +44,9 @@ max_stat()
 }
 
 profile_args=(
+    --tcc-write-buffer-bytes="${TCC_WRITE_BUFFER_BYTES}"
+    --tcc-write-set-lines="${TCC_WRITE_SET_LINES}"
+    --tcc-read-set-lines="${TCC_READ_SET_LINES}"
     --num-dirs=1
     --mem-type=SimpleMemory
     --tcc-simple-memory-bandwidth=1GiB/s
@@ -115,7 +122,7 @@ violation_stats=(
 )
 
 predictable=${OUT_ROOT}/predictability.tsv
-printf 'benchmark\tcores\tvalidation\tsimTicks\tcommits\taborts\tdeadline_aborts\tviolations\tcoverage_errors\tconfigured_logical_response\tconfigured_recovery\tconfigured_token_hold\tmax_logical_response\tmax_recovery\tmax_checked_token_hold\tmax_collect\tmax_install\tmax_release\tordinary_hold_checks\trecovery_hold_exclusions\toverflow_hold_exclusions\tprotected_token_arms\tprotected_token_completions\tprotected_token_cancellations\tprotected_phase_arms\tprotected_phase_completions\tprotected_phase_cancellations\tsame_line_blocks\tmax_same_line_drain_acks\n' \
+printf 'benchmark\tcores\tvalidation\tsimTicks\tcommits\taborts\tdeadline_aborts\tviolations\tcoverage_errors\tconfigured_logical_response\tconfigured_recovery\tconfigured_token_hold\tmax_logical_response\tmax_recovery\tmax_checked_token_hold\tmax_collect\tmax_install\tmax_release\tordinary_hold_checks\trecovery_hold_exclusions\toverflow_hold_exclusions\tprotected_token_arms\tprotected_token_completions\tprotected_token_cancellations\tprotected_phase_arms\tprotected_phase_completions\tprotected_phase_cancellations\tsame_line_blocks\tmax_same_line_drain_acks\tread_overflows\twrite_overflows\toverflow_serialized_transactions\n' \
     > "${predictable}"
 
 expected=0
@@ -128,7 +135,7 @@ for app in ${BENCHMARKS}; do
         if [[ ! -s "${out}/stats.txt" || ! -s "${out}/validation.status" ||
               "$(cat "${out}/validation.status" 2>/dev/null || true)" != PASS ]]; then
             printf '%s\t%s\tFAIL' "${app}" "${cores}" >> "${predictable}"
-            for _ in $(seq 1 26); do printf '\tNA' >> "${predictable}"; done
+            for _ in $(seq 1 29); do printf '\tNA' >> "${predictable}"; done
             printf '\n' >> "${predictable}"
             failed=$((failed + 1))
             continue
@@ -157,6 +164,10 @@ for app in ${BENCHMARKS}; do
             "${stats}" m_tcc_protected_service_phase_deadline_completions)
         protected_phase_cancellations=$(sum_stat \
             "${stats}" m_tcc_protected_service_phase_deadline_cancellations)
+        read_overflows=$(sum_stat "${stats}" m_tcc_read_overflows)
+        write_overflows=$(sum_stat "${stats}" m_tcc_write_overflows)
+        overflow_serialized_transactions=$(sum_stat \
+            "${stats}" m_tcc_overflow_serialized_transactions)
         coverage_errors=0
         if (( commits != ordinary_hold_checks + recovery_hold_exclusions +
               overflow_hold_exclusions )); then
@@ -175,7 +186,12 @@ for app in ${BENCHMARKS}; do
               coverage_errors != 0 )); then
             validation=FAIL
         fi
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        if (( REQUIRE_ZERO_OVERFLOW != 0 &&
+              (read_overflows != 0 || write_overflows != 0 ||
+               overflow_serialized_transactions != 0) )); then
+            validation=FAIL
+        fi
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
             "${app}" "${cores}" "${validation}" \
             "$(awk '$1=="simTicks" {printf "%.0f", $2; exit}' "${stats}")" \
             "${commits}" \
@@ -198,6 +214,8 @@ for app in ${BENCHMARKS}; do
             "${protected_phase_cancellations}" \
             "$(sum_stat "${stats}" tccSameLineCommitBlocks)" \
             "$(max_stat "${stats}" maxTccSameLineCommitDrainAcks)" \
+            "${read_overflows}" "${write_overflows}" \
+            "${overflow_serialized_transactions}" \
             >> "${predictable}"
         if [[ "${validation}" == PASS ]]; then
             passed=$((passed + 1))
