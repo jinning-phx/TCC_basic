@@ -4,7 +4,7 @@
 
 This stage extends finite timing validation from Kmeans, Genome, and SSCA2 to
 all eight STAMP applications.  The target is one reproducible four-core
-configuration in which:
+configuration at both four and eight cores in which:
 
 1. every application-specific correctness oracle passes;
 2. all configured runtime timing and accounting contracts pass;
@@ -20,7 +20,7 @@ universal hardware WCET proof.
 ```bash
 STAMP_ROOT=<patched-stamp-root-with-TCC_ORACLE> \
 OUT_ROOT=<result-root> \
-CORES=4 \
+CORES="4 8" \
 SSCA2_SCALE=12 \
 bash util/tcc_experiments/stamp/run_stamp_full_finite_profile.sh
 ```
@@ -60,9 +60,35 @@ Yada also exposed two issues hidden by a simple PASS/FAIL result:
 Thus merely increasing the publish deadline would still have left four Yada
 transactions outside the ordinary `H` and FIFO WCL claims.
 
-## 4. Full-STAMP finite configuration
+## 4. Eight-core calibration
 
-The common four-core profile uses:
+The initial eight-core run reused the four-core phase limits unchanged.  All
+application oracles passed and no capacity overflow occurred, but the timing
+contract rejected Labyrinth and Yada:
+
+- Labyrinth: one ordinary terminal pre-token deadline abort;
+- Yada: eight ordinary execution deadline aborts, one terminal pre-token
+  deadline abort, and four recovery token-wait bound violations.
+
+This is useful negative evidence: the four-core constants were not silently
+declared valid at a larger core count.  A measurement-only rerun of just these
+two applications, with the same finite capacities but loose timing limits,
+localized the required increases:
+
+| application | max ordinary execution | max token wait | max recovery token wait | max token hold |
+|---|---:|---:|---:|---:|
+| Labyrinth | 269,460 | 144,584 | 144,584 | 5,956 |
+| Yada | 300,174 | 292,612 | 292,612 | 16,771 |
+
+The service after token grant remained well below `H`; the extra delay was in
+transaction execution and pre-token arbitration.  Therefore only those phase
+limits and the corresponding FIFO admission/prepare limits were raised to the
+next power of two, 524,288 cycles.  Publish, collect, release, and recovery
+execution limits were not relaxed.
+
+## 5. Full-STAMP finite configuration
+
+The common 4/8-core profile uses:
 
 | parameter | value |
 |---|---:|
@@ -71,36 +97,36 @@ The common four-core profile uses:
 | private write buffer | 8,192 bytes |
 | retry-abort bound, `R` | 2 |
 | recovery pre-token | 64 cycles |
-| recovery token wait | 262,144 cycles |
+| recovery token wait | 524,288 cycles |
 | recovery execution | 262,144 cycles |
 | recovery commit | 32,768 cycles |
 | logical retry gap | 1,048,576 cycles |
-| ordinary execution | 262,144 cycles |
-| ordinary terminal pre-token | 262,144 cycles |
+| ordinary execution | 524,288 cycles |
+| ordinary terminal pre-token | 524,288 cycles |
 | collect per line | 128 cycles |
 | install per line | 96 cycles |
 | L1 ACK per message | 2 cycles |
 | release per line | 8 cycles |
 | residual control | 256 cycles |
-| idle-head/release-to-grant `A/G` | 262,144 cycles |
-| commit-prepare retry budget | 262,144 |
+| idle-head/release-to-grant `A/G` | 524,288 cycles |
+| commit-prepare retry budget | 524,288 |
 
-For four cores and a 256-line write-set capacity, gem5 composes:
+For this configuration and a 256-line write-set capacity, gem5 composes:
 
 ```text
 H = 60,804 cycles
-B_recovery = 64 + 262,144 + 262,144 + 32,768
-           = 557,120 cycles
-B_attempt = 262,144 + 262,144 + 60,804
-          = 585,092 cycles
-B_response = 2 * (585,092 + 1,048,576) + 557,120
-           = 3,824,456 cycles
+B_recovery = 64 + 524,288 + 262,144 + 32,768
+           = 819,264 cycles
+B_attempt = 524,288 + 524,288 + 60,804
+          = 1,109,380 cycles
+B_response = 2 * (1,109,380 + 1,048,576) + 819,264
+           = 5,135,176 cycles
 ```
 
 The larger metadata capacity changes the analytical service bound but does
 not change the Ruby cache hierarchy, network topology, or memory bandwidth.
 
-## 5. Final four-core results
+## 6. Final four-core results
 
 | application | oracle | simTicks | commits | aborts | max response | max recovery | max checked `H` |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -122,8 +148,8 @@ For every point:
 - write-set overflows: 0;
 - serialized-overflow transactions: 0.
 
-The largest logical response is 548,333 cycles at Labyrinth, 14.3% of the
-configured 3,824,456-cycle bound.  The largest checked ordinary token hold is
+The largest logical response is 548,333 cycles at Labyrinth, 10.7% of the
+configured 5,135,176-cycle bound.  The largest checked ordinary token hold is
 17,711 cycles at Yada, 29.1% of `H=60,804`.
 
 Removing Yada's overflow fallback changed its schedule: aborts increased from
@@ -131,10 +157,31 @@ Removing Yada's overflow fallback changed its schedule: aborts increased from
 cycles.  This is expected because the transaction remains speculative instead
 of acquiring the global token immediately at the old capacity threshold.
 
-## 6. What this result proves
+## 7. Final eight-core results
 
-The matrix provides execution evidence that, for the stated four-core gem5
-configuration, all eight STAMP programs can simultaneously satisfy:
+| application | oracle | simTicks | commits | aborts | max response | max recovery | max checked `H` |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Bayes | PASS | 1,512,491,500 | 59 | 20 | 170,954 | 80,262 | 4,664 |
+| Genome | PASS | 2,008,923,500 | 384 | 39 | 112,701 | 48,695 | 2,548 |
+| Intruder | PASS | 1,093,359,500 | 56 | 50 | 75,357 | 26,504 | 4,445 |
+| Kmeans | PASS | 4,169,186,500 | 141 | 189 | 21,540 | 9,109 | 3,040 |
+| Labyrinth | PASS | 1,268,461,000 | 24 | 14 | 583,040 | 275,674 | 5,956 |
+| SSCA2 scale 12 | PASS | 82,798,405,500 | 23,655 | 108 | 7,228 | 5,224 | 3,736 |
+| Vacation | PASS | 4,738,467,000 | 64 | 7 | 132,739 | 0 | 2,064 |
+| Yada | PASS | 2,497,837,500 | 76 | 30 | 717,374 | 302,385 | 16,771 |
+
+The eight-core matrix is 8/8 PASS.  Every point has zero deadline aborts,
+zero enabled timing/accounting violations, zero coverage errors, and zero
+read/write-set overflows.  The largest observed response, Yada at 717,374
+cycles, is 14.0% of the configured response bound.  The largest checked token
+hold remains only 27.6% of `H`, confirming that pre-token work rather than
+commit publication determines the profile increase.
+
+## 8. What this result proves
+
+The matrix provides execution evidence that, for the stated gem5
+configuration at both four and eight cores, all eight STAMP programs can
+simultaneously satisfy:
 
 - application output correctness;
 - real conflict abort and restart behavior;
@@ -144,12 +191,12 @@ configuration, all eight STAMP programs can simultaneously satisfy:
 - finite read/write-set capacities without overflow fallback.
 
 It does not prove that the constants are tight or that they remain valid at
-8/16 cores, on different memory/network parameters, or in a future RTL
+16 cores, on different memory/network parameters, or in a future RTL
 implementation.  In particular, Yada's long software-visible restart gap is
 now bounded empirically but remains the dominant source of response-bound
 slack.
 
-## 7. Evidence
+## 9. Evidence
 
 - initial tight-profile screen:
   `results/stamp_finite_remaining_p4_20261023/`
@@ -159,16 +206,22 @@ slack.
   `results/stamp_remaining_finite_candidate_p4_20261023/`
 - Yada capacity pilot:
   `results/stamp_full_finite_yada_capacity_p4_20261023/`
-- final accepted full matrix:
-  `results/stamp_full_finite_profile_capacity_p4_20261023/`
+- final accepted four-core matrix (rerun with the shared 4/8-core profile):
+  `results/stamp_full_finite_profile_capacity_p4_v2_20261023/`
+- initial eight-core negative run:
+  `results/stamp_full_finite_profile_capacity_p8_20261023/`
+- eight-core Labyrinth/Yada loose-bound measurement:
+  `results/stamp_full_finite_measure_p8_20261023/`
+- final accepted eight-core matrix:
+  `results/stamp_full_finite_profile_capacity_p8_v2_20261023/`
 
 Each point retains `command.txt`, `config.ini`, `config.json`, `console.log`,
 `stats.txt`, `simulator.exit.status`, and `validation.status`.  Aggregate
 results are in `summary.tsv` and `predictability.tsv`.
 
-## 8. Next work
+## 10. Next work
 
-1. repeat the full no-overflow profile at 8 cores, then 16 cores;
+1. repeat the full no-overflow profile at 16 cores;
 2. split Yada's abort-to-restart gap into simulator wakeup, pthread/barrier,
    and application scheduling components;
 3. derive the 512/256-entry metadata structures and service assumptions as
