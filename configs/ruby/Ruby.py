@@ -176,6 +176,16 @@ def setup_memory_controllers(system, ruby, dir_cntrls, options):
                 intlv_size,
                 options.xor_low_bit,
             )
+            if getattr(options, "tcc_protected_commit_memory", False):
+                # The TCC protected-memory profile admits SimpleMemory only.
+                # Remove its optional random component at the point where the
+                # memory object exists, making response latency deterministic.
+                dram_intf.latency_var = "0ns"
+            tcc_simple_bandwidth = getattr(
+                options, "tcc_simple_memory_bandwidth", ""
+            )
+            if tcc_simple_bandwidth:
+                dram_intf.bandwidth = tcc_simple_bandwidth
             if issubclass(mem_type, DRAMInterface):
                 mem_ctrl = m5.objects.MemCtrl(dram=dram_intf)
             else:

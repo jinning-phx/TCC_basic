@@ -231,6 +231,21 @@ def define_options(parser):
         ),
     )
     parser.add_argument(
+        "--tcc-protected-commit-memory", action="store_true",
+        help=(
+            "route commit installation through a dedicated fixed-priority "
+            "directory-to-memory queue; requires the isolated commit "
+            "network and a single fixed-latency SimpleMemory endpoint"
+        ),
+    )
+    parser.add_argument(
+        "--tcc-simple-memory-bandwidth", type=str, default="",
+        help=(
+            "optional SimpleMemory bandwidth override used by reproducible "
+            "TCC memory-service contention experiments"
+        ),
+    )
+    parser.add_argument(
         "--tcc-bound-collect-cycles-per-line", type=int, default=0,
         help="worst-case collect service assumption per write-set line",
     )
@@ -357,6 +372,26 @@ def create_system(
                 "TCC isolated commit transport requires protected service "
                 "fail-stop deadlines"
             )
+    if options.tcc_protected_commit_memory:
+        if not options.tcc_isolated_commit_network:
+            panic(
+                "TCC protected commit memory requires "
+                "--tcc-isolated-commit-network"
+            )
+        if options.mem_type != "SimpleMemory":
+            panic(
+                "TCC protected commit memory requires "
+                "--mem-type=SimpleMemory"
+            )
+        if options.num_dirs != 1:
+            panic("TCC protected commit memory currently requires --num-dirs=1")
+        if len(system.mem_ranges) != 1:
+            panic(
+                "TCC protected commit memory currently requires one "
+                "contiguous system memory range"
+            )
+    if options.tcc_simple_memory_bandwidth and options.mem_type != "SimpleMemory":
+        panic("--tcc-simple-memory-bandwidth requires --mem-type=SimpleMemory")
 
     # Shared memory is authoritative. Transactional stores stay private in the
     # TCC sequencer and successful commits publish through TCC_COMMIT packets.
@@ -595,7 +630,11 @@ def create_system(
         dir_cntrl.commitResponseFromDir = MessageBuffer(ordered=True)
         dir_cntrl.commitResponseFromDir.out_port = ruby_system.network.in_port
         dir_cntrl.requestToMemory = MessageBuffer()
+        dir_cntrl.commitRequestToMemory = MessageBuffer(ordered=True)
         dir_cntrl.responseFromMemory = MessageBuffer()
+        dir_cntrl.tcc_protected_commit_memory = (
+            options.tcc_protected_commit_memory
+        )
 
     ruby_system.network.number_of_virtual_networks = 5
     ruby_system.tm_enabled = True

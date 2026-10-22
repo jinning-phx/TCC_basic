@@ -88,6 +88,9 @@ AbstractController::init()
     if (getMemReqQueue()) {
         getMemReqQueue()->setConsumer(this);
     }
+    if (getPriorityMemReqQueue()) {
+        getPriorityMemReqQueue()->setConsumer(this);
+    }
 
     downstreamDestinations.setRubySystem(m_ruby_system);
     upstreamDestinations.setRubySystem(m_ruby_system);
@@ -264,11 +267,28 @@ AbstractController::wakeUpAllBuffers()
 bool
 AbstractController::serviceMemoryQueue()
 {
-    auto mem_queue = getMemReqQueue();
-    assert(mem_queue);
-    if (m_waiting_mem_retry || !mem_queue->isReady(clockEdge())) {
+    auto ordinary_queue = getMemReqQueue();
+    auto priority_queue = getPriorityMemReqQueue();
+    assert(ordinary_queue || priority_queue);
+
+    if (m_waiting_mem_retry) {
         return false;
     }
+
+    const bool priority_ready =
+        priority_queue && priority_queue->isReady(clockEdge());
+    const bool ordinary_ready =
+        ordinary_queue && ordinary_queue->isReady(clockEdge());
+    if (!priority_ready && !ordinary_ready) {
+        return false;
+    }
+
+    // Fixed-priority, non-preemptive arbitration.  A commit request wins the
+    // next memory-port admission whenever both queues are ready.  A request
+    // already accepted by the downstream memory remains non-preemptible.
+    auto mem_queue = priority_ready ? priority_queue : ordinary_queue;
+    const bool selected_priority = priority_ready;
+    const bool overtook_ordinary = priority_ready && ordinary_ready;
 
     const MemoryMsg *mem_msg = (const MemoryMsg*)mem_queue->peek();
     unsigned int req_size = m_ruby_system->getBlockSizeBytes();
@@ -299,18 +319,40 @@ AbstractController::serviceMemoryQueue()
 
     if (m_ruby_system->getWarmupEnabled()) {
         // Use functional rather than timing accesses during warmup
-        mem_queue->dequeue(clockEdge());
+        const Tick queue_delay = mem_queue->dequeue(clockEdge());
+        if (selected_priority) {
+            stats.priorityMemRequests++;
+            if (overtook_ordinary)
+                stats.priorityMemOverOrdinary++;
+            const Cycles delay = ticksToCycles(queue_delay);
+            if (delay > stats.maxPriorityMemQueueDelayCycles.value())
+                stats.maxPriorityMemQueueDelayCycles = delay;
+        } else {
+            stats.ordinaryMemRequests++;
+        }
         memoryPort.sendFunctional(pkt);
         // Since the queue was popped the controller may be able
         // to make more progress. Make sure it wakes up
         scheduleEvent(Cycles(1));
         recvTimingResp(pkt);
     } else if (memoryPort.sendTimingReq(pkt)) {
-        mem_queue->dequeue(clockEdge());
+        const Tick queue_delay = mem_queue->dequeue(clockEdge());
+        if (selected_priority) {
+            stats.priorityMemRequests++;
+            if (overtook_ordinary)
+                stats.priorityMemOverOrdinary++;
+            const Cycles delay = ticksToCycles(queue_delay);
+            if (delay > stats.maxPriorityMemQueueDelayCycles.value())
+                stats.maxPriorityMemQueueDelayCycles = delay;
+        } else {
+            stats.ordinaryMemRequests++;
+        }
         // Since the queue was popped the controller may be able
         // to make more progress. Make sure it wakes up
         scheduleEvent(Cycles(1));
     } else {
+        if (selected_priority)
+            stats.priorityMemBackpressure++;
         scheduleEvent(Cycles(1));
         m_waiting_mem_retry = true;
         delete pkt;
@@ -358,9 +400,15 @@ void
 AbstractController::functionalMemoryRead(PacketPtr pkt)
 {
     // read from mem. req. queue if write data is pending there
-    MessageBuffer *req_queue = getMemReqQueue();
-    if (!req_queue || !req_queue->functionalRead(pkt))
-        memoryPort.sendFunctional(pkt);
+    MessageBuffer *priority_queue = getPriorityMemReqQueue();
+    if (priority_queue && priority_queue->functionalRead(pkt))
+        return;
+
+    MessageBuffer *ordinary_queue = getMemReqQueue();
+    if (ordinary_queue && ordinary_queue->functionalRead(pkt))
+        return;
+
+    memoryPort.sendFunctional(pkt);
 }
 
 int
@@ -542,10 +590,25 @@ ControllerStats::ControllerStats(statistics::Group *parent)
     : statistics::Group(parent),
       ADD_STAT(fullyBusyCycles,
                "cycles for which number of transistions == max transitions"),
+      ADD_STAT(ordinaryMemRequests,
+               "memory requests dispatched from the ordinary queue"),
+      ADD_STAT(priorityMemRequests,
+               "memory requests dispatched from the priority queue"),
+      ADD_STAT(priorityMemOverOrdinary,
+               "priority requests selected while ordinary requests were ready"),
+      ADD_STAT(priorityMemBackpressure,
+               "priority request sends rejected by the downstream memory"),
+      ADD_STAT(maxPriorityMemQueueDelayCycles,
+               "maximum priority memory queue delay in controller cycles"),
       ADD_STAT(delayHistogram, "delay_histogram")
 {
     fullyBusyCycles
         .flags(statistics::nozero);
+    ordinaryMemRequests.flags(statistics::nozero);
+    priorityMemRequests.flags(statistics::nozero);
+    priorityMemOverOrdinary.flags(statistics::nozero);
+    priorityMemBackpressure.flags(statistics::nozero);
+    maxPriorityMemQueueDelayCycles.flags(statistics::nozero);
     delayHistogram
         .flags(statistics::nozero);
 }

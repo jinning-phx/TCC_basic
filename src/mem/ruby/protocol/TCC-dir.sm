@@ -9,6 +9,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
  : DirectoryMemory * directory;
    Cycles to_mem_ctrl_latency := 5;
    Cycles directory_latency := 6;
+   bool tcc_protected_commit_memory := "False";
 
    MessageBuffer * requestToDir, network="From", virtual_network="2",
        ordered="false", vnet_type="request";
@@ -19,6 +20,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
    MessageBuffer * commitResponseFromDir, network="To", virtual_network="1",
        ordered="true", vnet_type="response";
    MessageBuffer * requestToMemory;
+   MessageBuffer * commitRequestToMemory;
    MessageBuffer * responseFromMemory;
 {
   state_declaration(State, desc="TCC memory endpoint states",
@@ -130,6 +132,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   out_port(responseNetwork_out, ResponseMsg, responseFromDir);
   out_port(commitResponseNetwork_out, ResponseMsg, commitResponseFromDir);
   out_port(memQueue_out, MemoryMsg, requestToMemory);
+  out_port(commitMemQueue_out, MemoryMsg, commitRequestToMemory);
 
   // Memory completions must win over both commit and ordinary cache requests.
   // In SLICC, larger ranks have higher priority; wakeUpBuffers() then wakes
@@ -279,13 +282,24 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
   action(queueCommitWrite, "qcw",
          desc="Publish an isolated commit line to authoritative memory") {
     peek(commitRequestNetwork_in, RequestMsg) {
-      enqueue(memQueue_out, MemoryMsg, to_mem_ctrl_latency) {
-        out_msg.addr := address + tbe.DataOffset;
-        out_msg.Type := MemoryRequestType:MEMORY_WB;
-        out_msg.Sender := in_msg.Requestor;
-        out_msg.MessageSize := MessageSizeType:Writeback_Data;
-        out_msg.DataBlk := tbe.DataBlk;
-        out_msg.Len := tbe.DataSize;
+      if (tcc_protected_commit_memory) {
+        enqueue(commitMemQueue_out, MemoryMsg, to_mem_ctrl_latency) {
+          out_msg.addr := address + tbe.DataOffset;
+          out_msg.Type := MemoryRequestType:MEMORY_WB;
+          out_msg.Sender := in_msg.Requestor;
+          out_msg.MessageSize := MessageSizeType:Writeback_Data;
+          out_msg.DataBlk := tbe.DataBlk;
+          out_msg.Len := tbe.DataSize;
+        }
+      } else {
+        enqueue(memQueue_out, MemoryMsg, to_mem_ctrl_latency) {
+          out_msg.addr := address + tbe.DataOffset;
+          out_msg.Type := MemoryRequestType:MEMORY_WB;
+          out_msg.Sender := in_msg.Requestor;
+          out_msg.MessageSize := MessageSizeType:Writeback_Data;
+          out_msg.DataBlk := tbe.DataBlk;
+          out_msg.Len := tbe.DataSize;
+        }
       }
     }
   }

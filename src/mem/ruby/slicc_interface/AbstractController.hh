@@ -102,6 +102,9 @@ class AbstractController : public ClockedObject, public Consumer
 
     virtual MessageBuffer* getMandatoryQueue() const = 0;
     virtual MessageBuffer* getMemReqQueue() const = 0;
+    // Optional high-priority memory request queue.  TCC uses this for
+    // commit installation while ordinary controllers return nullptr.
+    virtual MessageBuffer* getPriorityMemReqQueue() const = 0;
     virtual MessageBuffer* getMemRespQueue() const = 0;
 
     // That function must be called by controller when dequeuing mem resp queue
@@ -536,6 +539,17 @@ class AbstractController : public ClockedObject, public Consumer
         //! Counter for the number of cycles when the transitions carried out
         //! were equal to the maximum allowed
         statistics::Scalar fullyBusyCycles;
+
+        //! Requests accepted by the memory port from the ordinary queue.
+        statistics::Scalar ordinaryMemRequests;
+        //! Requests accepted from the optional high-priority queue.
+        statistics::Scalar priorityMemRequests;
+        //! Priority requests dispatched while an ordinary request was ready.
+        statistics::Scalar priorityMemOverOrdinary;
+        //! Failed timing sends of a priority request (downstream busy).
+        statistics::Scalar priorityMemBackpressure;
+        //! Maximum residence time of a dispatched priority request.
+        statistics::Scalar maxPriorityMemQueueDelayCycles;
 
         //! Histogram for profiling delay for the messages this controller
         //! cares for

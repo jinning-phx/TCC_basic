@@ -408,6 +408,7 @@ class $c_ident : public AbstractController
 
     MessageBuffer *getMandatoryQueue() const;
     MessageBuffer *getMemReqQueue() const;
+    MessageBuffer *getPriorityMemReqQueue() const;
     MessageBuffer *getMemRespQueue() const;
     void initNetQueues();
 
@@ -897,9 +898,12 @@ $c_ident::init()
                 mq_ident = "m_mandatoryQueue_ptr"
 
         memoutq_ident = "NULL"
+        priority_memoutq_ident = "NULL"
         for param in self.config_parameters:
-            if param.ident.find("requestToMemory") >= 0:
+            if param.ident == "requestToMemory":
                 memoutq_ident = "m_requestToMemory_ptr"
+            elif param.ident == "commitRequestToMemory":
+                priority_memoutq_ident = "m_commitRequestToMemory_ptr"
 
         memq_ident = "NULL"
         for port in self.in_ports:
@@ -1223,6 +1227,12 @@ MessageBuffer*
 $c_ident::getMemReqQueue() const
 {
     return $memoutq_ident;
+}
+
+MessageBuffer*
+$c_ident::getPriorityMemReqQueue() const
+{
+    return $priority_memoutq_ident;
 }
 
 MessageBuffer*
@@ -1551,7 +1561,12 @@ namespace ${protocol}
 void
 ${ident}_Controller::wakeup()
 {
-    if (getMemReqQueue() && getMemReqQueue()->isReady(clockEdge())) {
+    const bool ordinary_mem_ready =
+        getMemReqQueue() && getMemReqQueue()->isReady(clockEdge());
+    const bool priority_mem_ready =
+        getPriorityMemReqQueue() &&
+        getPriorityMemReqQueue()->isReady(clockEdge());
+    if (ordinary_mem_ready || priority_mem_ready) {
         serviceMemoryQueue();
     }
 
