@@ -18,7 +18,7 @@ workloads, and enforced abort/recovery policy.
 STAMP_ROOT=<patched-stamp-root-with-TCC_ORACLE> \
 OUT_ROOT=<result-root> \
 BENCHMARKS="kmeans genome ssca2" \
-CORES=16 \
+CORES="4 8 16" \
 SSCA2_SCALE=12 \
 bash util/tcc_experiments/stamp/run_stamp_finite_calibration.sh
 ```
@@ -31,7 +31,7 @@ the application oracle and zero-violation gates.
 ## 3. Modeled configuration
 
 - gem5 25.1.0.1, `build/X86_TCC_OPT/gem5.opt`
-- `TimingSimpleCPU`, 16 cores
+- `TimingSimpleCPU`, 4, 8, and 16 cores
 - Ruby TCC strict FIFO arbitration
 - one directory and `SimpleMemory` at 1 GiB/s
 - `SimpleNetwork`, `Crossbar`, physical virtual-network channels
@@ -78,7 +78,15 @@ service bound is:
 H = 22,340 cycles
 ```
 
-The configured 16-core FIFO bounds reported by gem5 are:
+The configured FIFO bounds reported by gem5 are:
+
+| cores | `H` | FIFO WCL | FIFO end-to-end WCL | logical response |
+|---:|---:|---:|---:|---:|
+| 4 | 21,316 | 478,481 | 609,552 | 788,168 |
+| 8 | 21,316 | 1,088,033 | 1,219,104 | 788,168 |
+| 16 | 22,340 | 2,323,521 | 2,454,592 | 790,216 |
+
+For the 16-core point, the composition is:
 
 ```text
 WCL_FIFO = (N - 1) * (H + G) + H + 1 = 2,323,521 cycles
@@ -126,15 +134,21 @@ assumptions rather than merely supplying numbers to increase:
 These changes do not silently ignore violations: all runtime enforcement and
 zero-violation gates remain enabled.
 
-## 6. Final 16-core results
+## 6. Final 4/8/16-core results
 
-| application | oracle | simTicks | commits | aborts | max logical response | max recovery | max checked `H` |
-|---|---|---:|---:|---:|---:|---:|---:|
-| Kmeans | PASS | 4,403,234,000 | 149 | 206 | 41,088 | 18,039 | 2,187 |
-| Genome | PASS | 2,862,570,000 | 393 | 60 | 219,937 | 52,303 | 4,049 |
-| SSCA2 scale 12 | PASS | 85,292,945,500 | 23,671 | 216 | 37,620 | 24,757 | 12,067 |
+| application | cores | oracle | simTicks | commits | aborts | max logical response | max recovery | max checked `H` |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| Kmeans | 4 | PASS | 4,049,727,500 | 137 | 82 | 6,755 | 2,690 | 1,121 |
+| Kmeans | 8 | PASS | 4,169,186,500 | 141 | 189 | 21,540 | 9,109 | 3,040 |
+| Kmeans | 16 | PASS | 4,403,234,000 | 149 | 206 | 41,088 | 18,039 | 2,187 |
+| Genome | 4 | PASS | 1,683,984,000 | 385 | 17 | 72,182 | 30,099 | 3,182 |
+| Genome | 8 | PASS | 2,008,923,500 | 384 | 39 | 112,701 | 48,695 | 2,548 |
+| Genome | 16 | PASS | 2,862,570,000 | 393 | 60 | 219,937 | 52,303 | 4,049 |
+| SSCA2 scale 12 | 4 | PASS | 81,336,920,500 | 23,647 | 52 | 3,360 | 740 | 1,993 |
+| SSCA2 scale 12 | 8 | PASS | 82,798,405,500 | 23,655 | 108 | 7,228 | 5,224 | 3,736 |
+| SSCA2 scale 12 | 16 | PASS | 85,292,945,500 | 23,671 | 216 | 37,620 | 24,757 | 12,067 |
 
-All three points report:
+All nine points report:
 
 - deadline aborts: 0;
 - enabled bound/accounting violations: 0;
@@ -143,7 +157,7 @@ All three points report:
 - retry-abort-bound violations: 0;
 - FIFO head-transfer exclusions: 0.
 
-Additional observed maxima were:
+Additional 16-core observed maxima were:
 
 | application | max execution | max terminal pre-token | max retry gap | max `A/G` sample | max prepare failures |
 |---|---:|---:|---:|---:|---:|
@@ -151,12 +165,17 @@ Additional observed maxima were:
 | Genome | 123,465 | 46,983 | 6,078 | 942 | 941 |
 | SSCA2 scale 12 | 12,423 | 8,986 | 2,108 | 1 | 0 |
 
-The maximum retry-abort episode is exactly 2 in all three runs and never
-exceeds the configured bound.
+The maximum retry-abort episode reaches 2 in each core-count group and never
+exceeds the configured bound.  The largest logical response is 219,937 cycles
+at Genome/16, 27.8% of its configured 790,216-cycle response bound.  The
+largest checked ordinary token hold is 12,067 cycles at SSCA2/16, 54.0% of
+the configured 22,340-cycle `H` bound.
 
 ## 7. Evidence locations
 
-- final accepted matrix:
+- final accepted 4/8-core matrix:
+  `results/stamp_finite_calibration_p4_p8_20261023/`
+- final accepted 16-core matrix:
   `results/stamp_finite_calibration_final_p16_20261023/`
 - accepted independent Genome confirmation:
   `results/stamp_finite_calibration_genome_p16_oracle_20261023/`
@@ -171,7 +190,8 @@ exceeds the configured bound.
 
 ## 8. Conclusion and next work
 
-The finite profile is reproducible and passes 3/3 real STAMP 16-core points.
+The finite profile is reproducible and passes 9/9 real STAMP 4/8/16-core
+points with one common set of primitive timing parameters.
 This establishes that the implemented correctness oracle, conflict rollback,
 strict FIFO arbitration, serialized retry recovery, protected commit service,
 and layered finite timing checks can operate together under one shared finite
@@ -184,6 +204,6 @@ assumptions suitable for SystemC/RTL:
    state machine, or explicitly retain the combined `G` definition;
 2. derive per-line collect/install/release service bounds from fixed buffer,
    NoC, and memory-controller parameters;
-3. run the same finite profile at 4 and 8 cores and on the remaining STAMP
-   applications, then identify whether a single parameter set covers the
-   intended deployment envelope.
+3. run the same finite profile on the remaining STAMP applications, then
+   identify whether a single parameter set covers the intended deployment
+   envelope.
