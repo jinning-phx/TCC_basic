@@ -321,6 +321,14 @@ class TmRestartEvent : public Event
         sequencer->tccRecordRestartEventAttempt();
         if (!contextSuspended) {
             if (tc->status() != ThreadContext::Suspended) {
+                unsigned wait_class = static_cast<unsigned>(
+                    TimingSimpleCPU::TccSuspendWaitClass::IdleOrOther);
+                if (auto *timing_cpu =
+                        dynamic_cast<TimingSimpleCPU *>(tc->getCpuPtr())) {
+                    wait_class = static_cast<unsigned>(
+                        timing_cpu->tccSuspendWaitClass());
+                }
+                sequencer->tccRecordRestartSuspendBlocked(wait_class);
                 retryNextCycle();
                 return;
             }

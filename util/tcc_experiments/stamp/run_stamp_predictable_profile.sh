@@ -112,6 +112,7 @@ violation_stats=(
     m_tcc_logical_attempt_phase_accounting_violations
     m_tcc_logical_retry_gap_bound_violations
     m_tcc_logical_retry_gap_phase_accounting_violations
+    m_tcc_retry_suspend_classification_violations
     m_tcc_logical_retry_gap_deadline_misses
     m_tcc_logical_execution_deadline_aborts
     m_tcc_logical_terminal_pretoken_deadline_aborts
@@ -123,7 +124,7 @@ violation_stats=(
 )
 
 predictable=${OUT_ROOT}/predictability.tsv
-printf 'benchmark\tcores\tvalidation\tsimTicks\tcommits\taborts\tdeadline_aborts\tviolations\tcoverage_errors\tconfigured_logical_response\tconfigured_recovery\tconfigured_token_hold\tmax_logical_response\tmax_recovery\tmax_checked_token_hold\tmax_collect\tmax_install\tmax_release\tordinary_hold_checks\trecovery_hold_exclusions\toverflow_hold_exclusions\tprotected_token_arms\tprotected_token_completions\tprotected_token_cancellations\tprotected_phase_arms\tprotected_phase_completions\tprotected_phase_cancellations\tsame_line_blocks\tmax_same_line_drain_acks\tread_overflows\twrite_overflows\toverflow_serialized_transactions\tretry_gap_checks\tretry_gap_phase_checks\tmax_retry_gap_dispatch\tmax_retry_gap_scheduled\tmax_retry_gap_suspend\tmax_retry_gap_sequencer_wait\n' \
+printf 'benchmark\tcores\tvalidation\tsimTicks\tcommits\taborts\tdeadline_aborts\tviolations\tcoverage_errors\tconfigured_logical_response\tconfigured_recovery\tconfigured_token_hold\tmax_logical_response\tmax_recovery\tmax_checked_token_hold\tmax_collect\tmax_install\tmax_release\tordinary_hold_checks\trecovery_hold_exclusions\toverflow_hold_exclusions\tprotected_token_arms\tprotected_token_completions\tprotected_token_cancellations\tprotected_phase_arms\tprotected_phase_completions\tprotected_phase_cancellations\tsame_line_blocks\tmax_same_line_drain_acks\tread_overflows\twrite_overflows\toverflow_serialized_transactions\tretry_gap_checks\tretry_gap_phase_checks\tmax_retry_gap_dispatch\tmax_retry_gap_scheduled\tmax_retry_gap_suspend\tmax_retry_gap_sequencer_wait\tsuspend_class_checks\tsuspend_total\tsuspend_running\tsuspend_fault\tsuspend_translation\tsuspend_icache_retry\tsuspend_icache_response\tsuspend_dcache_retry\tsuspend_dcache_response\tsuspend_idle_other\n' \
     > "${predictable}"
 
 expected=0
@@ -136,7 +137,7 @@ for app in ${BENCHMARKS}; do
         if [[ ! -s "${out}/stats.txt" || ! -s "${out}/validation.status" ||
               "$(cat "${out}/validation.status" 2>/dev/null || true)" != PASS ]]; then
             printf '%s\t%s\tFAIL' "${app}" "${cores}" >> "${predictable}"
-            for _ in $(seq 1 35); do printf '\tNA' >> "${predictable}"; done
+            for _ in $(seq 1 45); do printf '\tNA' >> "${predictable}"; done
             printf '\n' >> "${predictable}"
             failed=$((failed + 1))
             continue
@@ -173,6 +174,23 @@ for app in ${BENCHMARKS}; do
             "${stats}" m_tcc_logical_retry_gap_bound_checks)
         retry_gap_phase_checks=$(sum_stat \
             "${stats}" m_tcc_logical_retry_gap_phase_accounting_checks)
+        suspend_class_checks=$(sum_stat \
+            "${stats}" m_tcc_retry_suspend_classification_checks)
+        suspend_total=$(sum_stat \
+            "${stats}" m_tcc_logical_retry_gap_suspend_cycles)
+        suspend_class_total=0
+        for stat in \
+            m_tcc_retry_suspend_running_cycles \
+            m_tcc_retry_suspend_fault_cycles \
+            m_tcc_retry_suspend_translation_cycles \
+            m_tcc_retry_suspend_icache_retry_cycles \
+            m_tcc_retry_suspend_icache_response_cycles \
+            m_tcc_retry_suspend_dcache_retry_cycles \
+            m_tcc_retry_suspend_dcache_response_cycles \
+            m_tcc_retry_suspend_idle_other_cycles; do
+            suspend_class_total=$((suspend_class_total + \
+                $(sum_stat "${stats}" "${stat}")))
+        done
         coverage_errors=0
         if (( commits != ordinary_hold_checks + recovery_hold_exclusions +
               overflow_hold_exclusions )); then
@@ -189,6 +207,10 @@ for app in ${BENCHMARKS}; do
         if (( retry_gap_checks != retry_gap_phase_checks )); then
             coverage_errors=$((coverage_errors + 1))
         fi
+        if (( retry_gap_phase_checks != suspend_class_checks ||
+              suspend_total != suspend_class_total )); then
+            coverage_errors=$((coverage_errors + 1))
+        fi
         validation=PASS
         if (( violations != 0 || deadline_aborts != 0 ||
               coverage_errors != 0 )); then
@@ -199,7 +221,7 @@ for app in ${BENCHMARKS}; do
                overflow_serialized_transactions != 0) )); then
             validation=FAIL
         fi
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
             "${app}" "${cores}" "${validation}" \
             "$(awk '$1=="simTicks" {printf "%.0f", $2; exit}' "${stats}")" \
             "${commits}" \
@@ -229,6 +251,15 @@ for app in ${BENCHMARKS}; do
             "$(max_stat "${stats}" m_tcc_max_logical_retry_gap_scheduled_cycles)" \
             "$(max_stat "${stats}" m_tcc_max_logical_retry_gap_suspend_cycles)" \
             "$(max_stat "${stats}" m_tcc_max_logical_retry_gap_sequencer_wait_cycles)" \
+            "${suspend_class_checks}" "${suspend_total}" \
+            "$(sum_stat "${stats}" m_tcc_retry_suspend_running_cycles)" \
+            "$(sum_stat "${stats}" m_tcc_retry_suspend_fault_cycles)" \
+            "$(sum_stat "${stats}" m_tcc_retry_suspend_translation_cycles)" \
+            "$(sum_stat "${stats}" m_tcc_retry_suspend_icache_retry_cycles)" \
+            "$(sum_stat "${stats}" m_tcc_retry_suspend_icache_response_cycles)" \
+            "$(sum_stat "${stats}" m_tcc_retry_suspend_dcache_retry_cycles)" \
+            "$(sum_stat "${stats}" m_tcc_retry_suspend_dcache_response_cycles)" \
+            "$(sum_stat "${stats}" m_tcc_retry_suspend_idle_other_cycles)" \
             >> "${predictable}"
         if [[ "${validation}" == PASS ]]; then
             passed=$((passed + 1))

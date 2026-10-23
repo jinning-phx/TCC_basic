@@ -271,6 +271,33 @@ TimingSimpleCPU::requestTccSuspend(ThreadID thread_num)
     return false;
 }
 
+TimingSimpleCPU::TccSuspendWaitClass
+TimingSimpleCPU::tccSuspendWaitClass() const
+{
+    switch (_status) {
+      case BaseSimpleCPU::Running:
+        return TccSuspendWaitClass::Running;
+      case BaseSimpleCPU::Faulting:
+        return TccSuspendWaitClass::Fault;
+      case BaseSimpleCPU::ITBWaitResponse:
+      case BaseSimpleCPU::DTBWaitResponse:
+        return TccSuspendWaitClass::Translation;
+      case BaseSimpleCPU::IcacheRetry:
+        return TccSuspendWaitClass::IcacheRetry;
+      case BaseSimpleCPU::IcacheWaitResponse:
+      case BaseSimpleCPU::IcacheWaitSwitch:
+        return TccSuspendWaitClass::IcacheResponse;
+      case BaseSimpleCPU::DcacheRetry:
+        return TccSuspendWaitClass::DcacheRetry;
+      case BaseSimpleCPU::DcacheWaitResponse:
+      case BaseSimpleCPU::DcacheWaitSwitch:
+        return TccSuspendWaitClass::DcacheResponse;
+      case BaseSimpleCPU::Idle:
+      default:
+        return TccSuspendWaitClass::IdleOrOther;
+    }
+}
+
 bool
 TimingSimpleCPU::serviceTccSuspend()
 {

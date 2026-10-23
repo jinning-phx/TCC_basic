@@ -54,6 +54,26 @@ class TimingSimpleCPU : public BaseSimpleCPU
 {
   public:
 
+    /**
+     * Coarse microarchitectural reason why an asynchronous TCC rollback
+     * cannot yet stop this in-order CPU at an architectural boundary.
+     *
+     * The numeric values are intentionally stable: pseudo_inst.cc forwards
+     * them to TCCSequencer without making the CPU depend on Ruby headers.
+     */
+    enum class TccSuspendWaitClass : unsigned
+    {
+        Running = 0,
+        Fault = 1,
+        Translation = 2,
+        IcacheRetry = 3,
+        IcacheResponse = 4,
+        DcacheRetry = 5,
+        DcacheResponse = 6,
+        IdleOrOther = 7,
+        Count = 8,
+    };
+
     TimingSimpleCPU(const BaseTimingSimpleCPUParams &params);
     virtual ~TimingSimpleCPU();
 
@@ -288,6 +308,7 @@ class TimingSimpleCPU : public BaseSimpleCPU
     void activateContext(ThreadID thread_num) override;
     void suspendContext(ThreadID thread_num) override;
     bool requestTccSuspend(ThreadID thread_num);
+    TccSuspendWaitClass tccSuspendWaitClass() const;
     void prepareTccRestart(ThreadID thread_num);
 
     Fault initiateMemRead(Addr addr, unsigned size,

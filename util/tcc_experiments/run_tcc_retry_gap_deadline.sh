@@ -35,6 +35,25 @@ check_gap_phases()
     test "$(stat_sum "${stats}" \
         m_tcc_logical_retry_gap_phase_accounting_violations)" -eq 0
     test "${phased}" -eq "${expected_gap}"
+
+    local suspend=0
+    for stat in \
+        m_tcc_retry_suspend_running_cycles \
+        m_tcc_retry_suspend_fault_cycles \
+        m_tcc_retry_suspend_translation_cycles \
+        m_tcc_retry_suspend_icache_retry_cycles \
+        m_tcc_retry_suspend_icache_response_cycles \
+        m_tcc_retry_suspend_dcache_retry_cycles \
+        m_tcc_retry_suspend_dcache_response_cycles \
+        m_tcc_retry_suspend_idle_other_cycles; do
+        suspend=$((suspend + $(stat_sum "${stats}" "${stat}")))
+    done
+    test "$(stat_sum "${stats}" \
+        m_tcc_retry_suspend_classification_checks)" -eq 1
+    test "$(stat_sum "${stats}" \
+        m_tcc_retry_suspend_classification_violations)" -eq 0
+    test "${suspend}" -eq "$(stat_sum "${stats}" \
+        m_tcc_logical_retry_gap_suspend_cycles)"
 }
 
 run_case()
@@ -105,3 +124,4 @@ printf 'PASS on-time restart: gap=1, no clamp, no deadline miss\n'
 printf 'PASS clamped restart: requested=64, effective gap=4, no deadline miss\n'
 printf 'PASS watchdog negative control: effective gap=7, event miss=1\n'
 printf 'PASS retry-gap phase accounting: dispatch + scheduled + suspend + sequencer = total\n'
+printf 'PASS safe-suspension accounting: sampled CPU-state cycles = suspend total\n'

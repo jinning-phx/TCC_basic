@@ -9,6 +9,7 @@
 #ifndef __MEM_RUBY_SYSTEM_TCCSEQUENCER_HH__
 #define __MEM_RUBY_SYSTEM_TCCSEQUENCER_HH__
 
+#include <array>
 #include <map>
 #include <set>
 #include <unordered_set>
@@ -49,6 +50,7 @@ class TCCSequencer : public Sequencer
     Cycles tmRestartBackoffCycles();
     void tccRecordRestartScheduled();
     void tccRecordRestartEventAttempt();
+    void tccRecordRestartSuspendBlocked(unsigned wait_class);
     void tccRecordRestartReady();
     bool tmCommitWaiting() const
     { return m_tm_active && m_commit_waiting; }
@@ -464,6 +466,12 @@ class TCCSequencer : public Sequencer
     Tick m_logical_retry_gap_schedule_tick = 0;
     Tick m_logical_retry_gap_event_tick = 0;
     Tick m_logical_retry_gap_ready_tick = 0;
+    static constexpr unsigned NumRestartSuspendWaitClasses = 8;
+    std::array<Tick, NumRestartSuspendWaitClasses>
+        m_logical_retry_gap_suspend_wait_ticks{};
+    bool m_logical_retry_gap_suspend_wait_open = false;
+    unsigned m_logical_retry_gap_suspend_wait_class = 0;
+    Tick m_logical_retry_gap_suspend_wait_start_tick = 0;
     uint64_t m_current_packet_wait_cycles = 0;
     uint64_t m_current_collect_wait_cycles = 0;
     uint64_t m_current_install_wait_cycles = 0;
@@ -737,6 +745,16 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_max_logical_retry_gap_sequencer_wait_cycles;
     statistics::Scalar m_tcc_logical_retry_gap_phase_accounting_checks;
     statistics::Scalar m_tcc_logical_retry_gap_phase_accounting_violations;
+    statistics::Scalar m_tcc_retry_suspend_classification_checks;
+    statistics::Scalar m_tcc_retry_suspend_classification_violations;
+    statistics::Scalar m_tcc_retry_suspend_running_cycles;
+    statistics::Scalar m_tcc_retry_suspend_fault_cycles;
+    statistics::Scalar m_tcc_retry_suspend_translation_cycles;
+    statistics::Scalar m_tcc_retry_suspend_icache_retry_cycles;
+    statistics::Scalar m_tcc_retry_suspend_icache_response_cycles;
+    statistics::Scalar m_tcc_retry_suspend_dcache_retry_cycles;
+    statistics::Scalar m_tcc_retry_suspend_dcache_response_cycles;
+    statistics::Scalar m_tcc_retry_suspend_idle_other_cycles;
     statistics::Scalar m_tcc_test_retry_gap_delay_activations;
     statistics::Scalar m_tcc_logical_response_accounting_checks;
     statistics::Scalar m_tcc_logical_response_accounting_violations;
