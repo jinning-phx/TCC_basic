@@ -163,6 +163,21 @@ def define_options(parser):
         help="restartable-abort-to-next-TSTART bound in a logical transaction",
     )
     parser.add_argument(
+        "--tcc-abort-drain-bound-check", action="store_true",
+        help=(
+            "check safe-suspension instruction and data response drain "
+            "intervals against separate configured bounds"
+        ),
+    )
+    parser.add_argument(
+        "--tcc-bound-ifetch-response-cycles", type=int, default=0,
+        help="abort-time outstanding instruction-response drain bound",
+    )
+    parser.add_argument(
+        "--tcc-bound-data-response-cycles", type=int, default=0,
+        help="abort-time outstanding data-response drain bound",
+    )
+    parser.add_argument(
         "--tcc-compose-logical-attempt-bound", action="store_true",
         help=(
             "derive the ordinary-attempt bound from execution, reversible "
@@ -511,6 +526,15 @@ def create_system(
             ),
             tcc_bound_logical_retry_gap_cycles=(
                 options.tcc_bound_logical_retry_gap_cycles
+            ),
+            tcc_abort_drain_bound_check=(
+                options.tcc_abort_drain_bound_check
+            ),
+            tcc_bound_ifetch_response_cycles=(
+                options.tcc_bound_ifetch_response_cycles
+            ),
+            tcc_bound_data_response_cycles=(
+                options.tcc_bound_data_response_cycles
             ),
             tcc_compose_logical_attempt_bound=(
                 options.tcc_compose_logical_attempt_bound

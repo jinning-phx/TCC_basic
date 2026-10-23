@@ -20,6 +20,8 @@ RECOVERY_TOKEN_WAIT_BOUND=${RECOVERY_TOKEN_WAIT_BOUND:-${BOUND}}
 RECOVERY_EXECUTION_BOUND=${RECOVERY_EXECUTION_BOUND:-${BOUND}}
 RECOVERY_COMMIT_BOUND=${RECOVERY_COMMIT_BOUND:-${BOUND}}
 LOGICAL_RETRY_GAP_BOUND=${LOGICAL_RETRY_GAP_BOUND:-${BOUND}}
+IFETCH_RESPONSE_BOUND=${IFETCH_RESPONSE_BOUND:-${BOUND}}
+DATA_RESPONSE_BOUND=${DATA_RESPONSE_BOUND:-${BOUND}}
 LOGICAL_EXECUTION_BOUND=${LOGICAL_EXECUTION_BOUND:-${BOUND}}
 LOGICAL_TERMINAL_PRETOKEN_BOUND=${LOGICAL_TERMINAL_PRETOKEN_BOUND:-${BOUND}}
 RELEASE_TO_GRANT_BOUND=${RELEASE_TO_GRANT_BOUND:-${BOUND}}
@@ -67,6 +69,9 @@ profile_args=(
     --tcc-logical-response-bound-check
     --tcc-bound-logical-retry-gap-cycles="${LOGICAL_RETRY_GAP_BOUND}"
     --tcc-enforce-logical-retry-gap-deadline
+    --tcc-abort-drain-bound-check
+    --tcc-bound-ifetch-response-cycles="${IFETCH_RESPONSE_BOUND}"
+    --tcc-bound-data-response-cycles="${DATA_RESPONSE_BOUND}"
     --tcc-compose-logical-attempt-bound
     --tcc-enforce-logical-execution-deadline
     --tcc-bound-logical-execution-cycles="${LOGICAL_EXECUTION_BOUND}"
@@ -113,6 +118,8 @@ violation_stats=(
     m_tcc_logical_retry_gap_bound_violations
     m_tcc_logical_retry_gap_phase_accounting_violations
     m_tcc_retry_suspend_classification_violations
+    m_tcc_abort_ifetch_response_bound_violations
+    m_tcc_abort_data_response_bound_violations
     m_tcc_logical_retry_gap_deadline_misses
     m_tcc_logical_execution_deadline_aborts
     m_tcc_logical_terminal_pretoken_deadline_aborts
@@ -124,7 +131,7 @@ violation_stats=(
 )
 
 predictable=${OUT_ROOT}/predictability.tsv
-printf 'benchmark\tcores\tvalidation\tsimTicks\tcommits\taborts\tdeadline_aborts\tviolations\tcoverage_errors\tconfigured_logical_response\tconfigured_recovery\tconfigured_token_hold\tmax_logical_response\tmax_recovery\tmax_checked_token_hold\tmax_collect\tmax_install\tmax_release\tordinary_hold_checks\trecovery_hold_exclusions\toverflow_hold_exclusions\tprotected_token_arms\tprotected_token_completions\tprotected_token_cancellations\tprotected_phase_arms\tprotected_phase_completions\tprotected_phase_cancellations\tsame_line_blocks\tmax_same_line_drain_acks\tread_overflows\twrite_overflows\toverflow_serialized_transactions\tretry_gap_checks\tretry_gap_phase_checks\tmax_retry_gap_dispatch\tmax_retry_gap_scheduled\tmax_retry_gap_suspend\tmax_retry_gap_sequencer_wait\tsuspend_class_checks\tsuspend_total\tsuspend_running\tsuspend_fault\tsuspend_translation\tsuspend_icache_retry\tsuspend_icache_response\tsuspend_dcache_retry\tsuspend_dcache_response\tsuspend_idle_other\n' \
+printf 'benchmark\tcores\tvalidation\tsimTicks\tcommits\taborts\tdeadline_aborts\tviolations\tcoverage_errors\tconfigured_logical_response\tconfigured_recovery\tconfigured_token_hold\tmax_logical_response\tmax_recovery\tmax_checked_token_hold\tmax_collect\tmax_install\tmax_release\tordinary_hold_checks\trecovery_hold_exclusions\toverflow_hold_exclusions\tprotected_token_arms\tprotected_token_completions\tprotected_token_cancellations\tprotected_phase_arms\tprotected_phase_completions\tprotected_phase_cancellations\tsame_line_blocks\tmax_same_line_drain_acks\tread_overflows\twrite_overflows\toverflow_serialized_transactions\tretry_gap_checks\tretry_gap_phase_checks\tmax_retry_gap_dispatch\tmax_retry_gap_scheduled\tmax_retry_gap_suspend\tmax_retry_gap_sequencer_wait\tsuspend_class_checks\tsuspend_total\tsuspend_running\tsuspend_fault\tsuspend_translation\tsuspend_icache_retry\tsuspend_icache_response\tsuspend_dcache_retry\tsuspend_dcache_response\tsuspend_idle_other\tconfigured_ifetch_response\tconfigured_data_response\tifetch_response_checks\tifetch_response_violations\tmax_ifetch_response\tdata_response_checks\tdata_response_violations\tmax_data_response\tabort_drain_uncovered_gaps\tabort_drain_uncovered_cycles\n' \
     > "${predictable}"
 
 expected=0
@@ -137,7 +144,7 @@ for app in ${BENCHMARKS}; do
         if [[ ! -s "${out}/stats.txt" || ! -s "${out}/validation.status" ||
               "$(cat "${out}/validation.status" 2>/dev/null || true)" != PASS ]]; then
             printf '%s\t%s\tFAIL' "${app}" "${cores}" >> "${predictable}"
-            for _ in $(seq 1 45); do printf '\tNA' >> "${predictable}"; done
+            for _ in $(seq 1 55); do printf '\tNA' >> "${predictable}"; done
             printf '\n' >> "${predictable}"
             failed=$((failed + 1))
             continue
@@ -191,6 +198,8 @@ for app in ${BENCHMARKS}; do
             suspend_class_total=$((suspend_class_total + \
                 $(sum_stat "${stats}" "${stat}")))
         done
+        abort_drain_uncovered_gaps=$(sum_stat \
+            "${stats}" m_tcc_abort_drain_uncovered_gaps)
         coverage_errors=0
         if (( commits != ordinary_hold_checks + recovery_hold_exclusions +
               overflow_hold_exclusions )); then
@@ -211,6 +220,9 @@ for app in ${BENCHMARKS}; do
               suspend_total != suspend_class_total )); then
             coverage_errors=$((coverage_errors + 1))
         fi
+        if (( abort_drain_uncovered_gaps != 0 )); then
+            coverage_errors=$((coverage_errors + 1))
+        fi
         validation=PASS
         if (( violations != 0 || deadline_aborts != 0 ||
               coverage_errors != 0 )); then
@@ -221,7 +233,7 @@ for app in ${BENCHMARKS}; do
                overflow_serialized_transactions != 0) )); then
             validation=FAIL
         fi
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        row=(
             "${app}" "${cores}" "${validation}" \
             "$(awk '$1=="simTicks" {printf "%.0f", $2; exit}' "${stats}")" \
             "${commits}" \
@@ -260,7 +272,18 @@ for app in ${BENCHMARKS}; do
             "$(sum_stat "${stats}" m_tcc_retry_suspend_dcache_retry_cycles)" \
             "$(sum_stat "${stats}" m_tcc_retry_suspend_dcache_response_cycles)" \
             "$(sum_stat "${stats}" m_tcc_retry_suspend_idle_other_cycles)" \
-            >> "${predictable}"
+            "$(max_stat "${stats}" m_tcc_configured_ifetch_response_bound_cycles)" \
+            "$(max_stat "${stats}" m_tcc_configured_data_response_bound_cycles)" \
+            "$(sum_stat "${stats}" m_tcc_abort_ifetch_response_bound_checks)" \
+            "$(sum_stat "${stats}" m_tcc_abort_ifetch_response_bound_violations)" \
+            "$(max_stat "${stats}" m_tcc_max_abort_ifetch_response_cycles)" \
+            "$(sum_stat "${stats}" m_tcc_abort_data_response_bound_checks)" \
+            "$(sum_stat "${stats}" m_tcc_abort_data_response_bound_violations)" \
+            "$(max_stat "${stats}" m_tcc_max_abort_data_response_cycles)" \
+            "${abort_drain_uncovered_gaps}" \
+            "$(sum_stat "${stats}" m_tcc_abort_drain_uncovered_cycles)"
+        )
+        (IFS=$'\t'; printf '%s\n' "${row[*]}") >> "${predictable}"
         if [[ "${validation}" == PASS ]]; then
             passed=$((passed + 1))
         else

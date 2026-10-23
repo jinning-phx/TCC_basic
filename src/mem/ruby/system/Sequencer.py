@@ -240,6 +240,16 @@ class TCCSequencer(RubySequencer):
     tcc_bound_logical_retry_gap_cycles = Param.Unsigned(
         0, "restartable-abort-to-next-TSTART bound"
     )
+    tcc_abort_drain_bound_check = Param.Bool(
+        False,
+        "check safe-suspension I-fetch and data-response drain intervals",
+    )
+    tcc_bound_ifetch_response_cycles = Param.Unsigned(
+        0, "abort-time outstanding instruction-response drain bound"
+    )
+    tcc_bound_data_response_cycles = Param.Unsigned(
+        0, "abort-time outstanding data-response drain bound"
+    )
     tcc_compose_logical_attempt_bound = Param.Bool(
         False,
         "derive the ordinary-attempt bound from execution, reversible "

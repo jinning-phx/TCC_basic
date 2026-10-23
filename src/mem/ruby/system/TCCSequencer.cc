@@ -92,6 +92,11 @@ TCCSequencer::TCCSequencer(const Params &p)
           p.tcc_bound_logical_attempt_cycles),
       m_bound_logical_retry_gap_cycles(
           p.tcc_bound_logical_retry_gap_cycles),
+      m_abort_drain_bound_check(p.tcc_abort_drain_bound_check),
+      m_bound_ifetch_response_cycles(
+          p.tcc_bound_ifetch_response_cycles),
+      m_bound_data_response_cycles(
+          p.tcc_bound_data_response_cycles),
       m_compose_logical_attempt_bound(
           p.tcc_compose_logical_attempt_bound),
       m_enforce_logical_execution_deadline(
@@ -462,6 +467,10 @@ TCCSequencer::TCCSequencer(const Params &p)
                "ordinary-attempt bound compositions from three phases"),
       ADD_STAT(m_tcc_configured_logical_retry_gap_bound_cycles,
                "configured abort-to-restart gap bound"),
+      ADD_STAT(m_tcc_configured_ifetch_response_bound_cycles,
+               "configured abort-time instruction-response drain bound"),
+      ADD_STAT(m_tcc_configured_data_response_bound_cycles,
+               "configured abort-time data-response drain bound"),
       ADD_STAT(m_tcc_configured_logical_response_bound_cycles,
                "configured complete logical-transaction response bound"),
       ADD_STAT(m_tcc_logical_response_samples,
@@ -686,6 +695,23 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_retry_suspend_idle_other_cycles,
                "safe-suspension cycles sampled in idle or unclassified CPU "
                "state"),
+      ADD_STAT(m_tcc_abort_ifetch_response_bound_checks,
+               "abort-time instruction-response drain intervals checked"),
+      ADD_STAT(m_tcc_abort_ifetch_response_bound_violations,
+               "abort-time instruction-response drains exceeding bound"),
+      ADD_STAT(m_tcc_max_abort_ifetch_response_cycles,
+               "maximum abort-time instruction-response drain interval"),
+      ADD_STAT(m_tcc_abort_data_response_bound_checks,
+               "abort-time data-response drain intervals checked"),
+      ADD_STAT(m_tcc_abort_data_response_bound_violations,
+               "abort-time data-response drains exceeding bound"),
+      ADD_STAT(m_tcc_max_abort_data_response_cycles,
+               "maximum abort-time data-response drain interval"),
+      ADD_STAT(m_tcc_abort_drain_uncovered_gaps,
+               "safe-suspension gaps containing a state outside I/D "
+               "response contracts"),
+      ADD_STAT(m_tcc_abort_drain_uncovered_cycles,
+               "safe-suspension cycles outside I/D response contracts"),
       ADD_STAT(m_tcc_test_retry_gap_delay_activations,
                "verification-only retry-gap delay injections"),
       ADD_STAT(m_tcc_logical_response_accounting_checks,
@@ -1057,6 +1083,20 @@ TCCSequencer::TCCSequencer(const Params &p)
                  !m_logical_response_bound_check,
              "Logical retry-gap deadline enforcement requires logical "
              "response bound checking");
+    fatal_if(m_abort_drain_bound_check &&
+                 !m_logical_response_bound_check,
+             "Abort-drain bound checking requires logical response bound "
+             "checking");
+    fatal_if(m_abort_drain_bound_check &&
+                 (!m_bound_ifetch_response_cycles ||
+                  !m_bound_data_response_cycles),
+             "Abort-drain bound checking requires non-zero instruction and "
+             "data response bounds");
+    fatal_if(!m_abort_drain_bound_check &&
+                 (m_bound_ifetch_response_cycles ||
+                  m_bound_data_response_cycles),
+             "Instruction/data response bounds require abort-drain bound "
+             "checking");
     fatal_if(m_enforce_logical_execution_deadline &&
                  !m_logical_response_bound_check,
              "Logical execution deadline enforcement requires logical "
@@ -1130,6 +1170,12 @@ TCCSequencer::TCCSequencer(const Params &p)
                     m_tcc_configured_recovery_total_bound_cycles.value()),
                 "logical retries + final recovery bound");
         }
+    }
+    if (m_abort_drain_bound_check) {
+        m_tcc_configured_ifetch_response_bound_cycles =
+            m_bound_ifetch_response_cycles;
+        m_tcc_configured_data_response_bound_cycles =
+            m_bound_data_response_cycles;
     }
     if (m_enforce_logical_execution_deadline) {
         m_tcc_configured_logical_execution_bound_cycles =
@@ -3538,6 +3584,15 @@ TCCSequencer::startLogicalResponseAttempt()
         ticksToCycles(m_logical_retry_gap_suspend_wait_ticks[6]));
     const uint64_t suspend_idle_other_cycles = static_cast<uint64_t>(
         ticksToCycles(m_logical_retry_gap_suspend_wait_ticks[7]));
+    const Tick ifetch_response_ticks =
+        m_logical_retry_gap_suspend_wait_ticks[4];
+    const Tick data_response_ticks =
+        m_logical_retry_gap_suspend_wait_ticks[6];
+    fatal_if(ifetch_response_ticks + data_response_ticks > suspend,
+             "TCC context %u I/D response drain exceeds safe suspension",
+             m_version);
+    const Tick uncovered_drain_ticks =
+        suspend - ifetch_response_ticks - data_response_ticks;
     m_tcc_retry_suspend_running_cycles += suspend_running_cycles;
     m_tcc_retry_suspend_fault_cycles += suspend_fault_cycles;
     m_tcc_retry_suspend_translation_cycles += suspend_translation_cycles;
@@ -3548,6 +3603,37 @@ TCCSequencer::startLogicalResponseAttempt()
     m_tcc_retry_suspend_dcache_response_cycles +=
         suspend_dcache_response_cycles;
     m_tcc_retry_suspend_idle_other_cycles += suspend_idle_other_cycles;
+    if (suspend_icache_response_cycles >
+        m_tcc_max_abort_ifetch_response_cycles.value()) {
+        m_tcc_max_abort_ifetch_response_cycles =
+            suspend_icache_response_cycles;
+    }
+    if (suspend_dcache_response_cycles >
+        m_tcc_max_abort_data_response_cycles.value()) {
+        m_tcc_max_abort_data_response_cycles =
+            suspend_dcache_response_cycles;
+    }
+    if (m_abort_drain_bound_check) {
+        if (ifetch_response_ticks) {
+            ++m_tcc_abort_ifetch_response_bound_checks;
+            if (suspend_icache_response_cycles >
+                m_bound_ifetch_response_cycles) {
+                ++m_tcc_abort_ifetch_response_bound_violations;
+            }
+        }
+        if (data_response_ticks) {
+            ++m_tcc_abort_data_response_bound_checks;
+            if (suspend_dcache_response_cycles >
+                m_bound_data_response_cycles) {
+                ++m_tcc_abort_data_response_bound_violations;
+            }
+        }
+        if (uncovered_drain_ticks) {
+            ++m_tcc_abort_drain_uncovered_gaps;
+            m_tcc_abort_drain_uncovered_cycles +=
+                static_cast<uint64_t>(ticksToCycles(uncovered_drain_ticks));
+        }
+    }
     if (dispatch_cycles >
         m_tcc_max_logical_retry_gap_dispatch_cycles.value()) {
         m_tcc_max_logical_retry_gap_dispatch_cycles = dispatch_cycles;

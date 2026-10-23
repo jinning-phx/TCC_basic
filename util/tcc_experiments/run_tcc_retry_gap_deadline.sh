@@ -54,6 +54,12 @@ check_gap_phases()
         m_tcc_retry_suspend_classification_violations)" -eq 0
     test "${suspend}" -eq "$(stat_sum "${stats}" \
         m_tcc_logical_retry_gap_suspend_cycles)"
+    test "$(stat_sum "${stats}" \
+        m_tcc_abort_ifetch_response_bound_violations)" -eq 0
+    test "$(stat_sum "${stats}" \
+        m_tcc_abort_data_response_bound_violations)" -eq 0
+    test "$(stat_sum "${stats}" \
+        m_tcc_abort_drain_uncovered_gaps)" -eq 0
 }
 
 run_case()
@@ -82,6 +88,9 @@ run_case()
         --tcc-bound-logical-attempt-cycles="${GENEROUS_BOUND}" \
         --tcc-bound-logical-retry-gap-cycles="${gap_bound}" \
         --tcc-enforce-logical-retry-gap-deadline \
+        --tcc-abort-drain-bound-check \
+        --tcc-bound-ifetch-response-cycles="${GENEROUS_BOUND}" \
+        --tcc-bound-data-response-cycles="${GENEROUS_BOUND}" \
         --tcc-test-retry-gap-extra-delay-cycles="${extra_delay}" \
         --cmd="${conflict_binary}" \
         > "${out}/console.log" 2>&1

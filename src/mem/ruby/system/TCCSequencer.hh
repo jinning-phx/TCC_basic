@@ -296,6 +296,9 @@ class TCCSequencer : public Sequencer
     const bool m_logical_response_bound_check;
     const unsigned m_bound_logical_attempt_cycles;
     const unsigned m_bound_logical_retry_gap_cycles;
+    const bool m_abort_drain_bound_check;
+    const unsigned m_bound_ifetch_response_cycles;
+    const unsigned m_bound_data_response_cycles;
     const bool m_compose_logical_attempt_bound;
     const bool m_enforce_logical_execution_deadline;
     const unsigned m_bound_logical_execution_cycles;
@@ -653,6 +656,8 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_configured_logical_terminal_posttoken_bound_cycles;
     statistics::Scalar m_tcc_logical_attempt_bound_compositions;
     statistics::Scalar m_tcc_configured_logical_retry_gap_bound_cycles;
+    statistics::Scalar m_tcc_configured_ifetch_response_bound_cycles;
+    statistics::Scalar m_tcc_configured_data_response_bound_cycles;
     statistics::Scalar m_tcc_configured_logical_response_bound_cycles;
     statistics::Scalar m_tcc_logical_response_samples;
     statistics::Scalar m_tcc_logical_response_recovery_samples;
@@ -755,6 +760,14 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_retry_suspend_dcache_retry_cycles;
     statistics::Scalar m_tcc_retry_suspend_dcache_response_cycles;
     statistics::Scalar m_tcc_retry_suspend_idle_other_cycles;
+    statistics::Scalar m_tcc_abort_ifetch_response_bound_checks;
+    statistics::Scalar m_tcc_abort_ifetch_response_bound_violations;
+    statistics::Scalar m_tcc_max_abort_ifetch_response_cycles;
+    statistics::Scalar m_tcc_abort_data_response_bound_checks;
+    statistics::Scalar m_tcc_abort_data_response_bound_violations;
+    statistics::Scalar m_tcc_max_abort_data_response_cycles;
+    statistics::Scalar m_tcc_abort_drain_uncovered_gaps;
+    statistics::Scalar m_tcc_abort_drain_uncovered_cycles;
     statistics::Scalar m_tcc_test_retry_gap_delay_activations;
     statistics::Scalar m_tcc_logical_response_accounting_checks;
     statistics::Scalar m_tcc_logical_response_accounting_violations;
