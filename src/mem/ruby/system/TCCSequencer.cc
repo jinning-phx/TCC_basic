@@ -641,6 +641,26 @@ TCCSequencer::TCCSequencer(const Params &p)
                "deadline events invalidated by an on-time restart"),
       ADD_STAT(m_tcc_logical_retry_gap_backoff_clamps,
                "restart backoffs clamped to the logical retry-gap bound"),
+      ADD_STAT(m_tcc_logical_retry_gap_dispatch_cycles,
+               "cycles from restartable abort to restart-event scheduling"),
+      ADD_STAT(m_tcc_max_logical_retry_gap_dispatch_cycles,
+               "maximum abort-to-restart-event scheduling latency"),
+      ADD_STAT(m_tcc_logical_retry_gap_scheduled_cycles,
+               "cycles from restart-event scheduling to its first firing"),
+      ADD_STAT(m_tcc_max_logical_retry_gap_scheduled_cycles,
+               "maximum scheduled backoff/event-wakeup latency"),
+      ADD_STAT(m_tcc_logical_retry_gap_suspend_cycles,
+               "cycles from first restart event to CPU safe suspension"),
+      ADD_STAT(m_tcc_max_logical_retry_gap_suspend_cycles,
+               "maximum CPU safe-suspension drain latency"),
+      ADD_STAT(m_tcc_logical_retry_gap_sequencer_wait_cycles,
+               "cycles from CPU suspension to successful sequencer restart"),
+      ADD_STAT(m_tcc_max_logical_retry_gap_sequencer_wait_cycles,
+               "maximum suspended wait for a successful sequencer restart"),
+      ADD_STAT(m_tcc_logical_retry_gap_phase_accounting_checks,
+               "retry gaps checked against the four CPU/event phases"),
+      ADD_STAT(m_tcc_logical_retry_gap_phase_accounting_violations,
+               "retry gaps whose four phase intervals did not sum exactly"),
       ADD_STAT(m_tcc_test_retry_gap_delay_activations,
                "verification-only retry-gap delay injections"),
       ADD_STAT(m_tcc_logical_response_accounting_checks,
@@ -3416,11 +3436,80 @@ TCCSequencer::startLogicalResponseAttempt()
     }
 
     fatal_if(!m_logical_response_gap_pending ||
-                 now < m_logical_response_last_abort_tick,
+                 now < m_logical_response_last_abort_tick ||
+                 !m_logical_retry_gap_schedule_seen ||
+                 !m_logical_retry_gap_event_seen ||
+                 !m_logical_retry_gap_ready_seen ||
+                 m_logical_retry_gap_schedule_tick <
+                     m_logical_response_last_abort_tick ||
+                 m_logical_retry_gap_event_tick <
+                     m_logical_retry_gap_schedule_tick ||
+                 m_logical_retry_gap_ready_tick <
+                     m_logical_retry_gap_event_tick ||
+                 now < m_logical_retry_gap_ready_tick,
              "TCC context %u restarted a logical timing episode without "
-             "a valid abort-to-restart gap", m_version);
+             "a valid phased abort-to-restart gap", m_version);
     retireLogicalRetryGapDeadline();
     const Tick gap = now - m_logical_response_last_abort_tick;
+    const Tick dispatch = m_logical_retry_gap_schedule_tick -
+        m_logical_response_last_abort_tick;
+    const Tick scheduled = m_logical_retry_gap_event_tick -
+        m_logical_retry_gap_schedule_tick;
+    const Tick suspend = m_logical_retry_gap_ready_tick -
+        m_logical_retry_gap_event_tick;
+    const Tick sequencer_wait = now - m_logical_retry_gap_ready_tick;
+    const Tick phased = dispatch + scheduled + suspend + sequencer_wait;
+    ++m_tcc_logical_retry_gap_phase_accounting_checks;
+    if (phased != gap) {
+        ++m_tcc_logical_retry_gap_phase_accounting_violations;
+        fatal("TCC context %u retry-gap phase accounting mismatch: "
+              "dispatch=%llu scheduled=%llu suspend=%llu sequencer=%llu "
+              "total=%llu", m_version,
+              static_cast<unsigned long long>(dispatch),
+              static_cast<unsigned long long>(scheduled),
+              static_cast<unsigned long long>(suspend),
+              static_cast<unsigned long long>(sequencer_wait),
+              static_cast<unsigned long long>(gap));
+    }
+    const uint64_t dispatch_cycles = static_cast<uint64_t>(
+        ticksToCycles(dispatch));
+    const uint64_t scheduled_cycles = static_cast<uint64_t>(
+        ticksToCycles(scheduled));
+    const uint64_t suspend_cycles = static_cast<uint64_t>(
+        ticksToCycles(suspend));
+    const uint64_t sequencer_wait_cycles = static_cast<uint64_t>(
+        ticksToCycles(sequencer_wait));
+    m_tcc_logical_retry_gap_dispatch_cycles += dispatch_cycles;
+    m_tcc_logical_retry_gap_scheduled_cycles += scheduled_cycles;
+    m_tcc_logical_retry_gap_suspend_cycles += suspend_cycles;
+    m_tcc_logical_retry_gap_sequencer_wait_cycles += sequencer_wait_cycles;
+    if (dispatch_cycles >
+        m_tcc_max_logical_retry_gap_dispatch_cycles.value()) {
+        m_tcc_max_logical_retry_gap_dispatch_cycles = dispatch_cycles;
+    }
+    if (scheduled_cycles >
+        m_tcc_max_logical_retry_gap_scheduled_cycles.value()) {
+        m_tcc_max_logical_retry_gap_scheduled_cycles = scheduled_cycles;
+    }
+    if (suspend_cycles >
+        m_tcc_max_logical_retry_gap_suspend_cycles.value()) {
+        m_tcc_max_logical_retry_gap_suspend_cycles = suspend_cycles;
+    }
+    if (sequencer_wait_cycles >
+        m_tcc_max_logical_retry_gap_sequencer_wait_cycles.value()) {
+        m_tcc_max_logical_retry_gap_sequencer_wait_cycles =
+            sequencer_wait_cycles;
+    }
+    DPRINTF(RubySequencer,
+            "TCC_RETRY_GAP_PHASES core=%u tx=%llu dispatch=%llu "
+            "scheduled=%llu suspend=%llu sequencer=%llu total=%llu\n",
+            m_version,
+            static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(dispatch_cycles),
+            static_cast<unsigned long long>(scheduled_cycles),
+            static_cast<unsigned long long>(suspend_cycles),
+            static_cast<unsigned long long>(sequencer_wait_cycles),
+            static_cast<unsigned long long>(ticksToCycles(gap)));
     m_logical_response_gap_ticks = checkedBoundAdd(
         m_logical_response_gap_ticks, gap,
         "logical accumulated retry-gap ticks");
@@ -3439,6 +3528,12 @@ TCCSequencer::startLogicalResponseAttempt()
     }
     m_logical_response_gap_pending = false;
     m_logical_response_last_abort_tick = 0;
+    m_logical_retry_gap_schedule_seen = false;
+    m_logical_retry_gap_event_seen = false;
+    m_logical_retry_gap_ready_seen = false;
+    m_logical_retry_gap_schedule_tick = 0;
+    m_logical_retry_gap_event_tick = 0;
+    m_logical_retry_gap_ready_tick = 0;
 }
 
 void
@@ -3947,6 +4042,12 @@ TCCSequencer::resetLogicalResponseTiming()
     m_logical_retry_gap_deadline_armed = false;
     m_logical_retry_gap_deadline_missed = false;
     m_logical_retry_gap_deadline_abort_tick = 0;
+    m_logical_retry_gap_schedule_seen = false;
+    m_logical_retry_gap_event_seen = false;
+    m_logical_retry_gap_ready_seen = false;
+    m_logical_retry_gap_schedule_tick = 0;
+    m_logical_retry_gap_event_tick = 0;
+    m_logical_retry_gap_ready_tick = 0;
 }
 
 bool
@@ -4020,9 +4121,43 @@ TCCSequencer::validateTransactionState(const char *where) const
                   m_logical_response_attempt_ticks ||
                   m_logical_response_gap_ticks ||
                   m_logical_response_attempt_count ||
-                  m_logical_response_gap_count),
+                  m_logical_response_gap_count ||
+                  m_logical_retry_gap_schedule_seen ||
+                  m_logical_retry_gap_event_seen ||
+                  m_logical_retry_gap_ready_seen ||
+                  m_logical_retry_gap_schedule_tick ||
+                  m_logical_retry_gap_event_tick ||
+                  m_logical_retry_gap_ready_tick),
              "TCC invariant failure at %s: context %u retained logical "
              "timing state while checking is disabled", where, m_version);
+    fatal_if((!m_logical_response_gap_pending &&
+                  (m_logical_retry_gap_schedule_seen ||
+                   m_logical_retry_gap_event_seen ||
+                   m_logical_retry_gap_ready_seen ||
+                   m_logical_retry_gap_schedule_tick ||
+                   m_logical_retry_gap_event_tick ||
+                   m_logical_retry_gap_ready_tick)) ||
+                 (m_logical_retry_gap_event_seen &&
+                  !m_logical_retry_gap_schedule_seen) ||
+                 (m_logical_retry_gap_ready_seen &&
+                  !m_logical_retry_gap_event_seen) ||
+                 (!m_logical_retry_gap_schedule_seen &&
+                  m_logical_retry_gap_schedule_tick) ||
+                 (!m_logical_retry_gap_event_seen &&
+                  m_logical_retry_gap_event_tick) ||
+                 (!m_logical_retry_gap_ready_seen &&
+                  m_logical_retry_gap_ready_tick) ||
+                 (m_logical_retry_gap_schedule_seen &&
+                  m_logical_retry_gap_schedule_tick <
+                      m_logical_response_last_abort_tick) ||
+                 (m_logical_retry_gap_event_seen &&
+                  m_logical_retry_gap_event_tick <
+                      m_logical_retry_gap_schedule_tick) ||
+                 (m_logical_retry_gap_ready_seen &&
+                  m_logical_retry_gap_ready_tick <
+                      m_logical_retry_gap_event_tick),
+             "TCC invariant failure at %s: context %u retained invalid "
+             "retry-gap phase markers", where, m_version);
     fatal_if(!m_enforce_logical_retry_gap_deadline &&
                  (m_logical_retry_gap_deadline_armed ||
                   m_logical_retry_gap_deadline_missed ||
@@ -4681,6 +4816,56 @@ TCCSequencer::tmConsumeRestartPending()
     bool pending = m_restart_pending;
     m_restart_pending = false;
     return pending;
+}
+
+void
+TCCSequencer::tccRecordRestartScheduled()
+{
+    if (!m_logical_response_bound_check ||
+        !m_logical_response_gap_pending) {
+        return;
+    }
+    fatal_if(!m_logical_response_active || m_tm_active ||
+                 m_logical_retry_gap_schedule_seen ||
+                 curTick() < m_logical_response_last_abort_tick,
+             "TCC context %u recorded an invalid restart schedule",
+             m_version);
+    m_logical_retry_gap_schedule_seen = true;
+    m_logical_retry_gap_schedule_tick = curTick();
+}
+
+void
+TCCSequencer::tccRecordRestartEventAttempt()
+{
+    if (!m_logical_response_bound_check ||
+        !m_logical_response_gap_pending) {
+        return;
+    }
+    if (m_logical_retry_gap_event_seen)
+        return;
+    fatal_if(!m_logical_retry_gap_schedule_seen || m_tm_active ||
+                 curTick() < m_logical_retry_gap_schedule_tick,
+             "TCC context %u observed an invalid first restart event",
+             m_version);
+    m_logical_retry_gap_event_seen = true;
+    m_logical_retry_gap_event_tick = curTick();
+}
+
+void
+TCCSequencer::tccRecordRestartReady()
+{
+    if (!m_logical_response_bound_check ||
+        !m_logical_response_gap_pending) {
+        return;
+    }
+    if (m_logical_retry_gap_ready_seen)
+        return;
+    fatal_if(!m_logical_retry_gap_event_seen || m_tm_active ||
+                 curTick() < m_logical_retry_gap_event_tick,
+             "TCC context %u recorded invalid CPU restart readiness",
+             m_version);
+    m_logical_retry_gap_ready_seen = true;
+    m_logical_retry_gap_ready_tick = curTick();
 }
 
 Cycles

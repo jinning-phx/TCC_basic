@@ -318,6 +318,7 @@ class TmRestartEvent : public Event
     void
     process() override
     {
+        sequencer->tccRecordRestartEventAttempt();
         if (!contextSuspended) {
             if (tc->status() != ThreadContext::Suspended) {
                 retryNextCycle();
@@ -326,6 +327,7 @@ class TmRestartEvent : public Event
             contextSuspended = true;
         }
 
+        sequencer->tccRecordRestartReady();
         if (!sequencer->tmRestart()) {
             retryNextCycle();
             return;
@@ -359,6 +361,7 @@ scheduleTmConflictRestart(ContextID id, bool suspend_now)
     auto *sequencer = ruby::TCCSequencer::forContext(id);
     if (!sequencer || !sequencer->tmConsumeRestartPending())
         return;
+    sequencer->tccRecordRestartScheduled();
 
     cancelTmCommitWait(id);
 

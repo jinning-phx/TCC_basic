@@ -214,9 +214,10 @@ Across the three core counts this is a 24/24 passing matrix.
 
 It does not prove that the constants are tight or that they remain valid above
 16 cores, on different memory/network parameters, or in a future RTL
-implementation.  In particular, Yada's long software-visible restart gap is
-now bounded empirically but remains the dominant source of response-bound
-slack.
+implementation.  The earlier overflow-capacity Yada pilot exposed a long
+restart gap, but the accepted finite-capacity profile no longer exhibits that
+value.  The current 4/8/16-core gaps are separately decomposed in
+`TCC_YADA_RETRY_GAP_PHASE_REPORT_20261023.md`.
 
 ## 10. Evidence
 
@@ -245,8 +246,7 @@ results are in `summary.tsv` and `predictability.tsv`.
 
 ## 11. Next work
 
-1. split Yada's abort-to-restart gap into simulator wakeup, pthread/barrier,
-   and application scheduling components;
+1. subdivide TimingSimpleCPU safe-suspension latency by outstanding CPU state;
 2. quantify per-phase slack and determine which constants should scale with
    core count or topology;
 3. derive the 512/256-entry metadata structures and service assumptions as

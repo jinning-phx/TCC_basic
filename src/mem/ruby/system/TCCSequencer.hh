@@ -47,6 +47,9 @@ class TCCSequencer : public Sequencer
     bool tmConsumeRestartPending();
     bool tmRestart();
     Cycles tmRestartBackoffCycles();
+    void tccRecordRestartScheduled();
+    void tccRecordRestartEventAttempt();
+    void tccRecordRestartReady();
     bool tmCommitWaiting() const
     { return m_tm_active && m_commit_waiting; }
     bool tmCommitTokenAcquired() const { return m_commit_token_acquired; }
@@ -455,6 +458,12 @@ class TCCSequencer : public Sequencer
     Tick m_logical_terminal_pretoken_deadline_start_tick = 0;
     uint64_t m_logical_retry_gap_deadline_generation = 0;
     Tick m_logical_retry_gap_deadline_abort_tick = 0;
+    bool m_logical_retry_gap_schedule_seen = false;
+    bool m_logical_retry_gap_event_seen = false;
+    bool m_logical_retry_gap_ready_seen = false;
+    Tick m_logical_retry_gap_schedule_tick = 0;
+    Tick m_logical_retry_gap_event_tick = 0;
+    Tick m_logical_retry_gap_ready_tick = 0;
     uint64_t m_current_packet_wait_cycles = 0;
     uint64_t m_current_collect_wait_cycles = 0;
     uint64_t m_current_install_wait_cycles = 0;
@@ -718,6 +727,16 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_logical_retry_gap_deadline_synchronous_misses;
     statistics::Scalar m_tcc_logical_retry_gap_deadline_stale_events;
     statistics::Scalar m_tcc_logical_retry_gap_backoff_clamps;
+    statistics::Scalar m_tcc_logical_retry_gap_dispatch_cycles;
+    statistics::Scalar m_tcc_max_logical_retry_gap_dispatch_cycles;
+    statistics::Scalar m_tcc_logical_retry_gap_scheduled_cycles;
+    statistics::Scalar m_tcc_max_logical_retry_gap_scheduled_cycles;
+    statistics::Scalar m_tcc_logical_retry_gap_suspend_cycles;
+    statistics::Scalar m_tcc_max_logical_retry_gap_suspend_cycles;
+    statistics::Scalar m_tcc_logical_retry_gap_sequencer_wait_cycles;
+    statistics::Scalar m_tcc_max_logical_retry_gap_sequencer_wait_cycles;
+    statistics::Scalar m_tcc_logical_retry_gap_phase_accounting_checks;
+    statistics::Scalar m_tcc_logical_retry_gap_phase_accounting_violations;
     statistics::Scalar m_tcc_test_retry_gap_delay_activations;
     statistics::Scalar m_tcc_logical_response_accounting_checks;
     statistics::Scalar m_tcc_logical_response_accounting_violations;
