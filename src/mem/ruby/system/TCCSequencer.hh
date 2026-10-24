@@ -38,13 +38,18 @@ class TCCSequencer : public Sequencer
     bool consumeImmediateResponse(PacketPtr pkt) override;
     bool consumeBackingStoreBypass(PacketPtr pkt) override;
     void tccPostBackingStoreAccess(PacketPtr pkt) override;
+    void tccFunctionalWrite(PacketPtr pkt) override;
+    void tccPostFunctionalRead(PacketPtr pkt) override;
 
     bool tmBegin();
     bool tmBeginOrdered(uint64_t sequence, uint64_t phase);
+    /** Obtain commit permission before an irreversible SE syscall. */
+    bool tmIoBegin();
     bool tmCommit();
     void tmAbort(bool conflict = false, bool outstanding = false,
                  bool restart = false, bool deadline = false);
     bool tmActive() const { return m_tm_active; }
+    bool tmDoomed() const { return m_doomed; }
     bool tmConsumeRestartPending();
     bool tmRestart();
     Cycles tmRestartBackoffCycles();
@@ -111,6 +116,8 @@ class TCCSequencer : public Sequencer
 
     void tccObserveCommitLine(
         Addr line, uint64_t source, uint64_t commit_order) override;
+    /** Doom a speculative reader after a nontransactional Ruby store. */
+    void tccObserveForeignWrite(Addr line);
     void tccObserveCommitDataAck(
         Addr line, uint64_t commit_order) override;
     void tccObserveCommitInstallAck(
@@ -351,6 +358,7 @@ class TCCSequencer : public Sequencer
     bool m_fifo_handoff_from_token_release = false;
     bool m_fifo_head_transfer_seen = false;
     bool m_overflow_serialized = false;
+    bool m_io_serialized = false;
     bool m_retry_bound_recovery_active = false;
     bool m_retry_bound_recovery_token_acquired = false;
     bool m_retry_bound_recovery_waiting = false;
@@ -502,6 +510,8 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tm_explicit_aborts;
     statistics::Scalar m_tm_restart_requests;
     statistics::Scalar m_tm_remote_conflicts;
+    statistics::Scalar m_tcc_foreign_write_events;
+    statistics::Scalar m_tcc_foreign_write_dooms;
     statistics::Scalar m_tm_read_lines;
     statistics::Scalar m_tm_write_bytes;
     statistics::Scalar m_tm_max_read_set_lines;
@@ -546,6 +556,7 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_write_line_overflows;
     statistics::Scalar m_tcc_oversize_commit_packets;
     statistics::Scalar m_tcc_overflow_serialized_transactions;
+    statistics::Scalar m_tcc_io_serialized_transactions;
     statistics::Scalar m_tcc_order_waits;
     statistics::Scalar m_tcc_timestamp_order_waits;
     statistics::Scalar m_tcc_timestamp_wait_cycles;

@@ -442,11 +442,20 @@ RubyPort::MemResponsePort::recvFunctional(PacketPtr pkt)
     }
 
     if (access_backing_store) {
+        const bool functional_read = pkt->isRead();
         // The attached physmem contains the official version of data.
         // The following command performs the real functional access.
         // This line should be removed once Ruby supplies the official version
         // of data.
+        // An SE syscall writes through this path, bypassing timing requests.
+        // TCC must also update Ruby's copies: a later partial-line commit
+        // otherwise merges its write buffer with the pre-syscall cache line
+        // and can overwrite bytes that the syscall just wrote to physmem.
+        if (pkt->isWrite())
+            owner.tccFunctionalWrite(pkt);
         rs->getPhysMem()->functionalAccess(pkt);
+        if (functional_read)
+            owner.tccPostFunctionalRead(pkt);
     } else {
         bool accessSucceeded = false;
         bool needsResponse = pkt->needsResponse();

@@ -27,9 +27,13 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include "sim/pseudo_inst.hh"
 #include "sim/syscall_desc.hh"
 
+#include <map>
+
 #include "base/types.hh"
+#include "mem/ruby/system/TCCSequencer.hh"
 #include "sim/eventq.hh"
 #include "sim/syscall_debug_macros.hh"
 
@@ -38,10 +42,34 @@ namespace gem5
 
 class ThreadContext;
 
+namespace
+{
+// A token-wait retry must never execute a stale syscall after the transaction
+// has rolled back and restarted at its checkpoint.
+std::map<ContextID, uint64_t> tccIoRetrySerial;
+}
+
 void
 SyscallDesc::doSyscall(ThreadContext *tc)
 {
     DPRINTF_SYSCALL(Base, "Calling %s...\n", dumper(name(), tc));
+
+    // SE-mode syscall effects are not part of the private transaction write
+    // buffer and cannot be undone.  Hold commit permission before executing
+    // any such call (the paper's input rule plus syscall pseudo-overflow).
+    const int io_gate = pseudo_inst::tcioGate(tc);
+    if (io_gate) {
+        if (io_gate == 1) {
+            auto *sequencer = ruby::TCCSequencer::forContext(tc->contextId());
+            tccIoRetrySerial[tc->contextId()] =
+                sequencer->tmTransactionSerial();
+            tc->suspend();
+            setupRetry(tc);
+        } else {
+            tccIoRetrySerial.erase(tc->contextId());
+        }
+        return;
+    }
 
     SyscallReturn retval = executor(this, tc);
 
@@ -62,6 +90,26 @@ SyscallDesc::retrySyscall(ThreadContext *tc)
 {
     DPRINTF_SYSCALL(Base, "Retrying %s...\n", dumper(name(), tc));
 
+    auto pending = tccIoRetrySerial.find(tc->contextId());
+    if (pending != tccIoRetrySerial.end()) {
+        auto *sequencer = ruby::TCCSequencer::forContext(tc->contextId());
+        if (!sequencer || !sequencer->tmActive() ||
+            sequencer->tmTransactionSerial() != pending->second) {
+            tccIoRetrySerial.erase(pending);
+            return;
+        }
+    }
+
+    const int io_gate = pseudo_inst::tcioGate(tc);
+    if (io_gate) {
+        if (io_gate == 1)
+            setupRetry(tc);
+        else
+            tccIoRetrySerial.erase(tc->contextId());
+        return;
+    }
+    tccIoRetrySerial.erase(tc->contextId());
+
     SyscallReturn retval = executor(this, tc);
 
     if (retval.needsRetry()) {
@@ -80,7 +128,23 @@ void
 SyscallDesc::setupRetry(ThreadContext *tc)
 {
     // Create an event which will retry the system call later.
-    auto retry = [this, tc]() { retrySyscall(tc); };
+    auto pending = tccIoRetrySerial.find(tc->contextId());
+    const bool tcc_retry = pending != tccIoRetrySerial.end();
+    const uint64_t serial = tcc_retry ? pending->second : 0;
+    auto retry = [this, tc, tcc_retry, serial]() {
+        if (tcc_retry) {
+            auto *sequencer = ruby::TCCSequencer::forContext(tc->contextId());
+            if (!sequencer || !sequencer->tmActive() ||
+                sequencer->tmTransactionSerial() != serial) {
+                auto current = tccIoRetrySerial.find(tc->contextId());
+                if (current != tccIoRetrySerial.end() &&
+                    current->second == serial)
+                    tccIoRetrySerial.erase(current);
+                return;
+            }
+        }
+        retrySyscall(tc);
+    };
     auto *event = new EventFunctionWrapper(retry, name(), true);
 
     // Schedule it in about 100 CPU cycles. That will give other contexts

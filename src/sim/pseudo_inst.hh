@@ -114,6 +114,9 @@ void tmbegin(ThreadContext *tc);
 uint64_t tmcommit(ThreadContext *tc);
 void tmabort(ThreadContext *tc);
 void tmrestart(ThreadContext *tc);
+uint64_t tmiobegin(ThreadContext *tc);
+/** 0 = syscall may run; 1 = wait for token; 2 = transaction restarted. */
+int tcioGate(ThreadContext *tc);
 void tmbeginordered(ThreadContext *tc, uint64_t sequence, uint64_t phase);
 uint64_t tcctestpretokenready(ThreadContext *tc, uint64_t context_id);
 void scheduleTmConflictRestart(ContextID id, bool suspend_now = false);
@@ -255,6 +258,10 @@ pseudoInstWork(ThreadContext *tc, uint8_t func, uint64_t &result)
 
       case M5OP_TM_RESTART:
         invokeSimcall<ABI>(tc, tmrestart);
+        return true;
+
+      case M5OP_TM_IO_BEGIN:
+        result = invokeSimcall<ABI, store_ret>(tc, tmiobegin);
         return true;
 
       case M5OP_TM_BEGIN_ORDERED:

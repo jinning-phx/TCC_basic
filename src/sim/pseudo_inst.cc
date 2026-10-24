@@ -518,6 +518,27 @@ tmrestart(ThreadContext *tc)
     scheduleTmConflictRestart(id, true);
 }
 
+int
+tcioGate(ThreadContext *tc)
+{
+    const ContextID id = tc->contextId();
+    auto *sequencer = ruby::TCCSequencer::forContext(id);
+    if (!sequencer || !sequencer->tmActive())
+        return 0;
+    if (sequencer->tmDoomed()) {
+        sequencer->tmAbort(true);
+        scheduleTmConflictRestart(id, true);
+        return 2;
+    }
+    return sequencer->tmIoBegin() ? 0 : 1;
+}
+
+uint64_t
+tmiobegin(ThreadContext *tc)
+{
+    return tcioGate(tc) == 0 ? 1 : 0;
+}
+
 void
 arm(ThreadContext *tc)
 {

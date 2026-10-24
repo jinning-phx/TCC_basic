@@ -174,6 +174,10 @@ class RubyPort : public ClockedObject
     virtual bool consumeBackingStoreBypass(PacketPtr) { return false; }
     /** Called after physical-memory response bytes are ready. */
     virtual void tccPostBackingStoreAccess(PacketPtr) {}
+    /** Mirror an irreversible SE functional write into TCC's Ruby state. */
+    virtual void tccFunctionalWrite(PacketPtr) {}
+    /** Let a serialized transaction supply its own private syscall input. */
+    virtual void tccPostFunctionalRead(PacketPtr) {}
     virtual int outstandingCount() const = 0;
     virtual bool isDeadlockEventScheduled() const = 0;
     virtual void descheduleDeadlockEvent() = 0;

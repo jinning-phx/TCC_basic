@@ -154,6 +154,10 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tm_explicit_aborts, "explicit TCC aborts"),
       ADD_STAT(m_tm_restart_requests, "explicit TCC restart requests"),
       ADD_STAT(m_tm_remote_conflicts, "remote commit/read-set conflicts"),
+      ADD_STAT(m_tcc_foreign_write_events,
+               "completed nontransactional Ruby or SE functional writes"),
+      ADD_STAT(m_tcc_foreign_write_dooms,
+               "active transactions doomed by nontransactional writes"),
       ADD_STAT(m_tm_read_lines, "read-set lines accumulated at commit"),
       ADD_STAT(m_tm_write_bytes, "transactional bytes written"),
       ADD_STAT(m_tm_max_read_set_lines, "maximum live TCC read-set size"),
@@ -230,7 +234,9 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_oversize_commit_packets,
                "commits exceeding the configured non-overflow line bound"),
       ADD_STAT(m_tcc_overflow_serialized_transactions,
-               "transactions serialized after capacity overflow"),
+               "transactions serialized after capacity or I/O pseudo-overflow"),
+      ADD_STAT(m_tcc_io_serialized_transactions,
+               "transactions granted commit permission before an SE syscall"),
       ADD_STAT(m_tcc_order_waits, "ordered-transaction commit waits"),
       ADD_STAT(m_tcc_timestamp_order_waits,
                "commit attempts waiting for an older transaction timestamp"),
@@ -1533,6 +1539,28 @@ TCCSequencer::acquireForOverflow()
 }
 
 bool
+TCCSequencer::tmIoBegin()
+{
+    if (!m_tm_active)
+        return true;
+    if (m_doomed)
+        return false;
+    if (m_io_serialized)
+        return m_commit_token_acquired;
+    // An SE syscall can have effects which rollback cannot undo.  The paper's
+    // input rule and pseudo-overflow rule both require the transaction to own
+    // commit permission before executing such an operation.  Reuse the
+    // overflow token path, including its ordered-phase gate and bound
+    // exclusions, but count the cause separately.
+    if (!acquireForOverflow())
+        return false;
+    m_io_serialized = true;
+    ++m_tcc_io_serialized_transactions;
+    validateTransactionState("tmIoBegin");
+    return true;
+}
+
+bool
 TCCSequencer::acquireForRetryBoundRecovery()
 {
     fatal_if(!m_retry_bound_recovery_active,
@@ -1731,8 +1759,17 @@ TCCSequencer::makeRequest(PacketPtr pkt)
              static_cast<unsigned long long>(m_transaction_serial),
              static_cast<unsigned long long>(pkt->getAddr()));
 
-    fatal_if(pkt->isLLSC() || pkt->isAtomicOp() || pkt->req->isLockedRMW() ||
-             pkt->req->isSwap(),
+    // x86 splits a locked instruction into a read and a write request.  TCC
+    // speculates on both halves: the read observes committed data (plus the
+    // local write-buffer overlay), and the write stays private until commit.
+    // The locked read command requests writable ownership, which the TCC
+    // cache protocol deliberately does not provide; issue it as a load.
+    if (pkt->req->isLockedRMW() && pkt->isRead() && !pkt->isWrite()) {
+        pkt->cmd = MemCmd::ReadReq;
+        pkt->req->clearFlags(Request::LOCKED_RMW);
+    }
+
+    fatal_if(pkt->isLLSC() || pkt->isAtomicOp() || pkt->req->isSwap(),
              "Atomic/locked request inside basic TCC transaction: "
              "core=%u tx=%llu pc=%#llx addr=%#llx "
              "llsc=%d atomic=%d locked_rmw=%d swap=%d",
@@ -1850,7 +1887,13 @@ TCCSequencer::tccPostDataAccess(
         // The updated DataBlock is carried by TCC-cache.sm's WRITE message
         // through Directory state W and the real memory request queue.  Do not
         // bypass Ruby with a functional physical-memory write here.
-        m_ruby_system->tccBumpVersion(lineAddress(pkt->getAddr()));
+        const Addr line = lineAddress(pkt->getAddr());
+        m_ruby_system->tccBumpVersion(line);
+        ++m_tcc_foreign_write_events;
+        for (const auto &[id, sequencer] : s_by_context) {
+            if (sequencer != this)
+                sequencer->tccObserveForeignWrite(line);
+        }
         // This callback runs only after the successful Ruby write has updated
         // the DataBlock.  It is therefore the nontransactional store's trace
         // linearization point; tracing in makeRequest() would record writes
@@ -1880,6 +1923,56 @@ TCCSequencer::tccPostBackingStoreAccess(PacketPtr pkt)
     }
 }
 
+void
+TCCSequencer::tccFunctionalWrite(PacketPtr pkt)
+{
+    // SE syscall output bypasses the ordinary cache protocol and writes
+    // physical memory functionally.  A transaction can execute such a
+    // syscall only after the I/O gate has acquired commit permission.
+    fatal_if(m_tm_active && !m_commit_token_acquired,
+             "TCC functional write without commit permission: core=%u "
+             "addr=%#llx", m_version,
+             static_cast<unsigned long long>(pkt->getAddr()));
+
+    // Keep Ruby copies and pending messages coherent with the syscall's
+    // physical-memory write.  A later partial-line transaction commit must
+    // not overwrite bytes that this syscall has just changed.
+    // Ruby's functional write may turn its packet into a response.  Keep the
+    // original packet untouched so its caller and physmem perform the normal
+    // functional-access response handling exactly once.
+    Packet mirror(pkt->req, MemCmd::WriteReq);
+    mirror.dataStatic(pkt->getPtr<uint8_t>());
+    fatal_if(!m_ruby_system->functionalWrite(&mirror),
+             "TCC functional write failed at address %#llx",
+             static_cast<unsigned long long>(pkt->getAddr()));
+    const Addr line = lineAddress(pkt->getAddr());
+    m_ruby_system->tccBumpVersion(line);
+    if (m_tm_active) {
+        auto read = m_read_versions.find(line);
+        if (read != m_read_versions.end())
+            read->second = m_ruby_system->tccVersion(line);
+    }
+    ++m_tcc_foreign_write_events;
+    for (const auto &[id, sequencer] : s_by_context) {
+        if (sequencer != this)
+            sequencer->tccObserveForeignWrite(line);
+    }
+}
+
+void
+TCCSequencer::tccPostFunctionalRead(PacketPtr pkt)
+{
+    // Functional reads also serve non-syscall operations such as loading and
+    // translation.  Only an I/O-serialized transaction may expose its own
+    // private bytes to a host-emulated syscall.
+    if (!m_tm_active || !m_commit_token_acquired)
+        return;
+    // A syscall's pointer argument may refer to bytes written earlier in
+    // this transaction.  Keep those bytes private, but let this core's SE
+    // syscall observe them, just as a transactional load would.
+    overlayBufferedBytes(pkt);
+}
+
 bool
 TCCSequencer::tmBegin()
 {
@@ -1900,6 +1993,7 @@ TCCSequencer::tmBegin()
     m_commit_service_wait_active = false;
     m_commit_token_acquired = false;
     m_overflow_serialized = false;
+    m_io_serialized = false;
     m_retry_bound_recovery_active = m_enforce_retry_abort_bound &&
         m_logical_retry_aborts >= m_bound_retry_aborts;
     m_retry_bound_recovery_token_acquired = false;
@@ -4683,6 +4777,7 @@ TCCSequencer::validateTransactionState(const char *where) const
     fatal_if(m_commit_waiting || m_commit_service_wait_active ||
              m_commit_token_acquired || m_doomed ||
              m_doomed_by_conflict || m_overflow_serialized ||
+             m_io_serialized ||
              m_retry_bound_recovery_active ||
              m_retry_bound_recovery_token_acquired ||
              m_retry_bound_recovery_waiting ||
@@ -4793,6 +4888,7 @@ TCCSequencer::clearTransaction(bool committed)
     m_fifo_handoff_from_token_release = false;
     m_fifo_head_transfer_seen = false;
     m_overflow_serialized = false;
+    m_io_serialized = false;
     m_retry_bound_recovery_active = false;
     m_retry_bound_recovery_token_acquired = false;
     m_retry_bound_recovery_waiting = false;
@@ -4879,6 +4975,9 @@ TCCSequencer::tmAbort(
 {
     if (!m_tm_active)
         return;
+    fatal_if(m_io_serialized,
+             "Cannot roll back TCC context %u after the I/O gate opened",
+             m_version);
     fatal_if((conflict ? 1 : 0) + (restart ? 1 : 0) +
                  (deadline ? 1 : 0) > 1,
              "TCC context %u received multiple abort causes", m_version);
@@ -6430,6 +6529,31 @@ TCCSequencer::tccObserveCommitLine(
             tmAbort(true);
             pseudo_inst::scheduleTmConflictRestart(m_version, false);
         }
+    }
+}
+
+void
+TCCSequencer::tccObserveForeignWrite(Addr line)
+{
+    if (!m_tm_active || m_doomed || !m_read_versions.count(line))
+        return;
+
+    // A compatibility store is immediately visible and cannot be undone by
+    // this transaction's rollback.  Once permission to commit is held, such
+    // a store would violate the protected-commit model; reject it explicitly.
+    fatal_if(m_commit_token_acquired,
+             "Nontransactional write hit a TCC commit-permission holder: "
+             "core=%u line=%#llx", m_version,
+             static_cast<unsigned long long>(line));
+    m_doomed = true;
+    m_doomed_by_conflict = true;
+    recordConflictProgress();
+    ++m_tm_remote_conflicts;
+    ++m_tcc_foreign_write_dooms;
+    if (m_eager_conflict_abort) {
+        ++m_tcc_eager_conflict_aborts;
+        tmAbort(true);
+        pseudo_inst::scheduleTmConflictRestart(m_version, false);
     }
 }
 
