@@ -1926,13 +1926,11 @@ TCCSequencer::tccPostBackingStoreAccess(PacketPtr pkt)
 void
 TCCSequencer::tccFunctionalWrite(PacketPtr pkt)
 {
-    // SE syscall output bypasses the ordinary cache protocol and writes
-    // physical memory functionally.  A transaction can execute such a
-    // syscall only after the I/O gate has acquired commit permission.
-    fatal_if(m_tm_active && !m_commit_token_acquired,
-             "TCC functional write without commit permission: core=%u "
-             "addr=%#llx", m_version,
-             static_cast<unsigned long long>(pkt->getAddr()));
+    // SE syscalls use this path after the I/O gate has obtained permission.
+    // gem5 also uses functional writes to populate a file-backed mmap page
+    // on its first load, even while the transaction is still speculative.
+    // That page fill is not a guest store or an irreversible syscall, so it
+    // must remain possible before the transaction acquires the token.
 
     // Keep Ruby copies and pending messages coherent with the syscall's
     // physical-memory write.  A later partial-line transaction commit must

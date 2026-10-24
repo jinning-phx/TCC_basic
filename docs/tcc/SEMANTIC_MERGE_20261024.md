@@ -30,7 +30,7 @@ replacement of either implementation.
 | P-13: overflow | Retain main capacity handling | `sem_read_overflow`, `sem_write_overflow`, `sem_write_overflow_mp` |
 | M-1: x86 locked RMW inside transaction | Map locked read to speculative load and locked write to private store | `sem_locked_rmw` |
 | D-4: nontransactional foreign write | Completed Ruby writes bump the line version and doom active remote readers | `sem_foreign_write` and `m_tcc_foreign_write_dooms` |
-| M-2/M-4: mapped input and partial lines | Retain main access path pending validation | `sem_mmap_*`, `sem_partial_line` |
+| M-2/M-4: mapped input and partial lines | Retain main access path; mirror file-backed mmap page fills without treating them as irrevocable syscalls | `sem_mmap_*`, `sem_partial_line` |
 
 ## Verified on this integration branch
 
@@ -52,6 +52,7 @@ the guest result, not merely gem5's process exit status.
 | `sem_s12_permission` | 2 | PASS at `-DTXNS=30`; protected core: 30 commits, 0 aborts; competing core: 30 commits, 28 aborts |
 | `sem_syscall_pseudo_overflow` | 2 | PASS at `-DTXNS=5 -DCHILD_TXNS=10`; pathname is built speculatively before `open` |
 | `sem_order_phase` / `sem_read_overflow` / `sem_partial_line` | 2 / 1 / 2 | PASS |
+| `sem_mmap_io` / `sem_mmap_store` / `sem_mmap_replay` | 1 / 1 / 2 | PASS, mapped input, aborted mapped store, and replay after rollback |
 | `sem_write_overflow` | 1 | PASS at `-DLINES=8 --tcc-write-buffer-bytes=256`; one actual overflow and one commit |
 
 The default `sem_write_overflow` (256 lines, 8 KiB capacity) did not finish
@@ -64,7 +65,7 @@ The SE syscall gate is a deliberate *irrevocable transaction* choice: it
 holds commit permission through the external effect and final commit. The
 paper also discusses a pseudo-overflow/transaction-boundary treatment of
 system calls; this implementation is not a literal instruction-by-instruction
-copy of that alternative. Full-system interrupts, MMIO and untested semantic
+copy of that alternative. Full-system interrupts, MMIO and other untested semantic
 cases remain outside this merge's demonstrated scope. The semantic checklist
 is specification input, not a claim of formal equivalence to every paper
 detail.
