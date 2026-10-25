@@ -200,6 +200,7 @@ std::map<ContextID, ThreadContext *> tmCommitWaitContexts;
 std::map<ContextID, uint64_t> tmCommitWaitGenerations;
 std::set<std::pair<ContextID, uint64_t>> tmCommitWakeScheduled;
 uint64_t tmCommitNextGeneration = 0;
+std::set<ContextID> tmRestartInFlight;
 
 void
 saveTmRegisterCheckpoint(ThreadContext *tc)
@@ -374,6 +375,9 @@ class TmRestartEvent : public Event
                  tc->contextId());
         tmRegisterCheckpoints[tc->contextId()].reset(checkpoint);
         checkpoint = nullptr;
+        fatal_if(tmRestartInFlight.erase(tc->contextId()) != 1,
+                 "TCC restart event was not registered for context %u",
+                 tc->contextId());
         tc->activate();
     }
 
@@ -386,6 +390,8 @@ class TmRestartEvent : public Event
 void
 scheduleTmConflictRestart(ContextID id, bool suspend_now)
 {
+    if (tmRestartInFlight.count(id))
+        return;
     auto *sequencer = ruby::TCCSequencer::forContext(id);
     if (!sequencer)
         return;
@@ -404,6 +410,8 @@ scheduleTmConflictRestart(ContextID id, bool suspend_now)
     auto context_it = tmTransactionContexts.find(id);
     fatal_if(context_it == tmTransactionContexts.end(),
              "TCC conflict has no ThreadContext for context %u", id);
+    fatal_if(!tmRestartInFlight.insert(id).second,
+             "Duplicate TCC restart event for context %u", id);
 
     ThreadContext *tc = context_it->second;
     auto *checkpoint = checkpoint_it->second.release();
@@ -498,6 +506,8 @@ tmcommit(ThreadContext *tc)
         return 0;
 
     const ContextID id = tc->contextId();
+    if (tmRestartInFlight.count(id))
+        return 0;
     if (sequencer->tmCommit()) {
         discardTmRegisterCheckpoint(id);
         return 1;
@@ -519,6 +529,8 @@ tmcommit(ThreadContext *tc)
 void
 tmabort(ThreadContext *tc)
 {
+    if (tmRestartInFlight.count(tc->contextId()))
+        return;
     cancelTmCommitWait(tc->contextId());
     auto *sequencer = ruby::TCCSequencer::forContext(tc->contextId());
     if (sequencer)
@@ -530,6 +542,8 @@ void
 tmrestart(ThreadContext *tc)
 {
     const ContextID id = tc->contextId();
+    if (tmRestartInFlight.count(id))
+        return;
     cancelTmCommitWait(id);
     auto *sequencer = ruby::TCCSequencer::forContext(id);
     if (!sequencer || !sequencer->tmActive()) {
@@ -548,6 +562,8 @@ int
 tcioGate(ThreadContext *tc)
 {
     const ContextID id = tc->contextId();
+    if (tmRestartInFlight.count(id))
+        return 2;
     auto *sequencer = ruby::TCCSequencer::forContext(id);
     if (!sequencer || !sequencer->tmActive())
         return 0;

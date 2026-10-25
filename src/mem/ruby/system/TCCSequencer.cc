@@ -1920,11 +1920,19 @@ TCCSequencer::makeRequest(PacketPtr pkt)
              pkt->isLLSC(), pkt->isAtomicOp(), pkt->req->isLockedRMW(),
              pkt->req->isSwap());
 
+    // A remote violation can arrive while TimingSimpleCPU has a data packet
+    // in its retry path.  Drain that one old-path packet speculatively, then
+    // discard it at the safe-point abort; never acquire overflow permission
+    // or write through for a transaction already marked for rollback.
+    const bool draining_doomed_request = m_doomed && m_eager_conflict_abort;
+    fatal_if(draining_doomed_request && m_write_overflowed,
+             "TCC doomed transaction held irreversible write-through state");
+
     // Once the logical transaction reaches its retry limit, acquire the
     // global commit token before the first data access.  The token is retained
     // through execution and commit, so no other transactional commit can
     // invalidate this recovery attempt's read set.
-    if (m_retry_bound_recovery_active &&
+    if (!draining_doomed_request && m_retry_bound_recovery_active &&
         !m_retry_bound_recovery_token_acquired) {
         if (!m_retry_bound_recovery_token_request_seen) {
             m_retry_bound_recovery_token_request_seen = true;
@@ -1944,7 +1952,7 @@ TCCSequencer::makeRequest(PacketPtr pkt)
     const bool write_line_overflow =
         pkt->isWrite() && writeLinesWouldOverflow(pkt);
     const bool write_overflow = write_byte_overflow || write_line_overflow;
-    if (read_overflow || write_overflow) {
+    if ((read_overflow || write_overflow) && !draining_doomed_request) {
         if (!acquireForOverflow()) {
             m_overflow_waiting = true;
             return RequestStatus_BufferFull;
