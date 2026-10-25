@@ -87,6 +87,17 @@ implementation of the paper's write-through overflow rule; the semantic
 branch's direct physical-memory writes are not imported because that would
 bypass Ruby messages and could leave irreversible writes after rollback.
 
+The network-hold retry path has an additional cross-layer regression: a
+conflict abort can clear `m_network_waiting` while RubyPort still has a
+rejected CPU request in its retry list. Network release now sends retries
+unconditionally; RubyPort itself no-ops when no port is stalled. With a
+64-byte write buffer, the two-core random test previously timed out even
+at one transaction per core. After the fix, the four-transaction-per-core
+test passes with 4+4 commits, 7 blocked requests, 3 conflict aborts, and
+correct final counters. `run_merge_short.sh` includes this exact stress
+case and passed on 2026-10-25; results are in
+`results/tcc_merge_short.DE33Jta/` (local remote-host evidence).
+
 To reproduce the five two-core short regressions, the full one-core write
 overflow case, and its deliberately undersized-directory negative control
 with fresh output directories:
