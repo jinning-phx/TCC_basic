@@ -27,7 +27,7 @@ replacement of either implementation.
 | P-7/P-8: ordered phases | Retain `tmBeginOrdered` and ordered phase arbitration | `sem_order_phase` |
 | P-10/D-2: CPU checkpoint including x86 state | Retain main `TmRegisterCheckpoint` | `sem_fp_checkpoint` |
 | P-12/D-3: input and syscall gateway | I/O gate acquires commit permission before an SE syscall; functional syscall reads overlay the caller's private bytes, and writes update Ruby copies as well as physical memory | `sem_io_begin`, `sem_io_begin_mp`, `sem_io_auto`, reduced `sem_syscall_pseudo_overflow` |
-| P-13: overflow | Retain main capacity handling | `sem_read_overflow`, `sem_write_overflow`, `sem_write_overflow_mp` |
+| P-13: overflow | Two-level read tracking and overflow permission are integrated. Write overflow also holds the TCC data-request path until release, but true write-through and bounded write-buffer reclamation are **not yet integrated**. | `sem_read_overflow` (including a non-overflow victim control), `sem_write_overflow`, `sem_write_overflow_mp` plus the remote-blocked statistic |
 | M-1: x86 locked RMW inside transaction | Map locked read to speculative load and locked write to private store | `sem_locked_rmw` |
 | D-4: nontransactional foreign write | Completed Ruby writes bump the line version and doom active remote readers | `sem_foreign_write` and `m_tcc_foreign_write_dooms` |
 | M-2/M-4: mapped input and partial lines | Retain main access path; mirror file-backed mmap page fills without treating them as irrevocable syscalls | `sem_mmap_*`, `sem_partial_line` |
@@ -74,6 +74,18 @@ passes after the private-input fix. Logs and `stats.txt` remain in
 `results/merge_20261024/` and adjacent `results/merge_20261024_*.log`.
 The random, false-violation, commit-wait and WAR/WAW tests above are
 short-scale regressions; their full default counts remain to be run.
+
+The 2026-10-25 P-13 integration adds a primary read set plus equally sized
+victim set. With `LINES=250`, 251 tracked lines fit without an overflow; the
+default 512-line case exhausts both levels and records one read overflow.
+The write-overflow two-core test records a blocked remote CPU data request
+(`m_tcc_network_blocked_requests=1`) and later terminates after the hold is
+released. This proves ingress blocking/wakeup, **not** physical write-through.
+The currently merged writer still retains buffered bytes and uses the ordinary
+Ruby collect/publish/release protocol. It must not be described as a complete
+implementation of the paper's write-through overflow rule; the semantic
+branch's direct physical-memory writes are not imported because that would
+bypass Ruby messages and could leave irreversible writes after rollback.
 
 To reproduce the five two-core short regressions, the full one-core write
 overflow case, and its deliberately undersized-directory negative control

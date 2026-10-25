@@ -154,6 +154,9 @@ class RubySystem : public ClockedObject
     uint64_t tccCommitPacketSerializationCycles(uint64_t packet_bytes) const;
     bool tccCommitPacketReady(uint32_t context_id, uint64_t packet_bytes);
     void tccReleaseCommit(uint32_t context_id, bool committed);
+    void tccBeginNetworkHold(uint32_t context_id);
+    void tccEndNetworkHold(uint32_t context_id);
+    bool tccNetworkHeldByOther(uint32_t context_id) const;
     void tccRegisterOrdered(uint64_t sequence, uint64_t phase);
     void tccUnregisterOrdered(uint64_t sequence, uint64_t phase);
     bool tccOrderedCanCommit(uint64_t sequence, uint64_t phase) const;
@@ -233,6 +236,7 @@ class RubySystem : public ClockedObject
     std::map<Addr, uint64_t> m_tcc_versions;
     std::map<Addr, std::set<uint32_t>> m_tcc_sharers;
     int64_t m_tcc_commit_owner;
+    int64_t m_tcc_network_hold_owner;
     uint64_t m_tcc_commit_sequence;
     uint32_t m_tcc_commit_overhead_cycles;
     uint32_t m_tcc_commit_bytes_per_cycle;

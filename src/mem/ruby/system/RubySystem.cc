@@ -85,6 +85,7 @@ RubySystem::RubySystem(const Params &p)
     m_memory_size_bits = p.memory_size_bits;
 
     m_tcc_commit_owner = -1;
+    m_tcc_network_hold_owner = -1;
     m_tcc_commit_sequence = 0;
     m_tcc_commit_overhead_cycles = p.tcc_commit_overhead_cycles;
     m_tcc_commit_bytes_per_cycle = p.tcc_commit_bytes_per_cycle;
@@ -165,6 +166,7 @@ RubySystem::registerTCCSequencer(uint32_t id, TCCSequencer *sequencer)
 void
 RubySystem::unregisterTCCSequencer(uint32_t id, TCCSequencer *sequencer)
 {
+    tccEndNetworkHold(id);
     tccCancelCommit(id);
     auto it = m_tcc_sequencers.find(id);
     if (it != m_tcc_sequencers.end() && it->second == sequencer)
@@ -847,6 +849,7 @@ RubySystem::tccRetryPriorityBlocker(
 void
 RubySystem::tccCancelCommit(uint32_t id)
 {
+    tccEndNetworkHold(id);
     bool availability_changed = false;
     if (m_tcc_commit_owner == static_cast<int64_t>(id)) {
         m_tcc_commit_owner = -1;
@@ -939,6 +942,7 @@ RubySystem::tccReleaseCommit(uint32_t id, bool committed)
 {
     fatal_if(m_tcc_commit_owner != static_cast<int64_t>(id),
              "TCC context %u released an unowned token", id);
+    tccEndNetworkHold(id);
     if (committed)
         ++m_tcc_commit_sequence;
     m_tcc_commit_owner = -1;
@@ -951,6 +955,36 @@ RubySystem::tccReleaseCommit(uint32_t id, bool committed)
     }
     m_tcc_adaptive_token_contended = false;
     notifyTCCWaiters(id);
+}
+
+void
+RubySystem::tccBeginNetworkHold(uint32_t id)
+{
+    fatal_if(m_tcc_commit_owner != static_cast<int64_t>(id),
+             "TCC network hold requires commit permission: context %u", id);
+    fatal_if(m_tcc_network_hold_owner != -1 &&
+                 m_tcc_network_hold_owner != static_cast<int64_t>(id),
+             "TCC network already held by another context");
+    m_tcc_network_hold_owner = id;
+}
+
+void
+RubySystem::tccEndNetworkHold(uint32_t id)
+{
+    if (m_tcc_network_hold_owner != static_cast<int64_t>(id))
+        return;
+    m_tcc_network_hold_owner = -1;
+    for (const auto &[other_id, sequencer] : m_tcc_sequencers) {
+        if (other_id != id)
+            sequencer->tccRetryNetworkRequest();
+    }
+}
+
+bool
+RubySystem::tccNetworkHeldByOther(uint32_t id) const
+{
+    return m_tcc_network_hold_owner != -1 &&
+           m_tcc_network_hold_owner != static_cast<int64_t>(id);
 }
 
 void

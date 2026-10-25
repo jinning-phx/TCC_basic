@@ -27,7 +27,8 @@ fi
 make -B -C "$repo/tests/tcc_semantics" \
     M5_BUILD="$m5_build" EXTRA_CFLAGS='-DTXNS=80 -DROUNDS=200' \
     sem_random_txn sem_false_violation sem_false_violation_ctl \
-    sem_commit_wait sem_waw_war sem_write_overflow || exit 2
+    sem_commit_wait sem_waw_war sem_read_overflow \
+    sem_write_overflow sem_write_overflow_mp || exit 2
 
 failures=0
 for name in sem_random_txn sem_false_violation sem_false_violation_ctl \
@@ -48,6 +49,24 @@ for name in sem_random_txn sem_false_violation sem_false_violation_ctl \
     fi
 done
 
+name=sem_read_overflow
+log="$out/$name.log"
+timeout 120s "$gem5" -d "$out/$name" \
+    "$repo/configs/deprecated/example/se.py" \
+    --ruby --cpu-type=TimingSimpleCPU --num-cpus=1 \
+    --tcc-event-driven-commit \
+    --cmd="$repo/tests/tcc_semantics/$name" >"$log" 2>&1
+status=$?
+if [[ $status -eq 0 ]] && grep -aq 'PASS:' "$log" &&
+   ! grep -aEq 'FAIL:|fatal:|panic:|Simulated exit code not 0' "$log" &&
+   grep -aq 'm_tcc_read_overflows[[:space:]]*1[[:space:]]' \
+       "$out/$name/stats.txt"; then
+    echo "PASS $name (primary and victim exhausted; one overflow)"
+else
+    echo "FAIL $name (gem5 exit $status; see $log)" >&2
+    failures=$((failures + 1))
+fi
+
 # This test formerly deadlocked at the directory's default 256-TBE boundary:
 # its 256 array lines plus one metadata line require 257 collect entries.
 name=sem_write_overflow
@@ -65,6 +84,30 @@ if [[ $status -eq 0 ]] && grep -aq 'PASS:' "$log" &&
     echo "PASS $name (257 collected lines; one overflow)"
 else
     echo "FAIL $name (gem5 exit $status; see $log)" >&2
+    failures=$((failures + 1))
+fi
+
+# A guest PASS alone does not prove the network-hold path was exercised.
+# Require the writer to overflow and the other core to record a real blocked
+# data request, then observe completion after release.
+name=sem_write_overflow_mp
+log="$out/$name.log"
+timeout 120s "$gem5" -d "$out/$name" \
+    "$repo/configs/deprecated/example/se.py" \
+    --ruby --cpu-type=TimingSimpleCPU --num-cpus=2 \
+    --tcc-event-driven-commit --tcc-write-buffer-bytes=8192 \
+    --cmd="$repo/tests/tcc_semantics/$name" >"$log" 2>&1
+status=$?
+writer_overflows=$(awk '$1 == "system.ruby.l1_cntrl0.sequencer.m_tcc_write_overflows" {print $2}' \
+    "$out/$name/stats.txt" 2>/dev/null)
+remote_blocks=$(awk '$1 == "system.ruby.l1_cntrl1.sequencer.m_tcc_network_blocked_requests" {print $2}' \
+    "$out/$name/stats.txt" 2>/dev/null)
+if [[ $status -eq 0 ]] && grep -aq 'PASS:' "$log" &&
+   ! grep -aEq 'FAIL:|fatal:|panic:|Simulated exit code not 0' "$log" &&
+   [[ ${writer_overflows:-0} -ge 1 && ${remote_blocks:-0} -ge 1 ]]; then
+    echo "PASS $name (writer overflows=$writer_overflows; remote blocked=$remote_blocks)"
+else
+    echo "FAIL $name (exit=$status; writer overflows=${writer_overflows:-?}; remote blocked=${remote_blocks:-?}; see $log)" >&2
     failures=$((failures + 1))
 fi
 

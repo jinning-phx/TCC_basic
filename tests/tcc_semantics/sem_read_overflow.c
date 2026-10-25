@@ -12,7 +12,9 @@
 
 #define SYS_write 1
 #define SYS_exit 60
+#ifndef LINES
 #define LINES 512
+#endif
 
 static volatile uint64_t values[LINES * 8] __attribute__((aligned(64)));
 static volatile uint64_t total;

@@ -113,6 +113,7 @@ class TCCSequencer : public Sequencer
 
     /** Retry a CPU request stalled while waiting for overflow serialization. */
     void tccRetryOverflowRequest();
+    void tccRetryNetworkRequest();
 
     void tccObserveCommitLine(
         Addr line, uint64_t source, uint64_t commit_order) override;
@@ -136,6 +137,7 @@ class TCCSequencer : public Sequencer
     static std::map<Addr, TCCSequencer *> s_compat_locked_rmw;
 
     Addr lineAddress(Addr address) const;
+    bool readSetContains(Addr line) const;
     bool readWouldOverflow(Addr address) const;
     bool writeBytesWouldOverflow(PacketPtr pkt) const;
     bool writeLinesWouldOverflow(PacketPtr pkt) const;
@@ -366,6 +368,7 @@ class TCCSequencer : public Sequencer
     bool m_retry_bound_recovery_token_request_seen = false;
     bool m_retry_bound_recovery_commit_seen = false;
     bool m_overflow_waiting = false;
+    bool m_network_waiting = false;
     bool m_read_overflowed = false;
     bool m_write_overflowed = false;
     bool m_write_byte_overflowed = false;
@@ -497,6 +500,7 @@ class TCCSequencer : public Sequencer
     uint64_t m_current_commit_prepare_failures = 0;
 
     std::map<Addr, uint64_t> m_read_versions;
+    std::map<Addr, uint64_t> m_read_victim;
     std::map<Addr, uint8_t> m_write_buffer;
     std::set<Addr> m_write_lines;
     std::map<Addr, DataBlock> m_prepared_commit_lines;
@@ -564,6 +568,7 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_timestamp_wait_transactions;
     statistics::Scalar m_tcc_timestamp_max_wait_cycles;
     statistics::Scalar m_tcc_network_waits;
+    statistics::Scalar m_tcc_network_blocked_requests;
     statistics::Scalar m_tcc_commit_data_source_waits;
     statistics::Scalar m_tcc_commit_prepare_owner_busy_waits;
     statistics::Scalar m_tcc_commit_prepare_line_source_waits;

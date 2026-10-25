@@ -248,6 +248,8 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_timestamp_max_wait_cycles,
                "maximum cycles blocked by an older transaction timestamp"),
       ADD_STAT(m_tcc_network_waits, "commit packet transmission waits"),
+      ADD_STAT(m_tcc_network_blocked_requests,
+               "CPU data requests blocked by another overflow network hold"),
       ADD_STAT(m_tcc_commit_data_source_waits,
                "pre-token retries waiting for a stable Ruby commit-data "
                "snapshot"),
@@ -1330,11 +1332,18 @@ TCCSequencer::lineAddress(Addr address) const
 }
 
 bool
+TCCSequencer::readSetContains(Addr line) const
+{
+    return m_read_versions.count(line) || m_read_victim.count(line);
+}
+
+bool
 TCCSequencer::readWouldOverflow(Addr address) const
 {
     Addr line = lineAddress(address);
-    return !m_read_overflowed && !m_read_versions.count(line) &&
-           m_read_versions.size() >= m_read_set_capacity;
+    return !m_read_overflowed && !readSetContains(line) &&
+           m_read_versions.size() >= m_read_set_capacity &&
+           m_read_victim.size() >= m_read_set_capacity;
 }
 
 bool
@@ -1597,14 +1606,32 @@ TCCSequencer::tccRetryOverflowRequest()
 }
 
 void
+TCCSequencer::tccRetryNetworkRequest()
+{
+    if (m_network_waiting) {
+        m_network_waiting = false;
+        trySendRetries();
+    }
+}
+
+void
 TCCSequencer::rememberReadVersion(Addr address)
 {
-    Addr line = lineAddress(address);
-    if (!m_read_versions.count(line)) {
-        m_read_versions[line] = m_ruby_system->tccVersion(line);
-        if (m_read_versions.size() > m_tm_max_read_set_lines.value())
-            m_tm_max_read_set_lines = m_read_versions.size();
-    }
+    // Once both levels overflow, this transaction holds commit permission.
+    // No other transactional commit can invalidate subsequent reads.
+    if (m_read_overflowed)
+        return;
+    const Addr line = lineAddress(address);
+    if (readSetContains(line))
+        return;
+    const uint64_t version = m_ruby_system->tccVersion(line);
+    if (m_read_versions.size() < m_read_set_capacity)
+        m_read_versions[line] = version;
+    else
+        m_read_victim[line] = version;
+    const size_t tracked = m_read_versions.size() + m_read_victim.size();
+    if (tracked > m_tm_max_read_set_lines.value())
+        m_tm_max_read_set_lines = tracked;
 }
 
 bool
@@ -1710,6 +1737,16 @@ TCCSequencer::consumeBackingStoreBypass(PacketPtr pkt)
 RequestStatus
 TCCSequencer::makeRequest(PacketPtr pkt)
 {
+    // Overflow write-through owns the shared TCC propagation path.  Reject
+    // new data requests from other cores until its owner releases the hold;
+    // instruction fetch remains outside this data-network gate.
+    if (!pkt->req->isInstFetch() &&
+        m_ruby_system->tccNetworkHeldByOther(m_version)) {
+        m_network_waiting = true;
+        ++m_tcc_network_blocked_requests;
+        return RequestStatus_BufferFull;
+    }
+
     if (m_selective_commit_broadcast && pkt->isRead())
         m_ruby_system->tccRegisterSharer(
             lineAddress(pkt->getAddr()), m_version);
@@ -1820,8 +1857,10 @@ TCCSequencer::makeRequest(PacketPtr pkt)
         if (write_overflow) {
             const bool first_write_overflow = !m_write_overflowed;
             m_write_overflowed = true;
-            if (first_write_overflow)
+            if (first_write_overflow) {
                 ++m_tcc_write_overflows;
+                m_ruby_system->tccBeginNetworkHold(m_version);
+            }
             if (write_byte_overflow) {
                 m_write_byte_overflowed = true;
                 ++m_tcc_write_byte_overflows;
@@ -1951,6 +1990,9 @@ TCCSequencer::tccFunctionalWrite(PacketPtr pkt)
         auto read = m_read_versions.find(line);
         if (read != m_read_versions.end())
             read->second = m_ruby_system->tccVersion(line);
+        auto victim = m_read_victim.find(line);
+        if (victim != m_read_victim.end())
+            victim->second = m_ruby_system->tccVersion(line);
     }
     ++m_tcc_foreign_write_events;
     for (const auto &[id, sequencer] : s_by_context) {
@@ -2090,6 +2132,7 @@ TCCSequencer::tmBegin()
     armLogicalExecutionDeadline();
     m_conflict_recorded_this_transaction = false;
     m_read_versions.clear();
+    m_read_victim.clear();
     m_write_buffer.clear();
     m_write_lines.clear();
     m_prepared_commit_lines.clear();
@@ -4325,7 +4368,7 @@ TCCSequencer::tccCommitReadyReadConflict(
     if (!tmCommitWaiting() || m_commit_token_acquired || m_doomed)
         return false;
     for (Addr line : write_lines) {
-        if (m_read_versions.count(line))
+        if (readSetContains(line))
             return true;
     }
     return false;
@@ -4353,7 +4396,7 @@ TCCSequencer::tccRetryPriorityBlocks(
     if (m_retry_priority_exclusive)
         return true;
     for (Addr line : write_lines) {
-        if (m_read_versions.count(line))
+        if (readSetContains(line))
             return true;
     }
     return false;
@@ -4815,7 +4858,8 @@ TCCSequencer::validateTransactionState(const char *where) const
              m_protected_service_phase != ProtectedServicePhase::None ||
              m_protected_service_phase_start_tick ||
              m_protected_service_phase_bound_cycles ||
-             !m_read_versions.empty() || !m_write_buffer.empty() ||
+             !m_read_versions.empty() || !m_read_victim.empty() ||
+             !m_write_buffer.empty() ||
              !m_write_lines.empty() || !m_prepared_commit_lines.empty() ||
              !m_prepared_commit_versions.empty(),
              "TCC invariant failure at %s: inactive context %u retains "
@@ -4859,6 +4903,7 @@ TCCSequencer::clearTransaction(bool committed)
     finishConflictCommitDeferral();
     finishRetryPriorityDeferral();
     finishCommitDataPrepareWait();
+    m_ruby_system->tccEndNetworkHold(m_version);
     m_ruby_system->tccCancelCommit(m_version);
     fatal_if(m_fifo_idle_head_deadline_armed,
              "TCC context %u retained an idle-head deadline after FIFO "
@@ -4895,6 +4940,7 @@ TCCSequencer::clearTransaction(bool committed)
     m_retry_bound_recovery_token_request_seen = false;
     m_retry_bound_recovery_commit_seen = false;
     m_overflow_waiting = false;
+    m_network_waiting = false;
     m_read_overflowed = false;
     m_write_overflowed = false;
     m_write_byte_overflowed = false;
@@ -4961,6 +5007,7 @@ TCCSequencer::clearTransaction(bool committed)
     m_current_data_source_waits = 0;
     m_current_commit_prepare_failures = 0;
     m_read_versions.clear();
+    m_read_victim.clear();
     m_write_buffer.clear();
     m_write_lines.clear();
     m_prepared_commit_lines.clear();
@@ -6279,6 +6326,12 @@ TCCSequencer::tmCommit()
                 return false;
             }
         }
+        for (const auto &[line, version] : m_read_victim) {
+            if (m_ruby_system->tccVersion(line) != version) {
+                tmAbort(true);
+                return false;
+            }
+        }
         if (!m_commit_service_wait_active) {
             m_commit_service_wait_active = true;
             m_commit_service_wait_start_tick = curTick();
@@ -6298,6 +6351,11 @@ TCCSequencer::tmCommit()
         for (const auto &[line, version] : m_read_versions) {
             fatal_if(m_ruby_system->tccVersion(line) != version,
                      "TCC context %u read-set changed during token grant",
+                     m_version);
+        }
+        for (const auto &[line, version] : m_read_victim) {
+            fatal_if(m_ruby_system->tccVersion(line) != version,
+                     "TCC context %u victim read-set changed during token grant",
                      m_version);
         }
         validateTransactionState("commit token grant");
@@ -6497,7 +6555,7 @@ TCCSequencer::tmCommit()
     DPRINTF(RubySequencer,
             "TCC_TRACE {\"event\":\"COMMIT_END\",\"core\":%u,\"tx\":%llu}\n",
             m_version, static_cast<unsigned long long>(m_transaction_serial));
-    m_tm_read_lines += m_read_versions.size();
+    m_tm_read_lines += m_read_versions.size() + m_read_victim.size();
     recordCommitProgress();
     if (m_retry_bound_recovery_active)
         ++m_tcc_retry_bound_recovery_commits;
@@ -6530,7 +6588,7 @@ TCCSequencer::tccObserveCommitLine(
     if (source == m_version)
         return;
     ++m_tcc_observed_commits;
-    if (m_tm_active && !m_doomed && m_read_versions.count(line)) {
+    if (m_tm_active && !m_doomed && readSetContains(line)) {
         m_doomed = true;
         m_doomed_by_conflict = true;
         recordConflictProgress();
@@ -6546,7 +6604,7 @@ TCCSequencer::tccObserveCommitLine(
 void
 TCCSequencer::tccObserveForeignWrite(Addr line)
 {
-    if (!m_tm_active || m_doomed || !m_read_versions.count(line))
+    if (!m_tm_active || m_doomed || !readSetContains(line))
         return;
 
     // A compatibility store is immediately visible and cannot be undone by
