@@ -1619,6 +1619,20 @@ TCCSequencer::tccRetryNetworkRequest()
     trySendRetries();
 }
 
+bool
+TCCSequencer::tccDataRequestsDrained() const
+{
+    if (!m_UnaddressedRequestTable.empty())
+        return false;
+    for (const auto &[line, requests] : m_RequestTable) {
+        for (const auto &request : requests) {
+            if (!request.pkt->req->isInstFetch())
+                return false;
+        }
+    }
+    return true;
+}
+
 void
 TCCSequencer::scheduleOverflowQuiescenceRetry()
 {

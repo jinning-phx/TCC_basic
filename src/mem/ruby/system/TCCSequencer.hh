@@ -114,6 +114,7 @@ class TCCSequencer : public Sequencer
     /** Retry a CPU request stalled while waiting for overflow serialization. */
     void tccRetryOverflowRequest();
     void tccRetryNetworkRequest();
+    bool tccDataRequestsDrained() const;
 
     void tccObserveCommitLine(
         Addr line, uint64_t source, uint64_t commit_order) override;

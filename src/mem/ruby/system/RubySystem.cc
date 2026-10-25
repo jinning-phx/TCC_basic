@@ -992,8 +992,11 @@ RubySystem::tccNetworkQuiescent(uint32_t id) const
 {
     fatal_if(m_tcc_network_hold_owner != static_cast<int64_t>(id),
              "TCC network quiescence checked without ownership");
+    // The hold rejects data requests, not instruction fetches. A spinning
+    // core can fetch continuously, so requiring every Sequencer to be fully
+    // empty would starve the owner even after all data traffic has drained.
     for (const auto &[other_id, sequencer] : m_tcc_sequencers) {
-        if (!sequencer->empty())
+        if (!sequencer->tccDataRequestsDrained())
             return false;
     }
     return true;
