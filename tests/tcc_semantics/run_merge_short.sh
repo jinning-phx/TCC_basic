@@ -28,11 +28,11 @@ make -B -C "$repo/tests/tcc_semantics" \
     M5_BUILD="$m5_build" EXTRA_CFLAGS='-DTXNS=80 -DROUNDS=200' \
     sem_random_txn sem_false_violation sem_false_violation_ctl \
     sem_commit_wait sem_waw_war sem_read_overflow \
-    sem_write_overflow sem_write_overflow_mp || exit 2
+    sem_write_overflow sem_write_overflow_mp sem_phase_api || exit 2
 
 failures=0
 for name in sem_random_txn sem_false_violation sem_false_violation_ctl \
-            sem_commit_wait sem_waw_war; do
+            sem_commit_wait sem_waw_war sem_phase_api; do
     log="$out/$name.log"
     timeout 120s "$gem5" -d "$out/$name" \
         "$repo/configs/deprecated/example/se.py" \

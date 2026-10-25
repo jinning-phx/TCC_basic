@@ -118,6 +118,9 @@ uint64_t tmiobegin(ThreadContext *tc);
 /** 0 = syscall may run; 1 = wait for token; 2 = transaction restarted. */
 int tcioGate(ThreadContext *tc);
 void tmbeginordered(ThreadContext *tc, uint64_t sequence, uint64_t phase);
+void tmbeginphase(ThreadContext *tc);
+void tmphasebarrier(ThreadContext *tc);
+void tmphasebarrierinit(ThreadContext *tc, uint64_t participants);
 uint64_t tcctestpretokenready(ThreadContext *tc, uint64_t context_id);
 void scheduleTmConflictRestart(ContextID id, bool suspend_now = false);
 bool notifyTmCommitReady(ContextID id);
@@ -266,6 +269,18 @@ pseudoInstWork(ThreadContext *tc, uint8_t func, uint64_t &result)
 
       case M5OP_TM_BEGIN_ORDERED:
         invokeSimcall<ABI>(tc, tmbeginordered);
+        return true;
+
+      case M5OP_TM_BEGIN_PHASE:
+        invokeSimcall<ABI>(tc, tmbeginphase);
+        return true;
+
+      case M5OP_TM_PHASE_BARRIER:
+        invokeSimcall<ABI>(tc, tmphasebarrier);
+        return true;
+
+      case M5OP_TM_BARRIER_INIT:
+        invokeSimcall<ABI>(tc, tmphasebarrierinit);
         return true;
 
       /* Reserved user slot used only by deterministic TCC verification. */

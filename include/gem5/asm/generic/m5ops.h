@@ -83,6 +83,9 @@
 #define M5OP_TM_IO_BEGIN        0x61
 
 #define M5OP_DIST_TOGGLE_SYNC   0x62
+#define M5OP_TM_BEGIN_PHASE     0x63
+#define M5OP_TM_PHASE_BARRIER   0x64
+#define M5OP_TM_BARRIER_INIT    0x65
 
 #define M5OP_WORKLOAD           0x70
 
@@ -119,6 +122,9 @@
     M5OP(m5_tm_begin_ordered, M5OP_TM_BEGIN_ORDERED)            \
     M5OP(m5_tm_restart, M5OP_TM_RESTART)                        \
     M5OP(m5_tm_io_begin, M5OP_TM_IO_BEGIN)                      \
+    M5OP(m5_tm_begin_phase, M5OP_TM_BEGIN_PHASE)                \
+    M5OP(m5_tm_phase_barrier, M5OP_TM_PHASE_BARRIER)            \
+    M5OP(m5_tm_barrier_init, M5OP_TM_BARRIER_INIT)              \
     M5OP(m5_dist_toggle_sync, M5OP_DIST_TOGGLE_SYNC)            \
     M5OP(m5_workload, M5OP_WORKLOAD)                            \
     M5OP(m5_hypercall, M5OP_HYPERCALL)                          \

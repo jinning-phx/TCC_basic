@@ -201,6 +201,10 @@ std::map<ContextID, uint64_t> tmCommitWaitGenerations;
 std::set<std::pair<ContextID, uint64_t>> tmCommitWakeScheduled;
 uint64_t tmCommitNextGeneration = 0;
 std::set<ContextID> tmRestartInFlight;
+uint64_t tmBarrierParticipants = 0;
+uint64_t tmBarrierArrived = 0;
+std::vector<ThreadContext *> tmBarrierWaiting;
+std::vector<ruby::TCCSequencer *> tmBarrierWaitingSeq;
 
 void
 saveTmRegisterCheckpoint(ThreadContext *tc)
@@ -489,6 +493,75 @@ tmbeginordered(ThreadContext *tc, uint64_t sequence, uint64_t phase)
         saveTmRegisterCheckpoint(tc);
     }
 }
+void
+tmbeginphase(ThreadContext *tc)
+{
+    auto *sequencer = ruby::TCCSequencer::forContext(tc->contextId());
+    fatal_if(!sequencer, "Phase TCC begin without a TCC sequencer");
+    const bool was_active = sequencer->tmActive();
+    if (!sequencer->tmBeginPhase()) {
+        warn("Phase TCC begin failed for context %u\n", tc->contextId());
+    } else if (!was_active) {
+        saveTmRegisterCheckpoint(tc);
+    }
+}
+
+class TmBarrierResumeEvent : public Event
+{
+  private:
+    ThreadContext *tc;
+
+  public:
+    explicit TmBarrierResumeEvent(ThreadContext *context)
+        : Event(CPU_Tick_Pri - 1, AutoDelete), tc(context)
+    {}
+
+    void process() override { tc->activate(); }
+    const char *description() const override
+    { return "TCC phase barrier resume"; }
+};
+
+void
+tmphasebarrierinit(ThreadContext *, uint64_t participants)
+{
+    fatal_if(participants == 0, "TCC phase barrier needs participants");
+    fatal_if(tmBarrierArrived != 0 || !tmBarrierWaiting.empty(),
+             "TCC phase barrier reinitialized with waiting threads");
+    tmBarrierParticipants = participants;
+}
+
+void
+tmphasebarrier(ThreadContext *tc)
+{
+    auto *sequencer = ruby::TCCSequencer::forContext(tc->contextId());
+    fatal_if(!sequencer, "TCC phase barrier without a TCC sequencer");
+    fatal_if(tmBarrierParticipants == 0,
+             "TCC phase barrier used before initialization");
+    fatal_if(sequencer->tmActive() || tmRestartInFlight.count(tc->contextId()),
+             "TCC phase barrier entered with unfinished transaction");
+    fatal_if(tmBarrierArrived >= tmBarrierParticipants,
+             "TCC phase barrier participant overflow");
+
+    ++tmBarrierArrived;
+    if (tmBarrierArrived == tmBarrierParticipants) {
+        for (auto *waiting : tmBarrierWaitingSeq)
+            waiting->tmAdvancePhase();
+        sequencer->tmAdvancePhase();
+        for (auto *waiting : tmBarrierWaiting) {
+            waiting->getCpuPtr()->schedule(
+                new TmBarrierResumeEvent(waiting),
+                waiting->getCpuPtr()->clockEdge(Cycles(1)));
+        }
+        tmBarrierWaiting.clear();
+        tmBarrierWaitingSeq.clear();
+        tmBarrierArrived = 0;
+    } else {
+        tmBarrierWaiting.push_back(tc);
+        tmBarrierWaitingSeq.push_back(sequencer);
+        tc->suspend();
+    }
+}
+
 
 uint64_t
 tcctestpretokenready(ThreadContext *, uint64_t context_id)

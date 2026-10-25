@@ -43,6 +43,8 @@ class TCCSequencer : public Sequencer
 
     bool tmBegin();
     bool tmBeginOrdered(uint64_t sequence, uint64_t phase);
+    bool tmBeginPhase();
+    void tmAdvancePhase();
     /** Obtain commit permission before an irreversible SE syscall. */
     bool tmIoBegin();
     bool tmCommit();
@@ -413,6 +415,7 @@ class TCCSequencer : public Sequencer
     uint64_t m_restart_phase = 0;
     uint64_t m_sequence = 0;
     uint64_t m_phase = 0;
+    uint64_t m_thread_phase = 0;
     uint64_t m_transaction_timestamp = 0;
     uint64_t m_transaction_serial = 0;
     uint64_t m_last_terminal_serial = 0;

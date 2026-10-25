@@ -8,6 +8,7 @@ CFLAGS += $(EXTRA_CFLAGS)
 M5_LIB := $(M5_BUILD)/libm5.a
 
 TESTS := sem_rmw sem_commit_wait sem_read_overflow sem_write_overflow sem_write_overflow_mp sem_order_phase sem_io_begin sem_io_begin_mp sem_random_txn sem_io_auto sem_fp_checkpoint sem_locked_rmw sem_syscall_pseudo_overflow sem_waw_war sem_s12_permission sem_partial_line sem_foreign_write sem_mmap_io sem_mmap_store sem_mmap_replay sem_false_violation sem_false_violation_ctl
+TESTS += sem_phase_api
 
 .PHONY: all clean
 all: $(TESTS)
@@ -29,6 +30,8 @@ sem_write_overflow_mp: sem_write_overflow_mp.c m5op.h $(M5_LIB)
 
 sem_order_phase: sem_order_phase.c m5op.h $(M5_LIB)
 	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
+
+sem_phase_api: sem_phase_api.c m5op.h $(M5_LIB) ; $(CC) $(CFLAGS) -o $@ $< $(M5_LIB)
 
 sem_io_begin: sem_io_begin.c m5op.h $(M5_LIB)
 	$(CC) $(CFLAGS) -o $@ $< $(M5_LIB)

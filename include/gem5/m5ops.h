@@ -116,6 +116,28 @@ m5_tm_io_begin(void)
     return result;
 }
 
+static __inline__ __attribute__((always_inline)) void
+m5_tm_begin_phase(void)
+{
+    __asm__ __volatile__(".byte 0x0f, 0x04; .word 0x63"
+                         ::: "rax", "memory");
+}
+
+static __inline__ __attribute__((always_inline)) void
+m5_tm_phase_barrier(void)
+{
+    __asm__ __volatile__(".byte 0x0f, 0x04; .word 0x64"
+                         ::: "rax", "memory");
+}
+
+static __inline__ __attribute__((always_inline)) void
+m5_tm_barrier_init(uint64_t participants)
+{
+    register uint64_t rdi __asm__("rdi") = participants;
+    __asm__ __volatile__(".byte 0x0f, 0x04; .word 0x65"
+                         :: "D"(rdi) : "rax", "memory");
+}
+
 #else
 void m5_tm_begin(void);
 uint64_t m5_tm_commit(void);
@@ -123,6 +145,9 @@ void m5_tm_abort(void);
 void m5_tm_restart(void);
 void m5_tm_begin_ordered(uint64_t sequence, uint64_t phase);
 uint64_t m5_tm_io_begin(void);
+void m5_tm_begin_phase(void);
+void m5_tm_phase_barrier(void);
+void m5_tm_barrier_init(uint64_t participants);
 #endif
 void m5_hypercall(uint64_t hypercall_id);
 /*

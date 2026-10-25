@@ -2288,6 +2288,23 @@ TCCSequencer::tmBeginOrdered(uint64_t sequence, uint64_t phase)
     return true;
 }
 
+bool
+TCCSequencer::tmBeginPhase()
+{
+    // Sequence 1 denotes the per-thread phase stream.  The global ordered
+    // gate uses phase to ensure every earlier phase has finished.
+    return tmBeginOrdered(1, m_thread_phase);
+}
+
+void
+TCCSequencer::tmAdvancePhase()
+{
+    fatal_if(m_tm_active, "TCC phase barrier reached inside a transaction");
+    fatal_if(m_thread_phase == std::numeric_limits<uint64_t>::max(),
+             "TCC phase number overflow");
+    ++m_thread_phase;
+}
+
 void
 TCCSequencer::finishCommitWait(bool committed)
 {
