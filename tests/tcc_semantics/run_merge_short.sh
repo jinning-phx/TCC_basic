@@ -157,6 +157,33 @@ else
     failures=$((failures + 1))
 fi
 
+# Reproduce the high-conflict abort/overflow race that used to leak an old
+# CPU store as a nontransactional write and then double-schedule rollback.
+make -B -C "$repo/tests/tcc_semantics" \
+    M5_BUILD="$m5_build" EXTRA_CFLAGS='-DTXNS=80 -DTXN_SALT=7' sem_random_txn || exit 2
+name=sem_random_txn_overflow_abort_drain
+log="$out/$name.log"
+timeout 120s "$gem5" -d "$out/$name" \
+    "$repo/configs/deprecated/example/se.py" \
+    --ruby --cpu-type=TimingSimpleCPU --num-cpus=2 \
+    --tcc-event-driven-commit --tcc-write-buffer-bytes=64 \
+    --cmd="$repo/tests/tcc_semantics/sem_random_txn" >"$log" 2>&1
+status=$?
+stats="$out/$name/stats.txt"
+commits0=$(awk '$1 == "system.ruby.l1_cntrl0.sequencer.m_tm_commits" {print $2}' "$stats" 2>/dev/null)
+commits1=$(awk '$1 == "system.ruby.l1_cntrl1.sequencer.m_tm_commits" {print $2}' "$stats" 2>/dev/null)
+through=$(awk '$1 ~ /\.m_tcc_write_through_bytes$/ {sum += $2} END {print sum+0}' "$stats" 2>/dev/null)
+aborts=$(awk '$1 ~ /\.m_tm_conflict_aborts$/ {sum += $2} END {print sum+0}' "$stats" 2>/dev/null)
+if [[ $status -eq 0 ]] && grep -aq 'PASS:' "$log" &&
+   ! grep -aEq 'FAIL:|fatal:|panic:|Simulated exit code not 0' "$log" &&
+   [[ ${commits0:-0} -eq 80 && ${commits1:-0} -eq 80 &&
+      ${through:-0} -ge 1 && ${aborts:-0} -ge 1 ]]; then
+    echo "PASS $name (commits=80,80; write-through bytes=$through; aborts=$aborts)"
+else
+    echo "FAIL $name (exit=$status; commits=${commits0:-?},${commits1:-?}; write-through=${through:-?}; aborts=${aborts:-?}; see $log)" >&2
+    failures=$((failures + 1))
+fi
+
 abort_count() {
     awk -v core="$2" \
         '$1 == "system.ruby.l1_cntrl" core ".sequencer.m_tm_conflict_aborts" \

@@ -157,6 +157,7 @@ class RubySystem : public ClockedObject
     void tccBeginNetworkHold(uint32_t context_id);
     void tccEndNetworkHold(uint32_t context_id);
     bool tccNetworkHeldByOther(uint32_t context_id) const;
+    bool tccNetworkQuiescent(uint32_t context_id) const;
     void tccRegisterOrdered(uint64_t sequence, uint64_t phase);
     void tccUnregisterOrdered(uint64_t sequence, uint64_t phase);
     bool tccOrderedCanCommit(uint64_t sequence, uint64_t phase) const;

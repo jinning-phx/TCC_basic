@@ -57,6 +57,23 @@ out(const char *message, uint64_t length)
     syscall3(SYS_write, 1, (long)message, length);
 }
 
+static void
+out_digits(uint64_t value)
+{
+    static const char digits[] = "0123456789";
+    if (value >= 10)
+        out_digits(value / 10);
+    out(digits + value % 10, 1);
+}
+
+static void
+out_u64(uint64_t value)
+{
+    static const char newline[] = "\n";
+    out_digits(value);
+    out(newline, 1);
+}
+
 static void __attribute__((noreturn))
 finish(long code)
 {
@@ -144,6 +161,10 @@ parent_main(void)
             static const char fail[] =
                 "FAIL: random transaction tester found a lost/leaked update\n";
             out(fail, sizeof(fail) - 1);
+            out_u64(i);
+            out_u64(shared.counters[i]);
+            out_u64(expected[i]);
+            m5_exit(1);
             finish(1);
         }
     }
@@ -151,6 +172,9 @@ parent_main(void)
         static const char fail[] =
             "FAIL: random transaction tester: transaction applied != once\n";
         out(fail, sizeof(fail) - 1);
+        out_u64(shared.txn_count[0]);
+        out_u64(shared.txn_count[8]);
+        m5_exit(1);
         finish(1);
     }
 

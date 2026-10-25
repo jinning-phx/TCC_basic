@@ -250,6 +250,10 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_network_waits, "commit packet transmission waits"),
       ADD_STAT(m_tcc_network_blocked_requests,
                "CPU data requests blocked by another overflow network hold"),
+      ADD_STAT(m_tcc_write_through_bytes,
+               "overflow bytes written through to Ruby and physical memory"),
+      ADD_STAT(m_tcc_write_through_stalls,
+               "overflow requests stalled until older Ruby requests drain"),
       ADD_STAT(m_tcc_commit_data_source_waits,
                "pre-token retries waiting for a stable Ruby commit-data "
                "snapshot"),
@@ -1615,6 +1619,37 @@ TCCSequencer::tccRetryNetworkRequest()
     trySendRetries();
 }
 
+bool
+TCCSequencer::tccDataRequestsDrained() const
+{
+    if (!m_UnaddressedRequestTable.empty())
+        return false;
+    for (const auto &[line, requests] : m_RequestTable) {
+        for (const auto &request : requests) {
+            if (!request.pkt->req->isInstFetch())
+                return false;
+        }
+    }
+    return true;
+}
+
+void
+TCCSequencer::scheduleOverflowQuiescenceRetry()
+{
+    if (m_overflow_quiescence_retry_scheduled)
+        return;
+    m_overflow_quiescence_retry_scheduled = true;
+    const uint64_t serial = m_transaction_serial;
+    schedule(new EventFunctionWrapper(
+        [this, serial] {
+            if (m_transaction_serial != serial)
+                return;
+            m_overflow_quiescence_retry_scheduled = false;
+            if (m_tm_active && m_overflow_waiting)
+                trySendRetries();
+        }, "TCC overflow network drain retry"), clockEdge(Cycles(1)));
+}
+
 void
 TCCSequencer::rememberReadVersion(Addr address)
 {
@@ -1669,6 +1704,70 @@ TCCSequencer::bufferStore(PacketPtr pkt)
     m_tm_write_bytes += pkt->getSize();
     if (m_write_buffer.size() > m_tm_max_write_buffer_bytes.value())
         m_tm_max_write_buffer_bytes = m_write_buffer.size();
+    if (m_write_lines.size() > m_tm_max_write_set_lines.value())
+        m_tm_max_write_set_lines = m_write_lines.size();
+}
+
+void
+TCCSequencer::writeThroughBytes(
+    Addr address, const uint8_t *bytes, unsigned size)
+{
+    fatal_if(!m_ruby_system->tccCommitOwnedBy(m_version) ||
+                 !m_ruby_system->tccNetworkQuiescent(m_version),
+             "TCC write-through requires an exclusive, drained network");
+    auto req = std::make_shared<Request>(
+        address, size, 0, m_controller->getRequestorId());
+    Packet ruby_pkt(req, MemCmd::WriteReq);
+    ruby_pkt.dataStatic(const_cast<uint8_t *>(bytes));
+    fatal_if(!m_ruby_system->functionalWrite(&ruby_pkt),
+             "TCC overflow Ruby write-through failed at %#llx",
+             static_cast<unsigned long long>(address));
+    Packet memory_pkt(req, MemCmd::WriteReq);
+    memory_pkt.dataStatic(const_cast<uint8_t *>(bytes));
+    fatal_if(!m_ruby_system->getPhysMem(),
+             "TCC overflow has no physical backing memory");
+    m_ruby_system->getPhysMem()->functionalAccess(&memory_pkt);
+    m_write_through_active = true;
+    m_tcc_write_through_bytes += size;
+}
+
+void
+TCCSequencer::flushBufferedLine(Addr line)
+{
+    auto it = m_write_buffer.lower_bound(line);
+    while (it != m_write_buffer.end() && lineAddress(it->first) == line) {
+        const Addr start = it->first;
+        Addr next = start;
+        std::vector<uint8_t> bytes;
+        while (it != m_write_buffer.end() && it->first == next &&
+               lineAddress(it->first) == line) {
+            bytes.push_back(it->second);
+            ++next;
+            it = m_write_buffer.erase(it);
+        }
+        writeThroughBytes(start, bytes.data(), bytes.size());
+    }
+}
+
+void
+TCCSequencer::writeThroughPacket(PacketPtr pkt)
+{
+    const auto *data = pkt->getConstPtr<uint8_t>();
+    unsigned offset = 0;
+    while (offset < pkt->getSize()) {
+        const Addr address = pkt->getAddr() + offset;
+        const Addr line = lineAddress(address);
+        const unsigned remaining = pkt->getSize() - offset;
+        const unsigned in_line =
+            m_ruby_system->getBlockSizeBytes() - (address - line);
+        const unsigned size = std::min(remaining, in_line);
+        flushBufferedLine(line);
+        writeThroughBytes(address, data + offset, size);
+        m_write_lines.insert(line);
+        offset += size;
+    }
+    tracePacketBytes("STORE", pkt);
+    m_tm_write_bytes += pkt->getSize();
     if (m_write_lines.size() > m_tm_max_write_set_lines.value())
         m_tm_max_write_set_lines = m_write_lines.size();
 }
@@ -1821,11 +1920,19 @@ TCCSequencer::makeRequest(PacketPtr pkt)
              pkt->isLLSC(), pkt->isAtomicOp(), pkt->req->isLockedRMW(),
              pkt->req->isSwap());
 
+    // A remote violation can arrive while TimingSimpleCPU has a data packet
+    // in its retry path.  Drain that one old-path packet speculatively, then
+    // discard it at the safe-point abort; never acquire overflow permission
+    // or write through for a transaction already marked for rollback.
+    const bool draining_doomed_request = m_doomed && m_eager_conflict_abort;
+    fatal_if(draining_doomed_request && m_write_overflowed,
+             "TCC doomed transaction held irreversible write-through state");
+
     // Once the logical transaction reaches its retry limit, acquire the
     // global commit token before the first data access.  The token is retained
     // through execution and commit, so no other transactional commit can
     // invalidate this recovery attempt's read set.
-    if (m_retry_bound_recovery_active &&
+    if (!draining_doomed_request && m_retry_bound_recovery_active &&
         !m_retry_bound_recovery_token_acquired) {
         if (!m_retry_bound_recovery_token_request_seen) {
             m_retry_bound_recovery_token_request_seen = true;
@@ -1845,7 +1952,7 @@ TCCSequencer::makeRequest(PacketPtr pkt)
     const bool write_line_overflow =
         pkt->isWrite() && writeLinesWouldOverflow(pkt);
     const bool write_overflow = write_byte_overflow || write_line_overflow;
-    if (read_overflow || write_overflow) {
+    if ((read_overflow || write_overflow) && !draining_doomed_request) {
         if (!acquireForOverflow()) {
             m_overflow_waiting = true;
             return RequestStatus_BufferFull;
@@ -1857,10 +1964,26 @@ TCCSequencer::makeRequest(PacketPtr pkt)
         }
         if (write_overflow) {
             const bool first_write_overflow = !m_write_overflowed;
-            m_write_overflowed = true;
             if (first_write_overflow) {
-                ++m_tcc_write_overflows;
                 m_ruby_system->tccBeginNetworkHold(m_version);
+                if (!m_ruby_system->tccNetworkQuiescent(m_version)) {
+                    m_overflow_waiting = true;
+                    ++m_tcc_write_through_stalls;
+                    scheduleOverflowQuiescenceRetry();
+                    return RequestStatus_BufferFull;
+                }
+                bool stale = m_doomed;
+                for (const auto &[line, version] : m_read_versions)
+                    stale |= m_ruby_system->tccVersion(line) != version;
+                for (const auto &[line, version] : m_read_victim)
+                    stale |= m_ruby_system->tccVersion(line) != version;
+                if (stale) {
+                    tmAbort(true);
+                    pseudo_inst::scheduleTmConflictRestart(m_version, false);
+                    return RequestStatus_BufferFull;
+                }
+                m_write_overflowed = true;
+                ++m_tcc_write_overflows;
             }
             if (write_byte_overflow) {
                 m_write_byte_overflowed = true;
@@ -1874,7 +1997,17 @@ TCCSequencer::makeRequest(PacketPtr pkt)
     }
 
     if (pkt->isWrite()) {
-        bufferStore(pkt);
+        if (m_write_overflowed &&
+            !m_ruby_system->tccNetworkQuiescent(m_version)) {
+            m_overflow_waiting = true;
+            ++m_tcc_write_through_stalls;
+            scheduleOverflowQuiescenceRetry();
+            return RequestStatus_BufferFull;
+        }
+        if (m_write_overflowed)
+            writeThroughPacket(pkt);
+        else
+            bufferStore(pkt);
         markImmediate(pkt);
         return RequestStatus_Issued;
     }
@@ -4942,8 +5075,10 @@ TCCSequencer::clearTransaction(bool committed)
     m_retry_bound_recovery_commit_seen = false;
     m_overflow_waiting = false;
     m_network_waiting = false;
+    m_overflow_quiescence_retry_scheduled = false;
     m_read_overflowed = false;
     m_write_overflowed = false;
+    m_write_through_active = false;
     m_write_byte_overflowed = false;
     m_write_line_overflowed = false;
     m_ordered = false;
@@ -5025,6 +5160,9 @@ TCCSequencer::tmAbort(
         return;
     fatal_if(m_io_serialized,
              "Cannot roll back TCC context %u after the I/O gate opened",
+             m_version);
+    fatal_if(m_write_through_active,
+             "Cannot roll back TCC context %u after overflow write-through",
              m_version);
     fatal_if((conflict ? 1 : 0) + (restart ? 1 : 0) +
                  (deadline ? 1 : 0) > 1,
