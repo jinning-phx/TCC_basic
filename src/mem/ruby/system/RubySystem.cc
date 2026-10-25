@@ -987,6 +987,18 @@ RubySystem::tccNetworkHeldByOther(uint32_t id) const
            m_tcc_network_hold_owner != static_cast<int64_t>(id);
 }
 
+bool
+RubySystem::tccNetworkQuiescent(uint32_t id) const
+{
+    fatal_if(m_tcc_network_hold_owner != static_cast<int64_t>(id),
+             "TCC network quiescence checked without ownership");
+    for (const auto &[other_id, sequencer] : m_tcc_sequencers) {
+        if (!sequencer->empty())
+            return false;
+    }
+    return true;
+}
+
 void
 RubySystem::tccRegisterOrdered(uint64_t sequence, uint64_t phase)
 {
