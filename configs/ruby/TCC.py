@@ -25,6 +25,13 @@ def define_options(parser):
         ),
     )
     parser.add_argument("--tcc-read-set-lines", type=int, default=192)
+    parser.add_argument(
+        "--tcc-directory-tbes", type=int, default=1024,
+        help=(
+            "transient line entries per TCC directory; must exceed the "
+            "largest supported commit write set plus request headroom"
+        ),
+    )
     parser.add_argument("--tcc-commit-overhead-cycles", type=int, default=4)
     parser.add_argument("--tcc-commit-bytes-per-cycle", type=int, default=16)
     parser.add_argument("--tcc-continuous-transactions", action="store_true")
@@ -369,6 +376,20 @@ def create_system(
         panic("This script requires a TCC-family protocol.")
     if full_system or dma_ports:
         panic("The independent TCC protocol currently supports SE mode only.")
+    # Collect retains one directory TBE per written line until atomic release.
+    # Leave room for ordinary in-flight requests while a commit holds the token.
+    directory_tbe_reserve = max(8, 2 * options.num_cpus)
+    if options.tcc_directory_tbes <= directory_tbe_reserve:
+        panic(
+            "--tcc-directory-tbes must exceed the TCC request reserve "
+            f"({directory_tbe_reserve} entries)"
+        )
+    commit_line_capacity = options.tcc_directory_tbes - directory_tbe_reserve
+    if options.tcc_write_set_lines > commit_line_capacity:
+        panic(
+            "--tcc-write-set-lines exceeds the available TCC directory "
+            "collect capacity; increase --tcc-directory-tbes"
+        )
     if options.tcc_isolated_commit_network:
         if options.network != "simple":
             panic("TCC isolated commit transport requires --network=simple")
@@ -451,6 +472,7 @@ def create_system(
             dcache=l1d_cache,
             tcc_write_buffer_bytes=options.tcc_write_buffer_bytes,
             tcc_write_set_lines=options.tcc_write_set_lines,
+            tcc_commit_line_capacity=commit_line_capacity,
             tcc_read_set_lines=options.tcc_read_set_lines,
             tcc_continuous_transactions=options.tcc_continuous_transactions,
             tcc_conflict_backoff_base_cycles=(
@@ -645,6 +667,7 @@ def create_system(
         dir_cntrl_nodes.append(rom_dir)
 
     for dir_cntrl in dir_cntrl_nodes:
+        dir_cntrl.number_of_TBEs = options.tcc_directory_tbes
         dir_cntrl.requestToDir = MessageBuffer(ordered=True)
         dir_cntrl.requestToDir.in_port = ruby_system.network.out_port
         dir_cntrl.responseFromDir = MessageBuffer(ordered=True)

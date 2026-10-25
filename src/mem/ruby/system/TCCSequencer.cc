@@ -55,6 +55,7 @@ TCCSequencer::TCCSequencer(const Params &p)
       m_icache(p.icache), m_dcache(p.dcache),
       m_write_buffer_capacity(p.tcc_write_buffer_bytes),
       m_write_set_capacity(p.tcc_write_set_lines),
+      m_commit_line_capacity(p.tcc_commit_line_capacity),
       m_read_set_capacity(p.tcc_read_set_lines),
       m_continuous_transactions(p.tcc_continuous_transactions),
       m_conflict_backoff_base_cycles(p.tcc_conflict_backoff_base_cycles),
@@ -1034,6 +1035,7 @@ TCCSequencer::TCCSequencer(const Params &p)
 {
     fatal_if(!m_icache || !m_dcache, "TCC requires separate I/D cache refs");
     fatal_if(!m_write_buffer_capacity || !m_write_set_capacity ||
+                 !m_commit_line_capacity ||
                  !m_read_set_capacity,
              "TCC capacities must be non-zero");
     fatal_if(m_conflict_aware_commit_deferral &&
@@ -5686,6 +5688,17 @@ TCCSequencer::prepareCommitData()
     fatal_if(!m_tm_active || !m_commit_waiting || m_commit_data_sent,
              "TCC context %u prepared commit data in an invalid state",
              m_version);
+    // The directory keeps one TBE per collected line until release.  Without
+    // this preflight a larger serialized-overflow transaction fills the TBE
+    // table, then waits forever for a collect acknowledgement that cannot be
+    // produced.  Reject an unsupported footprint before any commit data leaks.
+    fatal_if(m_write_lines.size() > m_commit_line_capacity,
+             "TCC context %u commit has %llu write-set lines, exceeding "
+             "configured directory collect capacity %u; increase "
+             "--tcc-directory-tbes or bound this transaction's write set",
+             m_version,
+             static_cast<unsigned long long>(m_write_lines.size()),
+             m_commit_line_capacity);
     m_commit_prepare_waiting_for_owner = false;
 
     const uint64_t block_size = m_ruby_system->getBlockSizeBytes();

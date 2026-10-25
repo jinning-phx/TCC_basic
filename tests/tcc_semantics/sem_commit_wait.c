@@ -13,7 +13,9 @@
 #define SYS_exit 60
 #define SYS_clone 56
 #define CHILD_STACK_BYTES (64 * 1024)
+#ifndef TXNS
 #define TXNS 1000
+#endif
 
 struct Shared {
     volatile uint64_t counter;

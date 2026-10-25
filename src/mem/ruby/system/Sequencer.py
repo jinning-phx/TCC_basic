@@ -153,6 +153,10 @@ class TCCSequencer(RubySequencer):
         128,
         "distinct write-set lines before serialized overflow fallback",
     )
+    tcc_commit_line_capacity = Param.Unsigned(
+        1016,
+        "maximum write-set lines that the directory collect phase can retain",
+    )
     tcc_read_set_lines = Param.Unsigned(
         192, "hardware read-set line capacity"
     )

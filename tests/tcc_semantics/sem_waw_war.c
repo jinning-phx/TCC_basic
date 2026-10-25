@@ -22,7 +22,9 @@
 
 #define SYS_write 1
 #define SYS_exit 60
+#ifndef TXNS
 #define TXNS 1500
+#endif
 
 struct shared_state {
     volatile uint64_t x;

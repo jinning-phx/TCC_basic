@@ -50,16 +50,50 @@ the guest result, not merely gem5's process exit status.
 | `sem_io_begin` / `sem_io_begin_mp` | 1 / 2 | PASS, explicit permission and remote wait |
 | `sem_io_auto` | 1 | PASS, original same-line syscall-output/transaction-store test |
 | `sem_s12_permission` | 2 | PASS at `-DTXNS=30`; protected core: 30 commits, 0 aborts; competing core: 30 commits, 28 aborts |
-| `sem_syscall_pseudo_overflow` | 2 | PASS at `-DTXNS=5 -DCHILD_TXNS=10`; pathname is built speculatively before `open` |
+| `sem_syscall_pseudo_overflow` | 2 | PASS at the full default 60/200 counts after the private-input fix; core 0 recorded 60 I/O-serialized commits, core 1 recorded 200 commits and 14 aborts |
 | `sem_order_phase` / `sem_read_overflow` / `sem_partial_line` | 2 / 1 / 2 | PASS |
 | `sem_mmap_io` / `sem_mmap_store` / `sem_mmap_replay` | 1 / 1 / 2 | PASS, mapped input, aborted mapped store, and replay after rollback |
-| `sem_write_overflow` | 1 | PASS at `-DLINES=8 --tcc-write-buffer-bytes=256`; one actual overflow and one commit |
+| `sem_write_overflow` | 1 | PASS at the full default 256 lines and 8 KiB capacity with 1024 directory TBEs; one actual overflow and one commit |
+| `sem_write_overflow_small_directory` | 1 | Expected fail-fast control with 256 directory TBEs: explicit 257-line versus 248-line collect-capacity error before commit data is sent; no timeout |
+| `sem_random_txn` | 2 | PASS at `-DTXNS=80`; each core committed 80, with 42 and 74 conflict aborts |
+| `sem_false_violation` / `_ctl` | 2 / 2 | PASS at `-DROUNDS=200`; same-line reader had 200 conflict aborts, separate-line control had zero |
+| `sem_commit_wait` / `sem_waw_war` | 2 / 2 | PASS at `-DTXNS=80`; exact final values and 80 commits per core |
 
-The default `sem_write_overflow` (256 lines, 8 KiB capacity) did not finish
-within a 120-second cap. The original full-size syscall test also exceeded a
-180-second cap before the private-input fix; its reduced form passed after the
-fix. Neither full-size result is counted as PASS. Logs and `stats.txt` remain
-in `results/merge_20261024/` and adjacent `results/merge_20261024_*.log`.
+The original default `sem_write_overflow` stalled because it produced 257
+write-set lines while gem5's default directory had only 256 transient entries.
+The collect phase retained 256 entries and could not acknowledge the last
+line. The exact boundary was reproduced: `-DLINES=255` (256 collected lines)
+passed, while `-DLINES=256` (257 collected lines) timed out; overriding the
+directory to 512 TBEs made the full case PASS. The TCC configuration now
+defaults to 1024 directory TBEs (`--tcc-directory-tbes`) and reserves at least
+8 entries for ordinary requests. A transaction exceeding the remaining collect
+capacity fails explicitly *before* sending commit data rather than hanging.
+This is a declared finite modeling limit, not a claim that arbitrarily large
+overflow transactions are supported. The full-size syscall test likewise
+passes after the private-input fix. Logs and `stats.txt` remain in
+`results/merge_20261024/` and adjacent `results/merge_20261024_*.log`.
+The random, false-violation, commit-wait and WAR/WAW tests above are
+short-scale regressions; their full default counts remain to be run.
+
+To reproduce the five two-core short regressions, the full one-core write
+overflow case, and its deliberately undersized-directory negative control
+with fresh output directories:
+
+```sh
+export LD_LIBRARY_PATH=/home/bxcui/miniconda3/lib:${LD_LIBRARY_PATH:-}
+M5_BUILD=/home/bxcui/gem5/gem5_v25_tcc/util/m5/build/x86/out \
+  bash tests/tcc_semantics/run_merge_short.sh
+```
+
+The script compiles the five two-core tests at 80 transactions per core
+(200 rounds for false violation), checks guest PASS/FAIL and the
+same-line-versus-separate-line abort statistics, then verifies that the
+full-size write overflow commits and the small-directory control fails fast
+with an explicit capacity error. It prints its unique output directory. It
+does not run the full default-size multi-core suite.
+The post-fix run completed with `SCRIPT_EXIT=0`; its output directory is
+`results/tcc_merge_short.0gK2BW`. All six positive cases and the deliberate
+negative control satisfied the script's assertions.
 
 The SE syscall gate is a deliberate *irrevocable transaction* choice: it
 holds commit permission through the external effect and final commit. The

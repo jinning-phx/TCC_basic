@@ -276,6 +276,7 @@ class TCCSequencer : public Sequencer
     CacheMemory *m_dcache;
     const unsigned m_write_buffer_capacity;
     const unsigned m_write_set_capacity;
+    const unsigned m_commit_line_capacity;
     const unsigned m_read_set_capacity;
     const bool m_continuous_transactions;
     const unsigned m_conflict_backoff_base_cycles;

@@ -20,7 +20,9 @@
 #define SYS_exit 60
 
 #define NW 64       /* number of shared counters (8 cache lines) */
+#ifndef TXNS
 #define TXNS 3000   /* transactions per thread */
+#endif
 
 struct shared_state {
     volatile uint64_t counters[NW];

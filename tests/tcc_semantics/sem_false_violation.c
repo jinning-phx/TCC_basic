@@ -22,8 +22,12 @@
 #define SYS_write 1
 #define SYS_exit 60
 
+#ifndef ROUNDS
 #define ROUNDS 2000
+#endif
+#ifndef READER_SPIN
 #define READER_SPIN 400
+#endif
 
 struct shared_state {
     volatile uint64_t w0;            /* 读者读这个字（行 L） */
