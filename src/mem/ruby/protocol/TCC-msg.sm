@@ -11,6 +11,7 @@ enumeration(CoherenceRequestType, desc="TCC request types") {
   READ,       desc="Read a clean cache-line copy from shared memory";
   IFETCH,     desc="Fetch a clean instruction cache-line copy";
   WRITE,           desc="Nontransactional write-through update";
+  TCC_OVERFLOW_WRITE, desc="Serialized transaction overflow write-through";
   TCC_COMMIT_DATA, desc="Committed line data collected at the directory";
   TCC_COMMIT,      desc="Publish/invalidate a collected TCC line";
   TCC_RELEASE,     desc="Release an atomically installed TCC line";
@@ -19,6 +20,7 @@ enumeration(CoherenceRequestType, desc="TCC request types") {
 
 enumeration(CoherenceResponseType, desc="TCC response types") {
   DATA,               desc="Clean data returned by shared memory";
+  TCC_OVERFLOW_ACK,   desc="Directory memory acknowledged overflow write";
   TCC_COLLECT_ACK,    desc="Directory accepted a complete commit line";
   TCC_INSTALL_ACK,    desc="Directory installed a published commit line";
   TCC_RELEASE_ACK,    desc="Directory released an installed commit line";

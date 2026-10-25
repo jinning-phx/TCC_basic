@@ -55,6 +55,7 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
     OtherWrite,  desc="Observe another node compatibility write";
     OwnCommit,   desc="Observe the local sequencer's TCC commit address";
     Commit,      desc="Observe a TCC commit address";
+    OverflowWriteAck, desc="Directory installed a serialized overflow write";
     CommitDataAck, desc="Directory collected a complete commit line";
     CommitInstallAck, desc="Directory installed a published commit line";
     CommitReleaseAck, desc="Directory released an installed commit line";
@@ -180,6 +181,24 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
   out_port(requestNetwork_out, RequestMsg, requestFromCache);
   out_port(commitRequestNetwork_out, RequestMsg, commitRequestFromCache);
 
+  void tccInjectOverflowWrite(Addr addr, uint64_t source, uint64_t serial,
+                              DataBlock data, int offset, int size) {
+    enqueue(commitRequestNetwork_out, RequestMsg, l1_request_latency) {
+      out_msg.addr := addr;
+      out_msg.Type := CoherenceRequestType:TCC_OVERFLOW_WRITE;
+      out_msg.Requestor := machineID;
+      out_msg.Destination.add(
+          mapAddressToMachine(addr, MachineType:Directory));
+      out_msg.DataBlk := data;
+      out_msg.MessageSize := MessageSizeType:Writeback_Data;
+      out_msg.Data := source;
+      out_msg.DataOffset := serial;
+      out_msg.WriteOffset := offset;
+      out_msg.DataSize := size;
+      out_msg.Len := size;
+    }
+  }
+
   void tccInjectCommitData(Addr addr, uint64_t source, uint64_t order,
                            DataBlock data, int data_size) {
     enqueue(commitRequestNetwork_out, RequestMsg, l1_request_latency) {
@@ -250,7 +269,9 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
       peek(commitResponseNetwork_in, ResponseMsg, block_on="addr") {
         Entry cache_entry := getL1CacheEntry(in_msg.addr);
         TBE tbe := TBEs[in_msg.addr];
-        if (in_msg.Type == CoherenceResponseType:TCC_COLLECT_ACK) {
+        if (in_msg.Type == CoherenceResponseType:TCC_OVERFLOW_ACK) {
+          trigger(Event:OverflowWriteAck, in_msg.addr, cache_entry, tbe);
+        } else if (in_msg.Type == CoherenceResponseType:TCC_COLLECT_ACK) {
           trigger(Event:CommitDataAck, in_msg.addr, cache_entry, tbe);
         } else if (in_msg.Type == CoherenceResponseType:TCC_INSTALL_ACK) {
           trigger(Event:CommitInstallAck, in_msg.addr, cache_entry, tbe);
@@ -404,6 +425,13 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
         out_msg.DataSize := 0;
         out_msg.Len := 0;
       }
+    }
+  }
+
+  action(observeOverflowWriteAck, "towa",
+         desc="Complete a Directory-confirmed overflow write") {
+    peek(commitResponseNetwork_in, ResponseMsg) {
+      sequencer.tccObserveOverflowWriteAck(in_msg.addr, in_msg.DataOffset);
     }
   }
 
@@ -672,6 +700,11 @@ machine(MachineType:L1Cache, "Basic TCC L1 cache")
   transition({I, V, IL, II, IW, ILP, IIP, IWP}, CommitPublishAck) {
     observeCommitPublishAck;
     popCommitRequest;
+  }
+
+  transition({I, V, IL, II, IW, ILP, IIP, IWP}, OverflowWriteAck) {
+    observeOverflowWriteAck;
+    popCommitResponse;
   }
 
   transition({I, V, IL, II, IW, ILP, IIP, IWP}, CommitDataAck) {

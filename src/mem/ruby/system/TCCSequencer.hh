@@ -13,6 +13,7 @@
 #include <map>
 #include <set>
 #include <unordered_set>
+#include <vector>
 
 #include "base/statistics.hh"
 #include "mem/ruby/common/NetDest.hh"
@@ -120,6 +121,7 @@ class TCCSequencer : public Sequencer
 
     void tccObserveCommitLine(
         Addr line, uint64_t source, uint64_t commit_order) override;
+    void tccObserveOverflowWriteAck(Addr line, uint64_t serial) override;
     /** Doom a speculative reader after a nontransactional Ruby store. */
     void tccObserveForeignWrite(Addr line);
     void tccObserveCommitDataAck(
@@ -159,6 +161,7 @@ class TCCSequencer : public Sequencer
     void flushBufferedLine(Addr line);
     void writeThroughBytes(Addr address, const uint8_t *bytes, unsigned size);
     void writeThroughPacket(PacketPtr pkt);
+    void injectNextOverflowWrite();
     void scheduleOverflowQuiescenceRetry();
     void tracePacketBytes(const char *event, PacketPtr pkt) const;
     void traceNonTransactionalStore(PacketPtr pkt) const;
@@ -380,6 +383,17 @@ class TCCSequencer : public Sequencer
     bool m_read_overflowed = false;
     bool m_write_overflowed = false;
     bool m_write_through_active = false;
+    struct OverflowWriteSegment
+    {
+        Addr line;
+        unsigned offset;
+        std::vector<uint8_t> bytes;
+    };
+    PacketPtr m_overflow_packet = nullptr;
+    std::vector<OverflowWriteSegment> m_overflow_segments;
+    size_t m_overflow_segment_index = 0;
+    bool m_overflow_segment_inflight = false;
+    bool m_overflow_packet_ready = false;
     bool m_write_byte_overflowed = false;
     bool m_write_line_overflowed = false;
     bool m_ordered = false;
@@ -580,6 +594,7 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_network_waits;
     statistics::Scalar m_tcc_network_blocked_requests;
     statistics::Scalar m_tcc_write_through_bytes;
+    statistics::Scalar m_tcc_write_through_acks;
     statistics::Scalar m_tcc_write_through_stalls;
     statistics::Scalar m_tcc_commit_data_source_waits;
     statistics::Scalar m_tcc_commit_prepare_owner_busy_waits;

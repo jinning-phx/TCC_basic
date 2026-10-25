@@ -251,7 +251,9 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_network_blocked_requests,
                "CPU data requests blocked by another overflow network hold"),
       ADD_STAT(m_tcc_write_through_bytes,
-               "overflow bytes written through to Ruby and physical memory"),
+               "overflow bytes acknowledged by the Ruby Directory memory path"),
+      ADD_STAT(m_tcc_write_through_acks,
+               "Directory memory acknowledgements for overflow writes"),
       ADD_STAT(m_tcc_write_through_stalls,
                "overflow requests stalled until older Ruby requests drain"),
       ADD_STAT(m_tcc_commit_data_source_waits,
@@ -1712,23 +1714,36 @@ void
 TCCSequencer::writeThroughBytes(
     Addr address, const uint8_t *bytes, unsigned size)
 {
-    fatal_if(!m_ruby_system->tccCommitOwnedBy(m_version) ||
-                 !m_ruby_system->tccNetworkQuiescent(m_version),
-             "TCC write-through requires an exclusive, drained network");
-    auto req = std::make_shared<Request>(
-        address, size, 0, m_controller->getRequestorId());
-    Packet ruby_pkt(req, MemCmd::WriteReq);
-    ruby_pkt.dataStatic(const_cast<uint8_t *>(bytes));
-    fatal_if(!m_ruby_system->functionalWrite(&ruby_pkt),
-             "TCC overflow Ruby write-through failed at %#llx",
-             static_cast<unsigned long long>(address));
-    Packet memory_pkt(req, MemCmd::WriteReq);
-    memory_pkt.dataStatic(const_cast<uint8_t *>(bytes));
-    fatal_if(!m_ruby_system->getPhysMem(),
-             "TCC overflow has no physical backing memory");
-    m_ruby_system->getPhysMem()->functionalAccess(&memory_pkt);
-    m_write_through_active = true;
-    m_tcc_write_through_bytes += size;
+    const Addr line = lineAddress(address);
+    const unsigned offset = address - line;
+    fatal_if(!size || offset + size > m_ruby_system->getBlockSizeBytes(),
+             "TCC overflow write crossed a cache-line boundary");
+    m_overflow_segments.push_back(
+        {line, offset, std::vector<uint8_t>(bytes, bytes + size)});
+}
+
+void
+TCCSequencer::injectNextOverflowWrite()
+{
+    fatal_if(!m_tm_active || !m_write_through_active ||
+                 !m_ruby_system->tccCommitOwnedBy(m_version) ||
+                 !m_overflow_packet || m_overflow_segment_inflight ||
+                 m_overflow_segment_index >= m_overflow_segments.size(),
+             "Invalid TCC overflow Directory write on context %u", m_version);
+    const auto &segment = m_overflow_segments[m_overflow_segment_index];
+    DataBlock data(m_ruby_system->getBlockSizeBytes());
+    data.setData(segment.bytes.data(), segment.offset, segment.bytes.size());
+    m_overflow_segment_inflight = true;
+    m_controller->tccInjectOverflowWrite(
+        segment.line, m_version, m_transaction_serial, data,
+        segment.offset, segment.bytes.size());
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"OVERFLOW_WRITE_SENT\","
+            "\"core\":%u,\"tx\":%llu,\"line\":%llu,"
+            "\"bytes\":%llu}\n",
+            m_version, static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(segment.line),
+            static_cast<unsigned long long>(segment.bytes.size()));
 }
 
 void
@@ -1752,6 +1767,11 @@ TCCSequencer::flushBufferedLine(Addr line)
 void
 TCCSequencer::writeThroughPacket(PacketPtr pkt)
 {
+    fatal_if(m_overflow_packet || !m_overflow_segments.empty() ||
+                 !m_ruby_system->tccCommitOwnedBy(m_version) ||
+                 !m_ruby_system->tccNetworkQuiescent(m_version),
+             "TCC overflow write requires a free packet slot and drained "
+             "network");
     const auto *data = pkt->getConstPtr<uint8_t>();
     unsigned offset = 0;
     while (offset < pkt->getSize()) {
@@ -1766,8 +1786,13 @@ TCCSequencer::writeThroughPacket(PacketPtr pkt)
         m_write_lines.insert(line);
         offset += size;
     }
-    tracePacketBytes("STORE", pkt);
-    m_tm_write_bytes += pkt->getSize();
+    fatal_if(m_overflow_segments.empty(),
+             "TCC overflow store produced no Directory write segments");
+    m_overflow_packet = pkt;
+    m_overflow_segment_index = 0;
+    m_overflow_packet_ready = false;
+    m_write_through_active = true;
+    injectNextOverflowWrite();
     if (m_write_lines.size() > m_tm_max_write_set_lines.value())
         m_tm_max_write_set_lines = m_write_lines.size();
 }
@@ -1845,6 +1870,24 @@ TCCSequencer::makeRequest(PacketPtr pkt)
         m_network_waiting = true;
         ++m_tcc_network_blocked_requests;
         return RequestStatus_BufferFull;
+    }
+
+    // The CPU retries the same store only after all Directory memory
+    // acknowledgements have returned. Never issue the write a second time.
+    if (m_overflow_packet) {
+        fatal_if(pkt != m_overflow_packet,
+                 "TCC context %u changed its stalled overflow packet",
+                 m_version);
+        if (!m_overflow_packet_ready)
+            return RequestStatus_BufferFull;
+        m_overflow_packet = nullptr;
+        m_overflow_packet_ready = false;
+        m_overflow_segments.clear();
+        m_overflow_segment_index = 0;
+        tracePacketBytes("STORE", pkt);
+        m_tm_write_bytes += pkt->getSize();
+        markImmediate(pkt);
+        return RequestStatus_Issued;
     }
 
     if (m_selective_commit_broadcast && pkt->isRead())
@@ -2004,10 +2047,12 @@ TCCSequencer::makeRequest(PacketPtr pkt)
             scheduleOverflowQuiescenceRetry();
             return RequestStatus_BufferFull;
         }
-        if (m_write_overflowed)
+        if (m_write_overflowed) {
             writeThroughPacket(pkt);
-        else
+            return RequestStatus_BufferFull;
+        } else {
             bufferStore(pkt);
+        }
         markImmediate(pkt);
         return RequestStatus_Issued;
     }
@@ -2184,6 +2229,11 @@ TCCSequencer::tmBegin()
     m_overflow_waiting = false;
     m_read_overflowed = false;
     m_write_overflowed = false;
+    fatal_if(m_overflow_packet || !m_overflow_segments.empty() ||
+                 m_overflow_segment_inflight || m_overflow_packet_ready,
+             "TCC context %u began with a stale overflow memory request",
+             m_version);
+    m_write_through_active = false;
     m_write_byte_overflowed = false;
     m_write_line_overflowed = false;
     m_ordered = false;
@@ -5033,6 +5083,10 @@ TCCSequencer::recordTerminalEvent()
 void
 TCCSequencer::clearTransaction(bool committed)
 {
+    fatal_if(m_overflow_packet || !m_overflow_segments.empty() ||
+                 m_overflow_segment_inflight || m_overflow_packet_ready,
+             "TCC context %u cleared before overflow memory acknowledgement",
+             m_version);
     fatal_if(m_logical_execution_deadline_armed ||
                  m_logical_execution_deadline_start_tick,
              "TCC context %u cleared a transaction with a live logical "
@@ -5096,6 +5150,7 @@ TCCSequencer::clearTransaction(bool committed)
     m_read_overflowed = false;
     m_write_overflowed = false;
     m_write_through_active = false;
+    m_overflow_segment_index = 0;
     m_write_byte_overflowed = false;
     m_write_line_overflowed = false;
     m_ordered = false;
@@ -6157,6 +6212,55 @@ TCCSequencer::finishCommitPublishPhase()
     m_commit_publish_wait_start_tick = 0;
     startCommitControlGap(CommitControlGap::PublishToRelease);
     tccNotifyCommitReady();
+}
+
+void
+TCCSequencer::tccObserveOverflowWriteAck(Addr line, uint64_t serial)
+{
+    fatal_if(!m_tm_active || !m_write_through_active ||
+                 !m_overflow_segment_inflight || !m_overflow_packet ||
+                 m_overflow_segment_index >= m_overflow_segments.size() ||
+                 serial != m_transaction_serial ||
+                 line != m_overflow_segments[m_overflow_segment_index].line,
+             "Invalid TCC overflow memory acknowledgement on context %u",
+             m_version);
+    const auto &segment = m_overflow_segments[m_overflow_segment_index];
+    // RubyPort serves SE-mode CPU reads from PhysMem when
+    // access_backing_store is enabled. The directory's timing memory write
+    // has already completed; only now mirror the acknowledged bytes into
+    // that CPU-visible backing store. This must not be the timing/protocol
+    // write path, and the stalled CPU packet is not retried before the ACK.
+    fatal_if(!m_ruby_system->getPhysMem(),
+             "TCC overflow has no physical backing memory");
+    auto backing_req = std::make_shared<Request>(
+        segment.line + segment.offset, segment.bytes.size(), 0,
+        m_controller->getRequestorId());
+    Packet backing_pkt(backing_req, MemCmd::WriteReq);
+    backing_pkt.dataStatic(const_cast<uint8_t*>(segment.bytes.data()));
+    m_ruby_system->getPhysMem()->functionalAccess(&backing_pkt);
+    m_tcc_write_through_bytes += segment.bytes.size();
+    ++m_tcc_write_through_acks;
+    DPRINTF(RubySequencer,
+            "TCC_TRACE {\"event\":\"OVERFLOW_WRITE_ACK\","
+            "\"core\":%u,\"tx\":%llu,\"line\":%llu,"
+            "\"bytes\":%llu}\n",
+            m_version, static_cast<unsigned long long>(m_transaction_serial),
+            static_cast<unsigned long long>(line),
+            static_cast<unsigned long long>(segment.bytes.size()));
+    // The old clean L1 copy cannot satisfy this core's subsequent reads:
+    // the Directory has just installed the transaction's newer bytes.
+    if (m_dcache->isTagPresent(line))
+        m_dcache->deallocate(line);
+    if (m_icache != m_dcache && m_icache->isTagPresent(line))
+        m_icache->deallocate(line);
+    m_overflow_segment_inflight = false;
+    ++m_overflow_segment_index;
+    if (m_overflow_segment_index < m_overflow_segments.size()) {
+        injectNextOverflowWrite();
+    } else {
+        m_overflow_packet_ready = true;
+        trySendRetries();
+    }
 }
 
 void

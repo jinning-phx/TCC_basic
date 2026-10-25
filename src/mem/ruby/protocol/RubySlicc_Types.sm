@@ -163,6 +163,7 @@ structure (Sequencer, external = "yes") {
   void recordRequestType(SequencerRequestType);
   bool checkResourceAvailable(CacheResourceType, Addr);
   void tccObserveCommitLine(Addr, uint64_t, uint64_t);
+  void tccObserveOverflowWriteAck(Addr, uint64_t);
   void tccObserveCommitDataAck(Addr, uint64_t);
   void tccObserveCommitInstallAck(Addr, uint64_t);
   void tccObserveCommitPublishAck(Addr, uint64_t);

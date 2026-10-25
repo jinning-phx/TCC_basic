@@ -30,6 +30,8 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     R, AccessPermission:Busy, desc="Waiting for a memory read";
     W, AccessPermission:Maybe_Stale,
        desc="Write-through data is buffered while memory catches up";
+    O, AccessPermission:Busy,
+       desc="Serialized overflow write awaits real memory acknowledgement";
     F, AccessPermission:Busy,
        desc="Compatibility write drained; reserve line for blocked commit";
     C, AccessPermission:Busy, desc="Complete TCC line collected privately";
@@ -42,6 +44,7 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     Write,      desc="Write-through compatibility update",
                 in_trans="yes";
     WriteDeferred, desc="Same-line compatibility write waits for commit";
+    OverflowWrite, desc="Serialized transaction write-through";
     CommitData, desc="Collect one complete private TCC line";
     Publish,    desc="Install a collected TCC line";
     Release,    desc="Make an installed TCC line readable";
@@ -178,6 +181,8 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
         TBE tbe := TBEs[in_msg.addr];
         if (in_msg.Type == CoherenceRequestType:TCC_COMMIT_DATA) {
           trigger(Event:CommitData, in_msg.addr, tbe);
+        } else if (in_msg.Type == CoherenceRequestType:TCC_OVERFLOW_WRITE) {
+          trigger(Event:OverflowWrite, in_msg.addr, tbe);
         } else if (in_msg.Type == CoherenceRequestType:TCC_COMMIT) {
           trigger(Event:Publish, in_msg.addr, tbe);
         } else if (in_msg.Type == CoherenceRequestType:TCC_RELEASE) {
@@ -263,6 +268,22 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
       // Ruby uses Len == 0 for a complete cache-line transfer. Keep non-zero
       // lengths exclusively for compatibility partial writes.
       tbe.DataSize := 0;
+      tbe.CommitSource := in_msg.Data;
+      tbe.CommitOrder := in_msg.DataOffset;
+    }
+  }
+
+  action(allocateOverflowTBE, "aow",
+         desc="Buffer a serialized overflow write until memory acknowledges") {
+    peek(commitRequestNetwork_in, RequestMsg) {
+      check_allocate(TBEs);
+      TBEs.allocate(address);
+      set_tbe(TBEs[address]);
+      tbe.PhysicalAddress := address;
+      tbe.PendingRequestor := in_msg.Requestor;
+      tbe.DataBlk := in_msg.DataBlk;
+      tbe.DataOffset := in_msg.WriteOffset;
+      tbe.DataSize := in_msg.DataSize;
       tbe.CommitSource := in_msg.Data;
       tbe.CommitOrder := in_msg.DataOffset;
     }
@@ -436,6 +457,20 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     }
   }
 
+  action(sendOverflowWriteAck, "sowa",
+         desc="Acknowledge only after the overflow memory write completes") {
+    enqueue(commitResponseNetwork_out, ResponseMsg, directory_latency) {
+      out_msg.addr := address;
+      out_msg.Type := CoherenceResponseType:TCC_OVERFLOW_ACK;
+      out_msg.Sender := machineID;
+      out_msg.Destination.add(tbe.PendingRequestor);
+      out_msg.Dirty := false;
+      out_msg.MessageSize := MessageSizeType:Control;
+      out_msg.Data := tbe.CommitSource;
+      out_msg.DataOffset := tbe.CommitOrder;
+    }
+  }
+
   action(sendInstallAck, "sia", desc="Acknowledge published line installation") {
     enqueue(commitResponseNetwork_out, ResponseMsg, directory_latency) {
       out_msg.addr := address;
@@ -532,6 +567,19 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     popRequest;
   }
 
+  transition(I, OverflowWrite, O) {
+    allocateOverflowTBE;
+    queueCommitWrite;
+    popCommitRequest;
+  }
+
+  transition(O, MemoryAck, I) {
+    sendOverflowWriteAck;
+    popMemory;
+    deallocateTBE;
+    wakeAllAddress;
+  }
+
   transition(W, MemoryAck, I) {
     endWriteResidency;
     popMemory;
@@ -605,19 +653,23 @@ machine(MachineType:Directory, "Basic TCC shared-memory endpoint")
     wakeAllAddress;
   }
 
-  transition({R, F, C, P, A}, {Read, Write}) {
+  transition({R, F, C, P, A, O}, {Read, Write}) {
     stallRequest;
   }
 
-  transition({R, C, P, A}, CommitData) {
+  transition({R, C, P, A, O}, CommitData) {
     stallCommitRequest;
   }
 
-  transition({R, W, F, P, A}, Publish) {
+  transition({R, W, F, P, A, O}, Publish) {
     stallCommitRequest;
   }
 
-  transition({R, W, F, C, P}, Release) {
+  transition({R, W, F, C, P, O}, Release) {
+    stallCommitRequest;
+  }
+
+  transition({R, W, F, C, P, A, O}, OverflowWrite) {
     stallCommitRequest;
   }
 }

@@ -17,6 +17,7 @@
 
 struct Shared {
     volatile uint64_t start;
+    volatile uint64_t observer_ready;
     volatile uint64_t writer_done;
     volatile uint64_t observer_done;
     volatile uint64_t observer_count;
@@ -64,6 +65,10 @@ child_main(void)
 {
     while (!shared.start) {
     }
+    // Keep an old clean data-line copy in this core's L1 before overflow.
+    volatile uint8_t old = shared.data[0];
+    (void)old;
+    shared.observer_ready = 1;
     while (!shared.writer_done) {
         const uint64_t until = rpns() + 1000;
         while (rpns() < until) {
@@ -85,6 +90,8 @@ void __attribute__((noreturn))
 parent_main(void)
 {
     shared.start = 1;
+    while (!shared.observer_ready) {
+    }
     m5_tm_begin();
     for (uint64_t i = 0; i < LINES; ++i) {
         for (uint64_t j = 0; j < LINE_BYTES; ++j)
