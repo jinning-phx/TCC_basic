@@ -1608,10 +1608,11 @@ TCCSequencer::tccRetryOverflowRequest()
 void
 TCCSequencer::tccRetryNetworkRequest()
 {
-    if (m_network_waiting) {
-        m_network_waiting = false;
-        trySendRetries();
-    }
+    // A conflict abort may clear the transaction's network-wait marker while
+    // RubyPort still owns a stalled CPU request in its retry list. Releasing
+    // the network hold must wake that port even across the abort boundary.
+    m_network_waiting = false;
+    trySendRetries();
 }
 
 void

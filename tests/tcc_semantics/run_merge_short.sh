@@ -130,6 +130,33 @@ else
     failures=$((failures + 1))
 fi
 
+# Regression for a stalled CPU request that survives a conflict abort. The
+# transaction marker can clear while RubyPort still owns the retry entry.
+make -B -C "$repo/tests/tcc_semantics" \
+    M5_BUILD="$m5_build" EXTRA_CFLAGS='-DTXNS=4' sem_random_txn || exit 2
+name=sem_random_txn_network_hold_retry
+log="$out/$name.log"
+timeout 60s "$gem5" -d "$out/$name" \
+    "$repo/configs/deprecated/example/se.py" \
+    --ruby --cpu-type=TimingSimpleCPU --num-cpus=2 \
+    --tcc-event-driven-commit --tcc-write-buffer-bytes=64 \
+    --cmd="$repo/tests/tcc_semantics/sem_random_txn" >"$log" 2>&1
+status=$?
+stats="$out/$name/stats.txt"
+commits0=$(awk '$1 == "system.ruby.l1_cntrl0.sequencer.m_tm_commits" {print $2}' "$stats" 2>/dev/null)
+commits1=$(awk '$1 == "system.ruby.l1_cntrl1.sequencer.m_tm_commits" {print $2}' "$stats" 2>/dev/null)
+blocks=$(awk '$1 ~ /\.m_tcc_network_blocked_requests$/ {sum += $2} END {print sum+0}' "$stats" 2>/dev/null)
+aborts=$(awk '$1 ~ /\.m_tm_conflict_aborts$/ {sum += $2} END {print sum+0}' "$stats" 2>/dev/null)
+if [[ $status -eq 0 ]] && grep -aq 'PASS:' "$log" &&
+   ! grep -aEq 'FAIL:|fatal:|panic:|Simulated exit code not 0' "$log" &&
+   [[ ${commits0:-0} -eq 4 && ${commits1:-0} -eq 4 &&
+      ${blocks:-0} -ge 1 && ${aborts:-0} -ge 1 ]]; then
+    echo "PASS $name (commits=4,4; network blocks=$blocks; aborts=$aborts)"
+else
+    echo "FAIL $name (exit=$status; commits=${commits0:-?},${commits1:-?}; blocks=${blocks:-?}; aborts=${aborts:-?}; see $log)" >&2
+    failures=$((failures + 1))
+fi
+
 abort_count() {
     awk -v core="$2" \
         '$1 == "system.ruby.l1_cntrl" core ".sequencer.m_tm_conflict_aborts" \
