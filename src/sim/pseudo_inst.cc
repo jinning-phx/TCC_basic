@@ -294,31 +294,35 @@ class TmRestartEvent : public Event
     ThreadContext *tc;
     TmRegisterCheckpoint *checkpoint;
     bool contextSuspended;
+    bool abortAfterSuspend;
 
   public:
     TmRestartEvent(ruby::TCCSequencer *seq, ThreadContext *context,
-                   TmRegisterCheckpoint *saved, bool suspended)
+                   TmRegisterCheckpoint *saved, bool suspended,
+                   bool deferred_abort = false)
         : Event(CPU_Tick_Pri - 1, AutoDelete), sequencer(seq), tc(context),
-          checkpoint(saved), contextSuspended(suspended)
+          checkpoint(saved), contextSuspended(suspended),
+          abortAfterSuspend(deferred_abort)
     {}
 
     ~TmRestartEvent() override { delete checkpoint; }
 
     void
-    retryNextCycle()
+    retryNextCycle(Cycles delay = Cycles(1))
     {
         auto *saved = checkpoint;
         checkpoint = nullptr;
         tc->getCpuPtr()->schedule(
             new TmRestartEvent(
-                sequencer, tc, saved, contextSuspended),
-            tc->getCpuPtr()->clockEdge(Cycles(1)));
+                sequencer, tc, saved, contextSuspended, abortAfterSuspend),
+            tc->getCpuPtr()->clockEdge(delay));
     }
 
     void
     process() override
     {
-        sequencer->tccRecordRestartEventAttempt();
+        if (!abortAfterSuspend)
+            sequencer->tccRecordRestartEventAttempt();
         if (!contextSuspended) {
             if (tc->status() != ThreadContext::Suspended) {
                 unsigned wait_class = static_cast<unsigned>(
@@ -328,11 +332,27 @@ class TmRestartEvent : public Event
                     wait_class = static_cast<unsigned>(
                         timing_cpu->tccSuspendWaitClass());
                 }
-                sequencer->tccRecordRestartSuspendBlocked(wait_class);
+                if (!abortAfterSuspend)
+                    sequencer->tccRecordRestartSuspendBlocked(wait_class);
                 retryNextCycle();
                 return;
             }
             contextSuspended = true;
+        }
+
+        // Drain any in-flight CPU request while writes remain private. A
+        // conflict in DcacheRetry must not turn the old store into a
+        // nontransactional write before the CPU reaches a safe point.
+        if (abortAfterSuspend) {
+            fatal_if(!sequencer->tmActive() || !sequencer->tmDoomed(),
+                     "Deferred TCC abort lost its active doomed transaction");
+            sequencer->tmAbort(true);
+            fatal_if(!sequencer->tmConsumeRestartPending(),
+                     "Deferred TCC abort did not request a restart");
+            sequencer->tccRecordRestartScheduled();
+            abortAfterSuspend = false;
+            retryNextCycle(sequencer->tmRestartBackoffCycles());
+            return;
         }
 
         sequencer->tccRecordRestartReady();
@@ -367,9 +387,13 @@ void
 scheduleTmConflictRestart(ContextID id, bool suspend_now)
 {
     auto *sequencer = ruby::TCCSequencer::forContext(id);
-    if (!sequencer || !sequencer->tmConsumeRestartPending())
+    if (!sequencer)
         return;
-    sequencer->tccRecordRestartScheduled();
+    const bool defer_abort = sequencer->tmActive() && sequencer->tmDoomed();
+    if (!defer_abort && !sequencer->tmConsumeRestartPending())
+        return;
+    if (!defer_abort)
+        sequencer->tccRecordRestartScheduled();
 
     cancelTmCommitWait(id);
 
@@ -397,8 +421,10 @@ scheduleTmConflictRestart(ContextID id, bool suspend_now)
         suspend_now = true;
     }
     tc->getCpuPtr()->schedule(
-        new TmRestartEvent(sequencer, tc, checkpoint, suspend_now),
-        tc->getCpuPtr()->clockEdge(sequencer->tmRestartBackoffCycles()));
+        new TmRestartEvent(sequencer, tc, checkpoint, suspend_now,
+                           defer_abort),
+        tc->getCpuPtr()->clockEdge(
+            defer_abort ? Cycles(1) : sequencer->tmRestartBackoffCycles()));
 }
 
 bool

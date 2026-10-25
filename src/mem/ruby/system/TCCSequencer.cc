@@ -6726,7 +6726,6 @@ TCCSequencer::tccObserveCommitLine(
         ++m_tm_remote_conflicts;
         if (m_eager_conflict_abort) {
             ++m_tcc_eager_conflict_aborts;
-            tmAbort(true);
             pseudo_inst::scheduleTmConflictRestart(m_version, false);
         }
     }
@@ -6752,7 +6751,6 @@ TCCSequencer::tccObserveForeignWrite(Addr line)
     ++m_tcc_foreign_write_dooms;
     if (m_eager_conflict_abort) {
         ++m_tcc_eager_conflict_aborts;
-        tmAbort(true);
         pseudo_inst::scheduleTmConflictRestart(m_version, false);
     }
 }
