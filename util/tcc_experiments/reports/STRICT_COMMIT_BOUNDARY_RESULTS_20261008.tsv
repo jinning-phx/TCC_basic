@@ -1,7 +1,0 @@
-mode	seed	exit	program_pass	projection_pass	trace_pass	boundary_pass	profile_configured	events	commits	aborts	abort_rate_pct	commit_retries	commit_wait_cycles	max_commit_wait_cycles	suspends	wakeups	event_commits	simInsts	simTicks
-polling	1	0	1	1	1	1	1	3674	128	30	18.987342	79	23792	352	0	0	0	52698	53058000
-strict	1	0	1	1	1	1	1	3695	128	37	22.424242	13	17057	236	132	525	128	46647	52236000
-polling	19	0	1	1	1	1	1	3710	128	42	24.705882	51	23344	336	0	0	0	59286	59027000
-strict	19	0	1	1	1	1	1	3695	128	37	22.424242	13	17341	242	135	525	128	51595	57087500
-polling	73	0	1	1	1	1	1	3722	128	46	26.436782	51	23376	352	0	0	0	59854	58768500
-strict	73	0	1	1	1	1	1	3692	128	36	21.951220	10	16744	242	130	522	128	48328	53577000
