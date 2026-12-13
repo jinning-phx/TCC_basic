@@ -46,6 +46,7 @@ The suite checks:
 9. two-core concurrent AMO serialization
 10. transactional AMO old-value, private overlay, rollback, and representative RV64A operations
 11. transactional LR/SC success, failure, abort, and two-core conflict serialization
+12. STAMP Kmeans application output under `TCC`, `TCC_OPT`, and `TCC_ADAPT`
 
 The runner executes one simulator at a time at low CPU and I/O priority.
 
@@ -60,3 +61,10 @@ The rebuilt x86 target passed:
 
 The regression results are in
 `results/x86_targeted_atomics_regression_20261213/`.
+
+## RISC-V application regression
+
+STAMP Kmeans (`color100`) was cross-compiled for RV64 and passed on all three
+two-core RISC-V protocols. Cluster-center output matched the one-core
+RISC-V reference exactly. See
+[`RISCV_STAMP_KMEANS_20261213.md`](RISCV_STAMP_KMEANS_20261213.md).

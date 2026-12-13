@@ -52,6 +52,9 @@ adaptation is described in
 suite for the `RISCV_TCC`, `RISCV_TCC_OPT`, and `RISCV_TCC_ADAPT` variants is
 in `tests/tcc_semantics/riscv`.
 
+The first STAMP application validation for RISC-V is the Kmeans runner in
+`tests/tcc_stamp/riscv`.
+
 ## Relationship to the graduation project
 
 The graduation-project version is maintained separately at:
