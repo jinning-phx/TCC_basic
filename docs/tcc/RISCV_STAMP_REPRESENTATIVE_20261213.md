@@ -66,7 +66,7 @@ application oracle.
 ## Evidence
 
 ```text
-results/riscv_stamp_representative_20261213/
+results/riscv_stamp_representative_20261213_final/
 ```
 
 The directory contains raw consoles, `stats.txt`, configuration files, build

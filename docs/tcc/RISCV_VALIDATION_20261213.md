@@ -73,7 +73,7 @@ binaries and passed on all three two-core protocol variants:
 - Intruder: five generated attacks and five detected attacks;
 - Yada: final mesh valid with 40 elements and zero bad triangles.
 
-Detailed evidence is in `results/riscv_stamp_representative_20261213/`; method
+Detailed evidence is in `results/riscv_stamp_representative_20261213_final/`; method
 and per-protocol counts are in
 [RISCV_STAMP_REPRESENTATIVE_20261213.md](RISCV_STAMP_REPRESENTATIVE_20261213.md).
 The focused Kmeans record is in
