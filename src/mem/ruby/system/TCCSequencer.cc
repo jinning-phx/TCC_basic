@@ -24,7 +24,7 @@ namespace ruby
 {
 
 std::map<ContextID, TCCSequencer *> TCCSequencer::s_by_context;
-std::map<Addr, TCCSequencer *> TCCSequencer::s_compat_locked_rmw;
+std::map<Addr, TCCSequencer *> TCCSequencer::s_compat_rmw_owners;
 namespace
 {
 std::set<Addr> protocolAuthoritativeLines;
@@ -1311,10 +1311,10 @@ TCCSequencer::TCCSequencer(const Params &p)
 
 TCCSequencer::~TCCSequencer()
 {
-    for (auto it = s_compat_locked_rmw.begin();
-         it != s_compat_locked_rmw.end();) {
+    for (auto it = s_compat_rmw_owners.begin();
+         it != s_compat_rmw_owners.end();) {
         if (it->second == this)
-            it = s_compat_locked_rmw.erase(it);
+            it = s_compat_rmw_owners.erase(it);
         else
             ++it;
     }
@@ -1819,11 +1819,13 @@ TCCSequencer::tracePacketBytes(const char *event, PacketPtr pkt) const
 }
 
 void
-TCCSequencer::traceNonTransactionalStore(PacketPtr pkt) const
+TCCSequencer::traceNonTransactionalStore(
+    PacketPtr pkt, const DataBlock &data) const
 {
     if (!debug::RubySequencer)
         return;
-    const auto *data = pkt->getConstPtr<uint8_t>();
+    const Addr line = lineAddress(pkt->getAddr());
+    const unsigned offset = pkt->getAddr() - line;
     const Addr virtual_address = pkt->req->hasVaddr()
         ? pkt->req->getVaddr() : pkt->getAddr();
     for (unsigned i = 0; i < pkt->getSize(); ++i) {
@@ -1833,7 +1835,7 @@ TCCSequencer::traceNonTransactionalStore(PacketPtr pkt) const
                 m_version,
                 static_cast<unsigned long long>(virtual_address + i),
                 static_cast<unsigned long long>(pkt->getAddr() + i),
-                static_cast<unsigned>(data[i]));
+                static_cast<unsigned>(data.getData(offset + i, 1)[0]));
     }
 }
 
@@ -1894,18 +1896,47 @@ TCCSequencer::makeRequest(PacketPtr pkt)
         m_ruby_system->tccRegisterSharer(
             lineAddress(pkt->getAddr()), m_version);
 
-    if (!m_tm_active && pkt->req->isLockedRMW()) {
+    if (!m_tm_active &&
+        (pkt->req->isLockedRMW() || pkt->isAtomicOp() ||
+         pkt->req->isSwap())) {
         const Addr line = lineAddress(pkt->getAddr());
-        auto owner = s_compat_locked_rmw.find(line);
+        auto owner = s_compat_rmw_owners.find(line);
+
+        // RISC-V AMOs and swaps arrive as one read-modify-write packet.  TCC
+        // cache lines are clean, so serialize the operation at the sequencer
+        // and discard any local copy before issuing it.  The following RMW
+        // then either reads the Directory's buffered latest value or waits for
+        // the preceding write to drain, preserving atomicity and freshness.
+        if (pkt->isAtomicOp() || pkt->req->isSwap()) {
+            if (owner != s_compat_rmw_owners.end() && owner->second != this)
+                return RequestStatus_BufferFull;
+
+            const bool acquired = owner == s_compat_rmw_owners.end();
+            if (acquired) {
+                s_compat_rmw_owners[line] = this;
+                if (m_dcache->isTagPresent(line))
+                    m_dcache->deallocate(line);
+                if (m_icache != m_dcache && m_icache->isTagPresent(line))
+                    m_icache->deallocate(line);
+            }
+
+            const RequestStatus status = Sequencer::makeRequest(pkt);
+            if (acquired && status != RequestStatus_Issued) {
+                s_compat_rmw_owners.erase(line);
+                for (const auto &entry : s_by_context)
+                    entry.second->trySendRetries();
+            }
+            return status;
+        }
 
         if (!pkt->isWrite()) {
             assert(pkt->isRead());
-            if (owner != s_compat_locked_rmw.end() && owner->second != this)
+            if (owner != s_compat_rmw_owners.end() && owner->second != this)
                 return RequestStatus_BufferFull;
 
-            const bool acquired = owner == s_compat_locked_rmw.end();
+            const bool acquired = owner == s_compat_rmw_owners.end();
             if (acquired) {
-                s_compat_locked_rmw[line] = this;
+                s_compat_rmw_owners[line] = this;
 
                 // TCC cache lines are clean/shared.  Discard a potentially
                 // stale local copy so the locked read obtains the current
@@ -1918,7 +1949,7 @@ TCCSequencer::makeRequest(PacketPtr pkt)
 
             const RequestStatus status = Sequencer::makeRequest(pkt);
             if (acquired && status != RequestStatus_Issued) {
-                s_compat_locked_rmw.erase(line);
+                s_compat_rmw_owners.erase(line);
                 for (const auto &entry : s_by_context)
                     entry.second->trySendRetries();
             }
@@ -1926,7 +1957,7 @@ TCCSequencer::makeRequest(PacketPtr pkt)
         }
 
         // The write half must retain ownership acquired by the read half.
-        if (owner == s_compat_locked_rmw.end() || owner->second != this)
+        if (owner == s_compat_rmw_owners.end() || owner->second != this)
             return RequestStatus_BufferFull;
         return Sequencer::makeRequest(pkt);
     }
@@ -2118,15 +2149,16 @@ TCCSequencer::tccPostDataAccess(
         // the DataBlock.  It is therefore the nontransactional store's trace
         // linearization point; tracing in makeRequest() would record writes
         // that could still stall or fail.
-        traceNonTransactionalStore(pkt);
+        traceNonTransactionalStore(pkt, data);
 
-        if (pkt->req->isLockedRMW()) {
+        if (pkt->req->isLockedRMW() || pkt->isAtomicOp() ||
+            pkt->req->isSwap()) {
             const Addr line = lineAddress(pkt->getAddr());
-            auto owner = s_compat_locked_rmw.find(line);
-            fatal_if(owner == s_compat_locked_rmw.end() ||
+            auto owner = s_compat_rmw_owners.find(line);
+            fatal_if(owner == s_compat_rmw_owners.end() ||
                      owner->second != this,
-                     "Locked RMW write completed without global ownership");
-            s_compat_locked_rmw.erase(owner);
+                     "Compatibility RMW completed without global ownership");
+            s_compat_rmw_owners.erase(owner);
             for (const auto &entry : s_by_context)
                 entry.second->trySendRetries();
         }

@@ -55,10 +55,7 @@
 #include <vector>
 
 #include "arch/generic/decoder.hh"
-#include "arch/generic/pcstate.hh"
-#include "arch/x86/regs/int.hh"
-#include "arch/x86/regs/misc.hh"
-#include "arch/x86/utility.hh"
+#include "arch/generic/tcc.hh"
 #include "base/debug.hh"
 #include "base/output.hh"
 #include "cpu/base.hh"
@@ -111,89 +108,7 @@ const std::string DIST_RANK = "dist-rank";
  */
 const std::string DIST_SIZE = "dist-size";
 
-struct TmRegisterValue
-{
-    RegId id;
-    std::vector<uint8_t> bytes;
-
-    TmRegisterValue(const RegId &reg_id, size_t size)
-        : id(reg_id), bytes(size)
-    {}
-};
-
-/*
- * Transaction-visible x86 miscellaneous state.  Saving MiscRegClass as a
- * whole would also capture privileged/system registers whose restore may have
- * architectural side effects.  Keep an explicit user-state whitelist instead.
- * RFLAGS is handled separately because gem5 splits it across misc and CC regs.
- */
-constexpr std::array<RegIndex, 12> TmX86MiscCheckpointRegs = {
-    X86ISA::misc_reg::X87Top,
-    X86ISA::misc_reg::Fcw,
-    X86ISA::misc_reg::Fsw,
-    X86ISA::misc_reg::Ftw,
-    X86ISA::misc_reg::Mxcsr,
-    X86ISA::misc_reg::Fiseg,
-    X86ISA::misc_reg::Fioff,
-    X86ISA::misc_reg::Foseg,
-    X86ISA::misc_reg::Fooff,
-    X86ISA::misc_reg::Fop,
-    X86ISA::misc_reg::FsBase,
-    X86ISA::misc_reg::GsBase,
-};
-
-struct TmRegisterCheckpoint
-{
-    std::vector<TmRegisterValue> registers;
-    std::array<RegVal, TmX86MiscCheckpointRegs.size()> miscRegisters;
-    RegVal rflags;
-    std::unique_ptr<PCStateBase> pc;
-
-    explicit TmRegisterCheckpoint(ThreadContext *tc)
-        : rflags(X86ISA::getRFlags(tc)), pc(tc->pcState().clone())
-    {
-        for (const auto *reg_class : tc->getIsaPtr()->regClasses()) {
-            // System/IO side effects and miscellaneous control registers are
-            // outside the supported transaction model.  Save every ordinary
-            // architectural register class, including vector and CC state.
-            if (reg_class->type() == MiscRegClass)
-                continue;
-            for (const auto &id : *reg_class) {
-                registers.emplace_back(id, reg_class->regBytes());
-                tc->getReg(id, registers.back().bytes.data());
-            }
-        }
-        for (size_t i = 0; i < TmX86MiscCheckpointRegs.size(); ++i) {
-            miscRegisters[i] =
-                tc->readMiscRegNoEffect(TmX86MiscCheckpointRegs[i]);
-        }
-        // The pseudo instruction itself has not retired yet.  A retry starts
-        // at the first instruction in the transaction, not at m5_tm_begin.
-        pc->advance();
-    }
-
-    void
-    restore(ThreadContext *tc) const
-    {
-        for (const auto &reg : registers)
-            tc->setReg(reg.id, reg.bytes.data());
-        for (size_t i = 0; i < TmX86MiscCheckpointRegs.size(); ++i) {
-            const RegIndex index = TmX86MiscCheckpointRegs[i];
-            if (index == X86ISA::misc_reg::FsBase ||
-                index == X86ISA::misc_reg::GsBase) {
-                // The effectful setter also rebuilds the matching effective
-                // segment base used by memory references.
-                tc->setMiscReg(index, miscRegisters[i]);
-            } else {
-                tc->setMiscRegNoEffect(index, miscRegisters[i]);
-            }
-        }
-        X86ISA::setRFlags(tc, rflags);
-        tc->pcState(*pc);
-    }
-};
-
-std::map<ContextID, std::unique_ptr<TmRegisterCheckpoint>>
+std::map<ContextID, tcc::CheckpointPtr>
     tmRegisterCheckpoints;
 std::map<ContextID, ThreadContext *> tmTransactionContexts;
 std::map<ContextID, ThreadContext *> tmCommitWaitContexts;
@@ -210,7 +125,7 @@ void
 saveTmRegisterCheckpoint(ThreadContext *tc)
 {
     tmRegisterCheckpoints[tc->contextId()] =
-        std::make_unique<TmRegisterCheckpoint>(tc);
+        tcc::createCheckpoint(tc);
     tmTransactionContexts[tc->contextId()] = tc;
 }
 
@@ -265,7 +180,7 @@ class TmCommitWakeEvent : public Event
             tmCommitWaitGenerations.erase(generation_it);
             discardTmRegisterCheckpoint(id);
             sequencer->tccRecordEventCommitCompletion();
-            tc->setReg(X86ISA::int_reg::Rax, 1);
+            tcc::setPseudoReturnValue(tc, 1);
             tc->activate();
             return;
         }
@@ -297,13 +212,13 @@ class TmRestartEvent : public Event
   private:
     ruby::TCCSequencer *sequencer;
     ThreadContext *tc;
-    TmRegisterCheckpoint *checkpoint;
+    tcc::Checkpoint *checkpoint;
     bool contextSuspended;
     bool abortAfterSuspend;
 
   public:
     TmRestartEvent(ruby::TCCSequencer *seq, ThreadContext *context,
-                   TmRegisterCheckpoint *saved, bool suspended,
+                   tcc::Checkpoint *saved, bool suspended,
                    bool deferred_abort = false)
         : Event(CPU_Tick_Pri - 1, AutoDelete), sequencer(seq), tc(context),
           checkpoint(saved), contextSuspended(suspended),

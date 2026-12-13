@@ -64,6 +64,7 @@ Source('reg_abi.cc', tags=['riscv isa'])
 Source('remote_gdb.cc', tags=['riscv isa'])
 Source('semihosting.cc', tags=['riscv isa'])
 Source('system.cc', tags=['riscv isa'])
+Source('tcc.cc', tags=['riscv isa'])
 Source('tlb.cc', tags=['riscv isa'])
 
 Source('linux/se_workload.cc', tags=['riscv isa'])

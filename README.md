@@ -9,11 +9,12 @@ starting point for subsequent TCC-related research.
 ```text
 baseline source commit: 76ef0e90e4d7e9cd926553c75ca811ae5a1264ff
 release tag: tcc-basic-v1.0.0
-ISA: x86-64
+ISA: x86-64 and RV64
 mode: gem5 SE
 memory system: Ruby
 CPU used by the verified STAMP profile: TimingSimpleCPU
-build variants: X86_TCC, X86_TCC_OPT
+build variants: X86_TCC, X86_TCC_OPT, RISCV_TCC, RISCV_TCC_OPT,
+                RISCV_TCC_ADAPT
 ```
 
 The release tree contains the TCC protocol, sequencer, configuration,
@@ -37,6 +38,18 @@ For the base TCC configuration:
 ```bash
 scons build/X86_TCC/gem5.opt -j"$(nproc)"
 ```
+
+For the RISC-V optimized configuration:
+
+```bash
+PYTHON_CONFIG=/usr/bin/python3-config \
+    scons build/RISCV_TCC_OPT/gem5.opt -j2
+```
+
+The shared TCC core is ISA independent. ISA-specific checkpoint and pseudo-op
+adaptation is described in
+[`docs/tcc/ISA_CONTRACT.md`](docs/tcc/ISA_CONTRACT.md), and the RV64 smoke test
+is in `tests/tcc_semantics/riscv`.
 
 ## Relationship to the graduation project
 

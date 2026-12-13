@@ -139,7 +139,9 @@ class TCCSequencer : public Sequencer
 
   private:
     static std::map<ContextID, TCCSequencer *> s_by_context;
-    static std::map<Addr, TCCSequencer *> s_compat_locked_rmw;
+    // Serializes compatibility RMWs that gem5 exposes as one packet (RISC-V
+    // AMO/swap) as well as the paired read/write halves of x86 locked RMWs.
+    static std::map<Addr, TCCSequencer *> s_compat_rmw_owners;
 
     Addr lineAddress(Addr address) const;
     bool readSetContains(Addr line) const;
@@ -164,7 +166,8 @@ class TCCSequencer : public Sequencer
     void injectNextOverflowWrite();
     void scheduleOverflowQuiescenceRetry();
     void tracePacketBytes(const char *event, PacketPtr pkt) const;
-    void traceNonTransactionalStore(PacketPtr pkt) const;
+    void traceNonTransactionalStore(PacketPtr pkt,
+                                    const DataBlock &data) const;
     void markImmediate(PacketPtr pkt);
     struct TokenHoldBudget
     {
