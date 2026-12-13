@@ -1,14 +1,21 @@
-# RISC-V TCC smoke tests
+# RISC-V TCC semantic tests
 
 These tests exercise the RV64 ISA adaptation separately from the x86 semantic
 suite.
 
-`riscv_tm_smoke` checks inline TM pseudo operations, checkpoint/rollback,
-read-your-writes, and private-store commit. `riscv_atomic` checks the
-compatibility path for LR/SC and AMO outside a transaction.
-`riscv_atomic_mp` stresses concurrent AMOs on one cache line across two cores.
-`riscv_conflict` runs two cloned RV64 threads through competing transactions
-and verifies checkpoint restoration and commit serialization.
+The suite covers:
+
+- inline TM pseudo operations, commit, abort, rollback and read-your-writes
+- FP and RVV checkpoint restoration under repeated conflicts
+- read-set and write-buffer overflow
+- partial-line, unaligned and false-sharing stores
+- foreign-write conflict detection
+- `m5_tm_io_begin`, syscall-style permission, and no-rollback behavior
+- ordered transactions and the public phase barrier API
+- WAR/WAW conflicts and deterministic two-thread random transactions
+- LR/SC and AMO compatibility operations outside transactions
+- concurrent AMOs on one shared line
+- explicit rejection of AMOs inside an active transaction
 
 Use `riscv64-linux-gnu-gcc` in `PATH`, or set `RISCV_CROSS_COMPILE`. Then run:
 
@@ -16,7 +23,21 @@ Use `riscv64-linux-gnu-gcc` in `PATH`, or set `RISCV_CROSS_COMPILE`. Then run:
 tests/tcc_semantics/riscv/run_riscv_smoke.sh
 ```
 
-The script runs one simulator at a time at low priority. RISC-V LR/SC and AMO
-inside an active TCC transaction remain an explicit unsupported boundary; the
-current TCC write buffer has no rollback mechanism for an AMO already applied
-by the base sequencer.
+Select another protocol build with:
+
+```sh
+GEM5_BIN=build/RISCV_TCC/gem5.opt \
+    tests/tcc_semantics/riscv/run_riscv_smoke.sh
+```
+
+Compare all built RISC-V protocol variants with:
+
+```sh
+tests/tcc_semantics/riscv/run_riscv_matrix.sh
+```
+
+The script compiles with RV64GCV, disables compiler autovectorization, and runs
+one simulator at a time at low priority. It checks statistics for overflow,
+foreign-write doom, and conflict-abort paths in addition to guest PASS text.
+RISC-V LR/SC and AMO inside an active TCC transaction remain an explicit
+unsupported boundary; the negative test verifies that this access is rejected.

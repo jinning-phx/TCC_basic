@@ -48,8 +48,9 @@ PYTHON_CONFIG=/usr/bin/python3-config \
 
 The shared TCC core is ISA independent. ISA-specific checkpoint and pseudo-op
 adaptation is described in
-[`docs/tcc/ISA_CONTRACT.md`](docs/tcc/ISA_CONTRACT.md), and the RV64 smoke test
-is in `tests/tcc_semantics/riscv`.
+[`docs/tcc/ISA_CONTRACT.md`](docs/tcc/ISA_CONTRACT.md), and the RV64 semantic
+suite for the `RISCV_TCC`, `RISCV_TCC_OPT`, and `RISCV_TCC_ADAPT` variants is
+in `tests/tcc_semantics/riscv`.
 
 ## Relationship to the graduation project
 
