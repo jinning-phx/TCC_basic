@@ -65,22 +65,31 @@ The two-core tests cover conflicting AMO and LR/SC commits.
 
 ## Application-level validation
 
-Four representative STAMP applications were cross-compiled as static RV64 TCC
-binaries and passed on all three two-core protocol variants:
+Seven STAMP applications were cross-compiled as static RV64 TCC binaries and
+passed their application oracles on all three protocol variants at 2, 4, and 8
+cores:
 
-- Kmeans: exact cluster-center match against the one-core reference;
-- Labyrinth: four paths routed and application verification passed;
-- Intruder: five generated attacks and five detected attacks;
-- Yada: final mesh valid with 40 elements and zero bad triangles.
+- Bayes: exact score match against the one-core reference;
+- Genome: exact gene reconstruction;
+- Intruder: detected attacks equal generated attacks;
+- Kmeans: cluster centers match within floating-point tolerance;
+- Labyrinth: application path verification passed;
+- Vacation: table invariants passed;
+- Yada: final mesh valid with zero bad triangles.
 
-Detailed evidence is in `results/riscv_stamp_representative_20261213_final/`; method
-and per-protocol counts are in
+Bayes, Genome, Intruder, Labyrinth, Vacation, and Yada were also checked at
+eight cores. Kmeans passed all three protocols at 16 cores.
+
+Detailed evidence and counts are in
+[RISCV_STAMP_SCALEOUT_20261213.md](RISCV_STAMP_SCALEOUT_20261213.md).
+The representative four-application record is in
 [RISCV_STAMP_REPRESENTATIVE_20261213.md](RISCV_STAMP_REPRESENTATIVE_20261213.md).
 The focused Kmeans record is in
 [RISCV_STAMP_KMEANS_20261213.md](RISCV_STAMP_KMEANS_20261213.md).
 
-This is a representative four-application matrix, not yet a full
-eight-application RISC-V STAMP run.
+SSCA2 remains a known RISC-V application/toolchain gap: both the TCC binary and
+a non-TCC sequential RISC-V build hit the same glibc `sysmalloc` assertion, so
+it is not counted as a TCC semantic failure or passing evidence.
 
 ## Reproduction
 
@@ -94,4 +103,5 @@ nice -n 19 tests/tcc_semantics/riscv/run_riscv_matrix.sh \
 
 tests/tcc_stamp/riscv/run_kmeans.sh
 tests/tcc_stamp/riscv/run_representative.sh
+tests/tcc_stamp/riscv/run_scaleout.sh
 ```

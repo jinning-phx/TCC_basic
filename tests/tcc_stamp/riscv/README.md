@@ -7,8 +7,8 @@ The workload is the official `color100` input with four clusters. The script
 runs:
 
 - one `TCC_OPT` core as the RISC-V output reference;
-- two cores on `TCC`, `TCC_OPT`, and `TCC_ADAPT`;
-- exact comparison of all four cluster-center lines;
+- 2, 4, 8, and 16 cores on `TCC`, `TCC_OPT`, and `TCC_ADAPT`;
+- comparison of all four cluster-center lines within `1e-5`;
 - transaction, rollback, conflict, and `simTicks` accounting.
 
 Run:
@@ -24,8 +24,18 @@ tests/tcc_stamp/riscv/run_representative.sh
 ```
 
 The combined runner covers Kmeans, Labyrinth, Intruder, and Yada on one core
-and on all three two-core protocol variants. Each application uses its own
-output or completion oracle.
+and on all three protocol variants at 2, 4, and 8 cores. Each application uses
+its own output or completion oracle.
+
+Run the Bayes/Genome/Vacation scale-out matrix:
+
+```sh
+tests/tcc_stamp/riscv/run_scaleout.sh
+```
+
+Those applications pass at 2, 4, and 8 cores on all three protocols. SSCA2 is
+not included because its non-TCC sequential RISC-V build also fails with the
+same glibc heap assertion.
 
 The RISC-V STAMP build does not require `libm5.a`: all TM operations used by
 the TCC backend are inline m5ops.

@@ -46,7 +46,7 @@ The suite checks:
 9. two-core concurrent AMO serialization
 10. transactional AMO old-value, private overlay, rollback, and representative RV64A operations
 11. transactional LR/SC success, failure, abort, and two-core conflict serialization
-12. representative STAMP applications under `TCC`, `TCC_OPT`, and `TCC_ADAPT`
+12. STAMP applications through 8 cores, plus Kmeans through 16 cores, under all three protocols
 
 The runner executes one simulator at a time at low CPU and I/O priority.
 
@@ -64,6 +64,7 @@ The regression results are in
 
 ## RISC-V application regression
 
-STAMP Kmeans, Labyrinth, Intruder, and Yada were cross-compiled for RV64 and
-passed their application oracles on all three two-core RISC-V protocols. See
-[`RISCV_STAMP_REPRESENTATIVE_20261213.md`](RISCV_STAMP_REPRESENTATIVE_20261213.md).
+Seven of eight STAMP applications passed at 2, 4, and 8 cores on all three
+RISC-V protocols. Kmeans also passed at 16 cores. SSCA2 has a separate
+non-TCC RISC-V glibc failure and is recorded as a port gap. See
+[`RISCV_STAMP_SCALEOUT_20261213.md`](RISCV_STAMP_SCALEOUT_20261213.md).

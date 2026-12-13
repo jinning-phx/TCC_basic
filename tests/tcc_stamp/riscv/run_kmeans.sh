@@ -84,6 +84,34 @@ extract_result()
     sed -n '/^0 /,/^3 /p' "$1"
 }
 
+compare_results()
+{
+    local reference=$1
+    local candidate=$2
+    awk '
+        NR == FNR {
+            rows = FNR
+            for (i = 1; i <= NF; i++)
+                expected[FNR, i] = $i
+            next
+        }
+        {
+            if (NF != 10)
+                exit 1
+            for (i = 1; i <= NF; i++) {
+                delta = $i - expected[FNR, i]
+                if (delta < 0)
+                    delta = -delta
+                if (delta > 0.00001)
+                    exit 1
+            }
+        }
+        END {
+            if (FNR != rows)
+                exit 1
+        }' "$reference" "$candidate"
+}
+
 stat_value()
 {
     local file=$1
@@ -114,32 +142,36 @@ else
     failures=$((failures + 1))
 fi
 
-for target in RISCV_TCC RISCV_TCC_OPT RISCV_TCC_ADAPT; do
-    dir="$out/$target-p2"
-    if ! run_app "$target" 2 "$dir"; then
-        failures=$((failures + 1))
-        continue
-    fi
+for cpus in 2 4 8 16; do
+    for target in RISCV_TCC RISCV_TCC_OPT RISCV_TCC_ADAPT; do
+        dir="$out/$target-p$cpus"
+        if ! run_app "$target" "$cpus" "$dir"; then
+            failures=$((failures + 1))
+            continue
+        fi
 
-    extract_result "$dir/console.log" >"$dir/result.out"
-    if [[ -f "$out/reference.out" ]] &&
-       diff -u "$out/reference.out" "$dir/result.out" \
-           >"$dir/output.diff"; then
-        match=PASS
-        echo "PASS $target 2c output matches the 1-core reference"
-    else
-        match=FAIL
-        echo "FAIL $target 2c output differs from the 1-core reference" >&2
-        failures=$((failures + 1))
-    fi
+        extract_result "$dir/console.log" >"$dir/result.out"
+        if [[ -f "$out/reference.out" ]] &&
+           compare_results "$out/reference.out" "$dir/result.out"; then
+            match=PASS
+            printf 'absolute tolerance 1e-5: PASS\n' >"$dir/output.diff"
+            echo "PASS $target ${cpus}c output matches within 1e-5"
+        else
+            match=FAIL
+            diff -u "$out/reference.out" "$dir/result.out" \
+                >"$dir/output.diff" || true
+            echo "FAIL $target ${cpus}c output differs from the 1-core reference" >&2
+            failures=$((failures + 1))
+        fi
 
-    printf '%s\t2\t%s\t%s\t%s\t%s\t%s\n' \
-        "$target" \
-        "$(stat_value "$dir/stats.txt" simTicks)" \
-        "$(stat_value "$dir/stats.txt" .m_tm_commits)" \
-        "$(stat_value "$dir/stats.txt" .m_tm_aborts)" \
-        "$(stat_value "$dir/stats.txt" .m_tm_conflict_aborts)" \
-        "$match" >>"$summary"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+            "$target" "$cpus" \
+            "$(stat_value "$dir/stats.txt" simTicks)" \
+            "$(stat_value "$dir/stats.txt" .m_tm_commits)" \
+            "$(stat_value "$dir/stats.txt" .m_tm_aborts)" \
+            "$(stat_value "$dir/stats.txt" .m_tm_conflict_aborts)" \
+            "$match" >>"$summary"
+    done
 done
 
 echo "Output: $out"

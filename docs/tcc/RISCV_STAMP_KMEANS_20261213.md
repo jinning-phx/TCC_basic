@@ -31,34 +31,33 @@ library dependency can be omitted cleanly for this configuration.
 
 ## Method
 
-The same binary and input were run with:
+The same binary and input were run with `RISCV_TCC`, `RISCV_TCC_OPT`, and
+`RISCV_TCC_ADAPT` at 2, 4, 8, and 16 cores. `RISCV_TCC_OPT` on one core
+provided the deterministic reference.
 
-1. `RISCV_TCC_OPT`, one core, as the deterministic RISC-V reference;
-2. `RISCV_TCC`, two cores;
-3. `RISCV_TCC_OPT`, two cores;
-4. `RISCV_TCC_ADAPT`, two cores.
-
-All four emitted cluster-center lines were compared byte-for-byte. The
-one-core run still executes the same TCC backend and transaction boundaries,
-but has no cross-core conflicts.
+All four emitted cluster-center lines were compared with an absolute tolerance
+of `1e-5`; parallel floating-point reduction can change the final printed
+digit. The one-core run still executes the same TCC backend and transaction
+boundaries, but has no cross-core conflicts.
 
 ## Results
 
-| Target | Cores | `simTicks` | Commits | Aborts | Conflict aborts | Output |
-|---|---:|---:|---:|---:|---:|---|
-| `RISCV_TCC_OPT` | 1 | 4,058,489,500 | 402 | 0 | 0 | Reference |
-| `RISCV_TCC` | 2 | 3,578,859,000 | 405 | 22 | 22 | Exact match |
-| `RISCV_TCC_OPT` | 2 | 3,578,859,000 | 405 | 20 | 20 | Exact match |
-| `RISCV_TCC_ADAPT` | 2 | 3,578,859,000 | 405 | 22 | 22 | Exact match |
+| Cores | `RISCV_TCC` | `RISCV_TCC_OPT` | `RISCV_TCC_ADAPT` |
+|---:|---|---|---|
+| 2 | PASS | PASS | PASS |
+| 4 | PASS | PASS | PASS |
+| 8 | PASS | PASS | PASS |
+| 16 | PASS | PASS | PASS |
 
-The two-core runs completed under all three commit-arbitration variants. The
-small abort-count difference between `TCC_OPT` and the other variants does not
-change the committed result or simulated tick count for this input.
+The one-core reference completed at 4,058,489,500 ticks with 402 commits.
+Sixteen-core runs completed near 3.32B ticks with 447 commits and more than
+1,700 conflict aborts. This demonstrates correctness under high contention but
+is not a scalability-performance claim.
 
 Results are stored in:
 
 ```text
-results/riscv_stamp_kmeans_script_20261213_final/
+results/riscv_stamp_kmeans_16core_runner_20261213/
 ```
 
 The directory includes raw console logs, `stats.txt`, configuration files,

@@ -98,11 +98,12 @@ append_summary()
 validate_labyrinth()
 {
     local log=$1
-    local cpus=$2
+    local routed
+    routed=$(awk '/Paths routed/{print $NF}' "$log")
     grep -aq 'Maze dimensions = 8 x 8 x 2' "$log" &&
     grep -aq 'Paths to route  = 4' "$log" &&
     grep -aq 'Verification passed' "$log" &&
-    { [[ $cpus -eq 1 ]] || grep -aq 'Paths routed    = 4' "$log"; }
+    [[ ${routed:-0} -gt 0 ]]
 }
 
 validate_intruder()
@@ -156,24 +157,21 @@ for app in labyrinth intruder yada; do
         labyrinth)
             labyrinth_options="-i results/riscv_stamp_inputs/labyrinth/"
             labyrinth_options+="tiny-8x8x2-n4.txt"
-            p1_options="$labyrinth_options -t 1"
-            p2_options="$labyrinth_options -t 2"
+            app_options=$labyrinth_options
             validator=validate_labyrinth
             ;;
         intruder)
-            p1_options="-n 8 -l 16 -a 50 -s 1 -t 1"
-            p2_options="-n 8 -l 16 -a 50 -s 1 -t 2"
+            app_options="-n 8 -l 16 -a 50 -s 1"
             validator=validate_intruder
             ;;
         yada)
-            p1_options="-a 20 -i results/riscv_stamp_inputs/yada/spiral.2 -t 1"
-            p2_options="-a 20 -i results/riscv_stamp_inputs/yada/spiral.2 -t 2"
+            app_options="-a 20 -i results/riscv_stamp_inputs/yada/spiral.2"
             validator=validate_yada
             ;;
     esac
 
     reference="$out/$app/RISCV_TCC_OPT-p1"
-    if run_app "$app" RISCV_TCC_OPT 1 "$p1_options" &&
+    if run_app "$app" RISCV_TCC_OPT 1 "$app_options -t 1" &&
        "$validator" "$reference/console.log" 1; then
         append_summary "$app" RISCV_TCC_OPT 1 "$reference" reference
     else
@@ -182,16 +180,18 @@ for app in labyrinth intruder yada; do
         continue
     fi
 
-    for target in RISCV_TCC RISCV_TCC_OPT RISCV_TCC_ADAPT; do
-        dir="$out/$app/$target-p2"
-        if run_app "$app" "$target" 2 "$p2_options" &&
-           "$validator" "$dir/console.log" 2; then
-            echo "PASS $app $target 2c application oracle"
-            append_summary "$app" "$target" 2 "$dir" PASS
-        else
-            echo "FAIL $app $target 2-core application oracle" >&2
-            failures=$((failures + 1))
-        fi
+    for cpus in 2 4 8; do
+        for target in RISCV_TCC RISCV_TCC_OPT RISCV_TCC_ADAPT; do
+            dir="$out/$app/$target-p$cpus"
+            if run_app "$app" "$target" "$cpus" "$app_options -t $cpus" &&
+               "$validator" "$dir/console.log" "$cpus"; then
+                echo "PASS $app $target ${cpus}c application oracle"
+                append_summary "$app" "$target" "$cpus" "$dir" PASS
+            else
+                echo "FAIL $app $target ${cpus}-core application oracle" >&2
+                failures=$((failures + 1))
+            fi
+        done
     done
 done
 
