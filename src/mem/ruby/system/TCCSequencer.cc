@@ -161,6 +161,10 @@ TCCSequencer::TCCSequencer(const Params &p)
                "active transactions doomed by nontransactional writes"),
       ADD_STAT(m_tm_read_lines, "read-set lines accumulated at commit"),
       ADD_STAT(m_tm_write_bytes, "transactional bytes written"),
+      ADD_STAT(m_tm_amo_ops, "transactional AMO operations"),
+      ADD_STAT(m_tm_lr_ops, "transactional load-reserved operations"),
+      ADD_STAT(m_tm_sc_ops, "successful transactional store-conditional "
+                            "operations"),
       ADD_STAT(m_tm_max_read_set_lines, "maximum live TCC read-set size"),
       ADD_STAT(m_tm_max_write_buffer_bytes,
                "maximum live private write-buffer size"),
@@ -1696,14 +1700,22 @@ TCCSequencer::overlayBufferedBytes(PacketPtr pkt) const
 void
 TCCSequencer::bufferStore(PacketPtr pkt)
 {
-    const auto *data = pkt->getConstPtr<uint8_t>();
-    for (unsigned i = 0; i < pkt->getSize(); ++i) {
+    bufferStoreBytes(pkt, pkt->getConstPtr<uint8_t>(), pkt->getSize(),
+                     "STORE");
+}
+
+void
+TCCSequencer::bufferStoreBytes(
+    PacketPtr pkt, const uint8_t *data, unsigned size,
+    const char *trace_event)
+{
+    for (unsigned i = 0; i < size; ++i) {
         Addr byte = pkt->getAddr() + i;
         m_write_buffer[byte] = data[i];
         m_write_lines.insert(lineAddress(byte));
     }
-    tracePacketBytes("STORE", pkt);
-    m_tm_write_bytes += pkt->getSize();
+    traceBytes(trace_event, pkt, data);
+    m_tm_write_bytes += size;
     if (m_write_buffer.size() > m_tm_max_write_buffer_bytes.value())
         m_tm_max_write_buffer_bytes = m_write_buffer.size();
     if (m_write_lines.size() > m_tm_max_write_set_lines.value())
@@ -1798,11 +1810,11 @@ TCCSequencer::writeThroughPacket(PacketPtr pkt)
 }
 
 void
-TCCSequencer::tracePacketBytes(const char *event, PacketPtr pkt) const
+TCCSequencer::traceBytes(
+    const char *event, PacketPtr pkt, const uint8_t *data) const
 {
     if (!debug::RubySequencer)
         return;
-    const auto *data = pkt->getConstPtr<uint8_t>();
     const Addr virtual_address = pkt->req->hasVaddr()
         ? pkt->req->getVaddr() : pkt->getAddr();
     for (unsigned i = 0; i < pkt->getSize(); ++i) {
@@ -1816,6 +1828,12 @@ TCCSequencer::tracePacketBytes(const char *event, PacketPtr pkt) const
                 static_cast<unsigned long long>(pkt->getAddr() + i),
                 static_cast<unsigned>(data[i]));
     }
+}
+
+void
+TCCSequencer::tracePacketBytes(const char *event, PacketPtr pkt) const
+{
+    traceBytes(event, pkt, pkt->getConstPtr<uint8_t>());
 }
 
 void
@@ -1982,17 +2000,33 @@ TCCSequencer::makeRequest(PacketPtr pkt)
         pkt->req->clearFlags(Request::LOCKED_RMW);
     }
 
-    fatal_if(pkt->isLLSC() || pkt->isAtomicOp() || pkt->req->isSwap(),
-             "Atomic/locked request inside basic TCC transaction: "
-             "core=%u tx=%llu pc=%#llx addr=%#llx "
-             "llsc=%d atomic=%d locked_rmw=%d swap=%d",
-             m_version,
-             static_cast<unsigned long long>(m_transaction_serial),
-             static_cast<unsigned long long>(
-                 system->threads[m_version]->pcState().instAddr()),
-             static_cast<unsigned long long>(pkt->getAddr()),
-             pkt->isLLSC(), pkt->isAtomicOp(), pkt->req->isLockedRMW(),
-             pkt->req->isSwap());
+    // RISC-V AMOs arrive as one read-modify-write packet.  Keep the AMO
+    // functor attached to the request, but issue the request as a private
+    // transactional read.  tccPostBackingStoreAccess() applies the functor
+    // after the committed value has been overlaid with the local write buffer
+    // and buffers the resulting bytes without exposing them before commit.
+    const bool transactional_amo = pkt->isAtomicOp() || pkt->req->isSwap();
+    if (transactional_amo) {
+        ++m_tm_amo_ops;
+        pkt->cmd = MemCmd::ReadReq;
+    } else if (pkt->isLLSC()) {
+        // The ISA's reservation monitor has already handled the LR/SC pairing
+        // before the request reaches the sequencer.  Successful SC requests
+        // become ordinary private TCC stores; a failed SC never reaches here.
+        // LR becomes an ordinary private TCC load with read-set validation.
+        if (pkt->isWrite()) {
+            ++m_tm_sc_ops;
+            pkt->cmd = MemCmd::WriteReq;
+            // TimingSimpleCPU uses this field for the architectural SC
+            // success result.  Bypassing Store_Conditional at Ruby means the
+            // normal Sequencer path will not populate it for us.
+            pkt->req->setExtraData(1);
+        } else {
+            ++m_tm_lr_ops;
+            pkt->cmd = MemCmd::ReadReq;
+        }
+        pkt->req->clearFlags(Request::LLSC);
+    }
 
     // A remote violation can arrive while TimingSimpleCPU has a data packet
     // in its retry path.  Drain that one old-path packet speculatively, then
@@ -2171,6 +2205,17 @@ TCCSequencer::tccPostBackingStoreAccess(PacketPtr pkt)
     if (m_tm_active && pkt->isRead() && !pkt->req->isInstFetch()) {
         // Merge private bytes after RubyPort has refilled committed memory.
         overlayBufferedBytes(pkt);
+        if (pkt->req->isAtomic()) {
+            uint8_t *packet_data = pkt->getPtr<uint8_t>();
+            std::vector<uint8_t> old_data(packet_data,
+                                          packet_data + pkt->getSize());
+            (*(pkt->getAtomicOp()))(packet_data);
+            std::vector<uint8_t> updated(packet_data,
+                                         packet_data + pkt->getSize());
+            std::memcpy(packet_data, old_data.data(), pkt->getSize());
+            bufferStoreBytes(pkt, updated.data(), pkt->getSize(),
+                             "AMO_STORE");
+        }
         tracePacketBytes("LOAD", pkt);
     }
 }

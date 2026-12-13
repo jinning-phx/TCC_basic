@@ -2,7 +2,7 @@
 
 | Target | ISA | TCC protocol | Status |
 |---|---|---|---|
-| `build/X86_TCC_OPT/gem5.opt` | x86-64 | `TCC_OPT` | Rebuilt after ISA split; targeted semantic regression passed |
+| `build/X86_TCC_OPT/gem5.opt` | x86-64 | `TCC_OPT` | Shared-core regression passed after transactional-RV64A changes |
 | `build/RISCV_TCC/gem5.opt` | RV64 | `TCC` | Built; expanded semantic suite passed |
 | `build/RISCV_TCC_OPT/gem5.opt` | RV64 | `TCC_OPT` | Built; expanded semantic suite passed |
 | `build/RISCV_TCC_ADAPT/gem5.opt` | RV64 | `TCC_ADAPT` | Built; expanded semantic suite passed |
@@ -44,7 +44,8 @@ The suite checks:
 7. deterministic randomized two-core transactions
 8. LR/SC and AMO compatibility operations outside a transaction
 9. two-core concurrent AMO serialization
-10. explicit rejection of atomics inside an active transaction
+10. transactional AMO old-value, private overlay, rollback, and representative RV64A operations
+11. transactional LR/SC success, failure, abort, and two-core conflict serialization
 
 The runner executes one simulator at a time at low CPU and I/O priority.
 
@@ -56,3 +57,6 @@ The rebuilt x86 target passed:
 - `sem_commit_wait`: two-core commit completion
 - `sem_locked_rmw`: x86 locked RMW with speculative overlay and rollback
 - `sem_fp_checkpoint`: FP control/status and RFLAGS checkpoint restoration
+
+The regression results are in
+`results/x86_targeted_atomics_regression_20261213/`.

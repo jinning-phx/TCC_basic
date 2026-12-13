@@ -15,7 +15,9 @@ The suite covers:
 - WAR/WAW conflicts and deterministic two-thread random transactions
 - LR/SC and AMO compatibility operations outside transactions
 - concurrent AMOs on one shared line
-- explicit rejection of AMOs inside an active transaction
+- transactional AMOs with private overlay, old-value return, and abort rollback
+- two-core AMO conflict serialization
+- transactional LR/SC success, failure, abort, and two-core conflict serialization
 
 Use `riscv64-linux-gnu-gcc` in `PATH`, or set `RISCV_CROSS_COMPILE`. Then run:
 
@@ -39,5 +41,6 @@ tests/tcc_semantics/riscv/run_riscv_matrix.sh
 The script compiles with RV64GCV, disables compiler autovectorization, and runs
 one simulator at a time at low priority. It checks statistics for overflow,
 foreign-write doom, and conflict-abort paths in addition to guest PASS text.
-RISC-V LR/SC and AMO inside an active TCC transaction remain an explicit
-unsupported boundary; the negative test verifies that this access is rejected.
+RISC-V LR/SC and AMO inside an active TCC transaction are private transaction
+operations. AMOs and successful SC requests remain invisible until commit;
+failed SC requests produce no store.

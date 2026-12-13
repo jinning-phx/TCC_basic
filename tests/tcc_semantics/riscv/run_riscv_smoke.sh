@@ -28,6 +28,7 @@ mkdir -p -- "$out/bin" "$out/logs"
 common_flags=(
     -O2 -g -std=gnu11 -static -nostdlib -nostartfiles -nodefaultlibs
     -fno-stack-protector -fno-builtin -fno-tree-vectorize -no-pie
+    -msmall-data-limit=0 -mno-relax
     -march=rv64gcv -mabi=lp64d
     -I"$repo/include" -I"$repo/util/m5/src"
 )
@@ -58,7 +59,9 @@ tests=(
     riscv_random_txn
     riscv_fp_checkpoint
     riscv_vector_checkpoint
-    riscv_atomic_in_txn_negative
+    riscv_atomics_in_txn
+    riscv_atomics_in_txn_mp
+    riscv_lrsc_in_txn_mp
 )
 
 for name in "${tests[@]}"; do
@@ -99,7 +102,8 @@ stat_sum_suffix()
     local name=$1
     local suffix=$2
     awk -v suffix="$suffix" \
-        'index($1, suffix) == length($1) - length(suffix) + 1 {
+        'length($1) >= length(suffix) &&
+         substr($1, length($1) - length(suffix) + 1) == suffix {
             sum += $2
          }
          END { print sum + 0 }' \
@@ -156,24 +160,9 @@ run_standard riscv_random_txn 2 240s
 run_with_min_stat riscv_fp_checkpoint 2 180s .m_tm_conflict_aborts 1
 run_with_min_stat riscv_vector_checkpoint 2 180s \
     .m_tm_conflict_aborts 1
-
-negative_log="$out/logs/riscv_atomic_in_txn_negative.log"
-negative_status=0
-timeout 120s nice -n 19 "$gem5" \
-    --listener-mode=off -d "$out/riscv_atomic_in_txn_negative" \
-    "$repo/configs/deprecated/example/se.py" \
-    --ruby --cpu-type=TimingSimpleCPU --num-cpus=1 \
-    --tcc-event-driven-commit \
-    --cmd="$out/bin/riscv_atomic_in_txn_negative" >"$negative_log" 2>&1 ||
-    negative_status=$?
-if [[ $negative_status -ne 0 && $negative_status -ne 124 ]] &&
-   grep -aq 'Atomic/locked request inside basic TCC transaction' \
-       "$negative_log"; then
-    echo "PASS riscv_atomic_in_txn_negative"
-else
-    echo "FAIL riscv_atomic_in_txn_negative (exit $negative_status; see $negative_log)" >&2
-    failures=$((failures + 1))
-fi
+run_with_min_stat riscv_atomics_in_txn 1 180s .m_tm_amo_ops 1
+run_with_min_stat riscv_atomics_in_txn_mp 2 240s .m_tm_amo_ops 1
+run_with_min_stat riscv_lrsc_in_txn_mp 2 240s .m_tm_lr_ops 1
 
 echo "Output: $out"
 (( failures == 0 ))

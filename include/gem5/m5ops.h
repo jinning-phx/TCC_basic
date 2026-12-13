@@ -149,7 +149,7 @@ m5_tm_barrier_init(uint64_t participants)
 static __inline__ __attribute__((always_inline)) void
 m5_tm_begin(void)
 {
-    __asm__ __volatile__(".long 0xb800007b" ::: "a0", "memory");
+    __asm__ __volatile__(".long 0xb800007b" ::: "a0", "a1", "memory");
 }
 
 static __inline__ __attribute__((always_inline)) void
@@ -166,20 +166,20 @@ m5_tm_commit(void)
 {
     register uint64_t a0 __asm__("a0");
     __asm__ __volatile__(".long 0xba00007b"
-                         : "=r"(a0) :: "memory");
+                         : "=r"(a0) :: "a1", "memory");
     return a0;
 }
 
 static __inline__ __attribute__((always_inline)) void
 m5_tm_abort(void)
 {
-    __asm__ __volatile__(".long 0xbc00007b" ::: "a0", "memory");
+    __asm__ __volatile__(".long 0xbc00007b" ::: "a0", "a1", "memory");
 }
 
 static __inline__ __attribute__((always_inline)) void
 m5_tm_restart(void)
 {
-    __asm__ __volatile__(".long 0xc000007b" ::: "a0", "memory");
+    __asm__ __volatile__(".long 0xc000007b" ::: "a0", "a1", "memory");
 }
 
 static __inline__ __attribute__((always_inline)) uint64_t
@@ -187,20 +187,20 @@ m5_tm_io_begin(void)
 {
     register uint64_t a0 __asm__("a0");
     __asm__ __volatile__(".long 0xc200007b"
-                         : "=r"(a0) :: "memory");
+                         : "=r"(a0) :: "a1", "memory");
     return a0;
 }
 
 static __inline__ __attribute__((always_inline)) void
 m5_tm_begin_phase(void)
 {
-    __asm__ __volatile__(".long 0xc600007b" ::: "a0", "memory");
+    __asm__ __volatile__(".long 0xc600007b" ::: "a0", "a1", "memory");
 }
 
 static __inline__ __attribute__((always_inline)) void
 m5_tm_phase_barrier(void)
 {
-    __asm__ __volatile__(".long 0xc800007b" ::: "a0", "memory");
+    __asm__ __volatile__(".long 0xc800007b" ::: "a0", "a1", "memory");
 }
 
 static __inline__ __attribute__((always_inline)) void
@@ -208,7 +208,7 @@ m5_tm_barrier_init(uint64_t participants)
 {
     register uint64_t a0 __asm__("a0") = participants;
     __asm__ __volatile__(".long 0xca00007b"
-                         : "+r"(a0) :: "memory");
+                         : "+r"(a0) :: "a1", "memory");
 }
 
 #else

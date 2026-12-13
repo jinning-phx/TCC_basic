@@ -159,12 +159,16 @@ class TCCSequencer : public Sequencer
     void rememberReadVersion(Addr address);
     bool loadFullyBuffered(PacketPtr pkt) const;
     void overlayBufferedBytes(PacketPtr pkt) const;
+    void bufferStoreBytes(PacketPtr pkt, const uint8_t *data, unsigned size,
+                          const char *trace_event);
     void bufferStore(PacketPtr pkt);
     void flushBufferedLine(Addr line);
     void writeThroughBytes(Addr address, const uint8_t *bytes, unsigned size);
     void writeThroughPacket(PacketPtr pkt);
     void injectNextOverflowWrite();
     void scheduleOverflowQuiescenceRetry();
+    void traceBytes(const char *event, PacketPtr pkt,
+                    const uint8_t *data) const;
     void tracePacketBytes(const char *event, PacketPtr pkt) const;
     void traceNonTransactionalStore(PacketPtr pkt,
                                     const DataBlock &data) const;
@@ -546,6 +550,9 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_foreign_write_dooms;
     statistics::Scalar m_tm_read_lines;
     statistics::Scalar m_tm_write_bytes;
+    statistics::Scalar m_tm_amo_ops;
+    statistics::Scalar m_tm_lr_ops;
+    statistics::Scalar m_tm_sc_ops;
     statistics::Scalar m_tm_max_read_set_lines;
     statistics::Scalar m_tm_max_write_buffer_bytes;
     statistics::Scalar m_tm_max_write_set_lines;

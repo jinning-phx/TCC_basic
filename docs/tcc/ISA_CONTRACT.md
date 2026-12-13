@@ -72,11 +72,22 @@ RISC-V `LR`/`SC` relies on the normal reservation monitor. A committed write
 from another core invalidates the reservation through gem5's locked-snoop
 path.
 
-RISC-V `LR`/`SC`, AMOs, and swaps inside an active TCC transaction are an
-explicit unsupported boundary. gem5 applies an AMO in the base sequencer
-before TCC's buffered-store hook, so rollback cannot undo an atomically applied
-value. Such an access must abort explicitly rather than silently violate
-transaction atomicity.
+Inside an active TCC transaction, RISC-V AMOs are emulated as a private
+read-modify-write: the sequencer reads the committed value, overlays the
+transaction's private bytes, applies the AMO functor, returns the original
+value to the CPU, and buffers only the new value. The result becomes globally
+visible with the rest of the commit packet. A conflicting commit therefore
+rolls back the read, returned value, and private write together.
+
+Transactional `LR` becomes a private read with read-set validation. A
+successful `SC` that passes the ISA reservation check becomes a private store;
+a failed SC never enters Ruby. This preserves the architecturally permitted
+SC failure while keeping successful atomic updates rollbackable until commit.
+
+The inline RISC-V m5ops conservatively list `a1` as clobbered for operations
+whose shared pseudo-op implementation can return a 32-bit ABI result in both
+`a0` and `a1`. Without that declaration a compiler may keep an AMO operand in
+`a1` across `m5_tm_begin`, silently replacing the operand.
 
 ## Memory ordering boundary
 
