@@ -106,19 +106,22 @@ prefix_sums (ULONGINT_T* result, LONGINT_T* input, ULONGINT_T arraySize)
     long start;
     long end;
 
-    long r = arraySize / numThread;
-    start = myId * r + 1;
+    long r = (arraySize + numThread - 1) / numThread;
+    start = myId * r;
     end = (myId + 1) * r;
-    if (myId == (numThread - 1)) {
-        end = arraySize;
-    }
+    start = MIN(start, arraySize);
+    end = MIN(end, arraySize);
 
     ULONGINT_T j;
-    for (j = start; j < end; j++) {
+    for (j = start + 1; j < end; j++) {
         result[j] = input[j-1] + result[j-1];
     }
 
-    p[NOSHARE(myId)] = result[end-1];
+    if (start < end) {
+        p[NOSHARE(myId)] = result[end-1] + input[end-1];
+    } else {
+        p[NOSHARE(myId)] = 0;
+    }
 
     thread_barrier_wait();
 
@@ -130,9 +133,9 @@ prefix_sums (ULONGINT_T* result, LONGINT_T* input, ULONGINT_T arraySize)
 
     thread_barrier_wait();
 
-    if (myId > 0) {
+    if (myId > 0 && start < end) {
         ULONGINT_T add_value = p[NOSHARE(myId-1)];
-        for (j = start-1; j < end; j++) {
+        for (j = start; j < end; j++) {
             result[j] += add_value;
         }
     }
@@ -181,14 +184,14 @@ computeGraph (void* argPtr)
     }
 
     TM_BEGIN();
-    long tmp_maxNumVertices = (long)TM_SHARED_READ(global_maxNumVertices);
-    long new_maxNumVertices = MAX(tmp_maxNumVertices, maxNumVertices) + 1;
+    long new_maxNumVertices =
+        MAX((long)TM_SHARED_READ(global_maxNumVertices), maxNumVertices);
     TM_SHARED_WRITE(global_maxNumVertices, new_maxNumVertices);
     TM_END();
 
     thread_barrier_wait();
 
-    maxNumVertices = global_maxNumVertices;
+    maxNumVertices = global_maxNumVertices + 1;
 
     if (myId == 0) {
 

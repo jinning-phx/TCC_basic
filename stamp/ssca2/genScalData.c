@@ -66,6 +66,7 @@
 
 #include <assert.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -90,6 +91,57 @@ static ULONGINT_T  global_numStrWtEdges      = 0;
 static ULONGINT_T* global_startVertex        = NULL;
 static ULONGINT_T* global_endVertex          = NULL;
 static ULONGINT_T* global_tempIndex          = NULL;
+
+
+/*
+ * Return a conservative edge capacity for the cliques assigned to one
+ * partition.  Every unordered vertex pair contributes at most two directed
+ * edges, and the parallel-edge loop performs fewer than 2 * size * P writes.
+ */
+static ULONGINT_T
+cliqueEdgeBound (long* cliqueSizes, long start, long stop)
+{
+    ULONGINT_T bound = 0;
+    long i;
+
+    for (i = start; i < stop; i++) {
+        ULONGINT_T size = (ULONGINT_T)cliqueSizes[i];
+        ULONGINT_T term =
+            size * (size - 1 + 2 * (ULONGINT_T)MAX_PARAL_EDGES);
+        assert(bound <= SIZE_MAX - term);
+        bound += term;
+    }
+
+    return bound;
+}
+
+
+/*
+ * Each vertex tests every power-of-two distance below TOT_VERTICES in both
+ * directions.  A test can append at most MAX_PARAL_EDGES edges.
+ */
+static ULONGINT_T
+interCliqueEdgeBound (void)
+{
+    ULONGINT_T levels = 0;
+    ULONGINT_T d;
+
+    for (d = 1; d < TOT_VERTICES; d *= 2) {
+        ++levels;
+    }
+
+    ULONGINT_T perVertex = 2 * (ULONGINT_T)MAX_PARAL_EDGES * levels;
+    assert(perVertex == 0 || TOT_VERTICES <= SIZE_MAX / perVertex);
+    return TOT_VERTICES * perVertex;
+}
+
+
+static size_t
+edgeArrayBytes (ULONGINT_T capacity)
+{
+    assert(capacity <= SIZE_MAX / sizeof(ULONGINT_T));
+    return (size_t)capacity * sizeof(ULONGINT_T);
+}
 
 
 /* =============================================================================
@@ -213,17 +265,6 @@ genScalData_seq (graphSDG* SDGdataPtr)
      */
 
     /*
-     * Estimate number of edges - using an empirical measure
-     */
-    long estTotEdges;
-    if (SCALE >= 12) {
-        estTotEdges = ceil(((MAX_CLIQUE_SIZE-1) * TOT_VERTICES));
-    } else {
-        estTotEdges = ceil(1.2 * (((MAX_CLIQUE_SIZE-1)*TOT_VERTICES)
-                                  * ((1 + MAX_PARAL_EDGES)/2) + TOT_VERTICES*2));
-    }
-
-    /*
      * Initialize edge counter
      */
     long i_edgePtr = 0;
@@ -235,7 +276,12 @@ genScalData_seq (graphSDG* SDGdataPtr)
 
     ULONGINT_T* startV;
     ULONGINT_T* endV;
-    long numByte = (estTotEdges) * sizeof(ULONGINT_T);
+    ULONGINT_T intraCapacity =
+        cliqueEdgeBound(cliqueSizes, 0, totCliques);
+    ULONGINT_T interCapacity = interCliqueEdgeBound();
+    ULONGINT_T partialCapacity =
+        intraCapacity > interCapacity ? intraCapacity : interCapacity;
+    size_t numByte = edgeArrayBytes(partialCapacity);
     startV = (ULONGINT_T*)malloc(numByte);
     endV = (ULONGINT_T*)malloc(numByte);
     assert(startV);
@@ -258,7 +304,7 @@ genScalData_seq (graphSDG* SDGdataPtr)
      */
      long i_clique;
 
-     for (i_clique = 0; i_clique < totCliques; i_clique++) {
+    for (i_clique = 0; i_clique < totCliques; i_clique++) {
 
         /*
          * Get current clique parameters
@@ -337,6 +383,7 @@ genScalData_seq (graphSDG* SDGdataPtr)
     }
 
     free(tmpEdgeCounter);
+    assert((ULONGINT_T)i_edgePtr <= partialCapacity);
 
 
     /*
@@ -354,16 +401,12 @@ genScalData_seq (graphSDG* SDGdataPtr)
     ULONGINT_T* startVertex;
     ULONGINT_T* endVertex;
 
-    if (SCALE < 10) {
-        long numByte = 2 * edgeNum * sizeof(ULONGINT_T);
-        startVertex = (ULONGINT_T*)malloc(numByte);
-        endVertex = (ULONGINT_T*)malloc(numByte);
-    } else {
-        long numByte = (edgeNum + MAX_PARAL_EDGES * TOT_VERTICES)
-                       * sizeof(ULONGINT_T);
-        startVertex = (ULONGINT_T*)malloc(numByte);
-        endVertex = (ULONGINT_T*)malloc(numByte);
-    }
+    assert((ULONGINT_T)edgeNum <= SIZE_MAX - interCapacity);
+    ULONGINT_T mergeCapacity =
+        (ULONGINT_T)edgeNum + interCapacity;
+    size_t mergeNumByte = edgeArrayBytes(mergeCapacity);
+    startVertex = (ULONGINT_T*)malloc(mergeNumByte);
+    endVertex = (ULONGINT_T*)malloc(mergeNumByte);
     assert(startVertex);
     assert(endVertex);
 
@@ -526,6 +569,7 @@ genScalData_seq (graphSDG* SDGdataPtr)
 
     } /* for i */
 
+    assert((ULONGINT_T)i_edgePtr <= interCapacity);
 
     i_edgeEndCounter = i_edgePtr;
     i_edgeStartCounter = 0;
@@ -929,17 +973,6 @@ genScalData (void* argPtr)
      */
 
     /*
-     * Estimate number of edges - using an empirical measure
-     */
-    long estTotEdges;
-    if (SCALE >= 12) {
-        estTotEdges = ceil(((MAX_CLIQUE_SIZE-1) * TOT_VERTICES));
-    } else {
-        estTotEdges = ceil(1.2 * (((MAX_CLIQUE_SIZE-1)*TOT_VERTICES)
-                                  * ((1 + MAX_PARAL_EDGES)/2) + TOT_VERTICES*2));
-    }
-
-    /*
      * Initialize edge counter
      */
     long i_edgePtr = 0;
@@ -952,15 +985,31 @@ genScalData (void* argPtr)
     ULONGINT_T* startV;
     ULONGINT_T* endV;
 
-    if (numThread > 3) {
-        long numByte = 1.5 * (estTotEdges/numThread) * sizeof(ULONGINT_T);
-        startV = (ULONGINT_T*)P_MALLOC(numByte);
-        endV = (ULONGINT_T*)P_MALLOC(numByte);
-    } else  {
-        long numByte = (estTotEdges/numThread) * sizeof(ULONGINT_T);
-        startV = (ULONGINT_T*)P_MALLOC(numByte);
-        endV = (ULONGINT_T*)P_MALLOC(numByte);
+    long cliqueStart;
+    long cliqueStop;
+    createPartition(0, totCliques, myId, numThread,
+                    &cliqueStart, &cliqueStop);
+    ULONGINT_T intraCapacity =
+        cliqueEdgeBound(cliqueSizes, cliqueStart, cliqueStop);
+
+    long vertexStart;
+    long vertexStop;
+    createPartition(0, TOT_VERTICES, myId, numThread,
+                    &vertexStart, &vertexStop);
+    ULONGINT_T levels = 0;
+    ULONGINT_T d;
+    for (d = 1; d < TOT_VERTICES; d *= 2) {
+        ++levels;
     }
+    ULONGINT_T interPartitionCapacity =
+        2 * (ULONGINT_T)MAX_PARAL_EDGES
+          * (ULONGINT_T)(vertexStop - vertexStart) * levels;
+    ULONGINT_T partialCapacity =
+        intraCapacity > interPartitionCapacity
+            ? intraCapacity : interPartitionCapacity;
+    size_t numByte = edgeArrayBytes(partialCapacity);
+    startV = (ULONGINT_T*)P_MALLOC(numByte);
+    endV = (ULONGINT_T*)P_MALLOC(numByte);
     assert(startV);
     assert(endV);
 
@@ -1056,6 +1105,8 @@ genScalData (void* argPtr)
 
     } /* for i_clique */
 
+    assert((ULONGINT_T)i_edgePtr <= partialCapacity);
+
     for (i = 0; i < MAX_CLIQUE_SIZE; i++) {
         P_FREE(tmpEdgeCounter[i]);
     }
@@ -1113,16 +1164,13 @@ genScalData (void* argPtr)
     ULONGINT_T* endVertex;
 
     if (myId == 0) {
-        if (SCALE < 10) {
-            long numByte = 2 * edgeNum * sizeof(ULONGINT_T);
-            startVertex = (ULONGINT_T*)P_MALLOC(numByte);
-            endVertex = (ULONGINT_T*)P_MALLOC(numByte);
-        } else {
-            long numByte = (edgeNum + MAX_PARAL_EDGES * TOT_VERTICES)
-                           * sizeof(ULONGINT_T);
-            startVertex = (ULONGINT_T*)P_MALLOC(numByte);
-            endVertex = (ULONGINT_T*)P_MALLOC(numByte);
-        }
+        ULONGINT_T interCapacity = interCliqueEdgeBound();
+        assert((ULONGINT_T)edgeNum <= SIZE_MAX - interCapacity);
+        ULONGINT_T mergeCapacity =
+            (ULONGINT_T)edgeNum + interCapacity;
+        size_t mergeNumByte = edgeArrayBytes(mergeCapacity);
+        startVertex = (ULONGINT_T*)P_MALLOC(mergeNumByte);
+        endVertex = (ULONGINT_T*)P_MALLOC(mergeNumByte);
         assert(startVertex);
         assert(endVertex);
         global_startVertex = startVertex;
@@ -1297,6 +1345,7 @@ genScalData (void* argPtr)
 
     } /* for i */
 
+    assert((ULONGINT_T)i_edgePtr <= interPartitionCapacity);
 
     i_edgeEndCounter[myId] = i_edgePtr;
     i_edgeStartCounter[myId] = 0;

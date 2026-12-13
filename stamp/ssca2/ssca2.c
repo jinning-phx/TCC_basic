@@ -65,6 +65,7 @@
 
 
 #include <assert.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include "computeGraph.h"
@@ -78,6 +79,127 @@
 #include "timer.h"
 #include "thread.h"
 #include "tm.h"
+
+
+static void
+hash_value (uint64_t* hash, uint64_t value)
+{
+    int i;
+    for (i = 0; i < 8; i++) {
+        *hash ^= value & 0xff;
+        *hash *= UINT64_C(1099511628211);
+        value >>= 8;
+    }
+}
+
+
+/*
+ * Check the compact graph representation after Kernel 1.  The outgoing
+ * adjacency hash is deterministic because each vertex owns one contiguous
+ * slice.  Incoming adjacency order is intentionally not hashed.
+ */
+static int
+validate_graph (graph* G)
+{
+    uint64_t checksum = UINT64_C(1469598103934665603);
+    ULONGINT_T expected;
+    ULONGINT_T i;
+    int valid = 1;
+    const char* reason = "ok";
+
+    if (G->numVertices == 0 || G->numVertices > TOT_VERTICES ||
+        G->numDirectedEdges > G->numEdges ||
+        G->numUndirectedEdges > G->numEdges) {
+        valid = 0;
+        reason = "graph-size";
+    }
+
+    hash_value(&checksum, G->numVertices);
+    hash_value(&checksum, G->numEdges);
+    hash_value(&checksum, G->numDirectedEdges);
+
+    expected = 0;
+    for (i = 0; valid && i < G->numVertices; i++) {
+        if (G->outDegree[i] < 0 ||
+            G->outVertexIndex[i] != expected) {
+            valid = 0;
+            reason = "out-prefix";
+            break;
+        }
+
+        ULONGINT_T degree = (ULONGINT_T)G->outDegree[i];
+        if (degree > G->numDirectedEdges - expected) {
+            valid = 0;
+            reason = "out-degree";
+            break;
+        }
+
+        ULONGINT_T j;
+        for (j = 0; j < degree; j++) {
+            ULONGINT_T endpoint = G->outVertexList[expected + j];
+            if (endpoint >= G->numVertices) {
+                valid = 0;
+                reason = "out-endpoint";
+                break;
+            }
+        }
+        if (!valid) {
+            break;
+        }
+
+        hash_value(&checksum, G->outVertexIndex[i]);
+        hash_value(&checksum, degree);
+        for (j = 0; j < degree; j++) {
+            hash_value(&checksum, G->outVertexList[expected + j]);
+        }
+        expected += degree;
+    }
+    if (valid && expected != G->numDirectedEdges) {
+        valid = 0;
+        reason = "out-total";
+    }
+
+    expected = 0;
+    for (i = 0; valid && i < G->numVertices; i++) {
+        if (G->inDegree[i] < 0 ||
+            G->inVertexIndex[i] != expected) {
+            valid = 0;
+            reason = "in-prefix";
+            break;
+        }
+
+        ULONGINT_T degree = (ULONGINT_T)G->inDegree[i];
+        if (degree > G->numUndirectedEdges - expected) {
+            valid = 0;
+            reason = "in-degree";
+            break;
+        }
+
+        ULONGINT_T j;
+        for (j = 0; j < degree; j++) {
+            if (G->inVertexList[expected + j] >= G->numVertices) {
+                valid = 0;
+                reason = "in-endpoint";
+                break;
+            }
+        }
+        expected += degree;
+    }
+    if (valid && expected != G->numUndirectedEdges) {
+        valid = 0;
+        reason = "in-total";
+    }
+
+    printf("SSCA2_ORACLE status=%s vertices=%lu edges=%lu "
+           "directed=%lu implied=%lu in_total=%lu "
+           "out_checksum=%016llx reason=%s\n",
+           valid ? "PASS" : "FAIL",
+           G->numVertices, G->numEdges, G->numDirectedEdges,
+           G->numUndirectedEdges, expected,
+           (unsigned long long)checksum, reason);
+    fflush(stdout);
+    return valid;
+}
 
 
 MAIN(argc, argv)
@@ -232,6 +354,10 @@ MAIN(argc, argv)
 
     printf("\n\tcomputeGraph() completed execution.\n");
     printf("\nTime taken for kernel 1 is %9.6f sec.\n", time);
+
+    if (!validate_graph(G)) {
+        exit(EXIT_FAILURE);
+    }
 
 #endif /* ENABLE_KERNEL1 */
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Validate Bayes, Genome, and Vacation on RISC-V TCC at 2/4/8 cores.
+# Validate Bayes, Genome, SSCA2, and Vacation on RISC-V TCC at 2/4/8 cores.
 set -uo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)
 cross=${RISCV_CROSS_COMPILE:-riscv64-linux-gnu-}
 out=${1:-"$repo/results/riscv_stamp_scaleout.$(date +%Y%m%d-%H%M%S)"}
+apps=${RISCV_STAMP_APPS:-"bayes genome ssca2 vacation"}
+read -r -a app_list <<<"$apps"
 
 if ! command -v "${cross}gcc" >/dev/null 2>&1; then
     if [[ -x /tmp/riscv-toolchain/usr/bin/${cross}gcc ]]; then
@@ -43,6 +45,9 @@ app_options()
             ;;
         genome)
             printf '%s' "-g64 -s8 -n64 -t $cpus"
+            ;;
+        ssca2)
+            printf '%s' "-s8 -i1.0 -u1.0 -l3 -p3 -t $cpus"
             ;;
         vacation)
             printf '%s' "-c $cpus -n4 -q60 -u90 -r256 -t64"
@@ -127,6 +132,14 @@ validate_app()
         genome)
             grep -aq 'Sequence matches gene: yes' "$log"
             ;;
+        ssca2)
+            local expected current
+            expected=$(grep -a '^SSCA2_ORACLE status=PASS' "$candidate" |
+                tail -n 1)
+            current=$(grep -a '^SSCA2_ORACLE status=PASS' "$log" |
+                tail -n 1)
+            [[ -n "$expected" && "$current" == "$expected" ]]
+            ;;
         vacation)
             grep -aq 'Checking tables... done' "$log"
             ;;
@@ -154,7 +167,7 @@ printf 'app\ttarget\tcpus\tsimTicks\tcommits\taborts\tconflict_aborts\tresult\n'
     >"$summary"
 failures=0
 
-for app in bayes genome vacation; do
+for app in "${app_list[@]}"; do
     if ! build_app "$app"; then
         failures=$((failures + 1))
         continue
@@ -190,10 +203,11 @@ done
 {
     printf 'commit=%s\n' "$(git -C "$repo" rev-parse HEAD)"
     printf 'compiler=%s\n' "$("${cross}gcc" --version | head -n 1)"
-    sha256sum \
-        "$repo/stamp/bayes/bayes.tcc" \
-        "$repo/stamp/genome/genome.tcc" \
-        "$repo/stamp/vacation/vacation.tcc"
+    binaries=()
+    for app in "${app_list[@]}"; do
+        binaries+=("$repo/stamp/$app/$app.tcc")
+    done
+    sha256sum "${binaries[@]}"
 } >"$out/manifest.txt"
 
 echo "Output: $out"
