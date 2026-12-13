@@ -58,7 +58,7 @@ change the committed result or simulated tick count for this input.
 Results are stored in:
 
 ```text
-results/riscv_stamp_kmeans_script_20261213_r2/
+results/riscv_stamp_kmeans_script_20261213_final/
 ```
 
 The directory includes raw console logs, `stats.txt`, configuration files,

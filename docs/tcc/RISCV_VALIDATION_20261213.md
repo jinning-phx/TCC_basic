@@ -75,7 +75,7 @@ one-core RISC-V reference byte-for-byte:
 - `RISCV_TCC_ADAPT`: 405 commits, 22 conflict aborts
 
 All two-core runs completed at 3,578,859,000 simulated ticks. Detailed evidence
-is in `results/riscv_stamp_kmeans_script_20261213_r2/` and the method is
+is in `results/riscv_stamp_kmeans_script_20261213_final/` and the method is
 recorded in [RISCV_STAMP_KMEANS_20261213.md](RISCV_STAMP_KMEANS_20261213.md).
 
 This is the first real STAMP application validation, not yet a full
