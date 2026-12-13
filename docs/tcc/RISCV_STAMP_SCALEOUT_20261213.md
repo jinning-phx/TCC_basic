@@ -60,19 +60,16 @@ endpoint ranges, and a deterministic outgoing-adjacency checksum.
 
 ## Evidence
 
-- Consolidated eight-application index:
-  `results/riscv_stamp_full_matrix_13855bd_20261213/`
-- Representative application matrix:
-  `results/riscv_stamp_representative_8core_20261213/`
-- Bayes/Genome/Vacation scale-out:
-  `results/riscv_stamp_scaleout_20261213/`
-- SSCA2 three-protocol matrix:
-  `results/riscv_stamp_ssca2_matrix_final_13855bd_20261213/`
-- Kmeans through 16 cores:
-  `results/riscv_stamp_kmeans_16core_runner_20261213/`
+- Complete fresh matrix at final SHA `589c0ba`:
+  `results/riscv_stamp_final_589c0ba_20261213/`
+- Kmeans/Labyrinth/Intruder/Yada raw evidence:
+  `results/riscv_stamp_final_589c0ba_20261213/representative/`
+- Bayes/Genome/SSCA2/Vacation raw evidence:
+  `results/riscv_stamp_final_589c0ba_20261213/scaleout/`
 
 Each result set contains raw consoles, `stats.txt`, configuration files,
-summary tables, and binary/input manifests.
+summary tables, and binary/input manifests. The combined final summary has 83
+data rows: 75 multi-core passes, eight one-core references, and zero failures.
 
 ## Reproduction
 

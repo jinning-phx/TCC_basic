@@ -52,8 +52,9 @@ adaptation is described in
 suite for the `RISCV_TCC`, `RISCV_TCC_OPT`, and `RISCV_TCC_ADAPT` variants is
 in `tests/tcc_semantics/riscv`.
 
-Representative RISC-V STAMP application validation is in
-`tests/tcc_stamp/riscv`.
+Complete RISC-V STAMP application validation is in `tests/tcc_stamp/riscv`.
+The final eight-application, three-protocol result set is
+`results/riscv_stamp_final_589c0ba_20261213/`.
 
 ## Relationship to the graduation project
 

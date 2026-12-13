@@ -35,9 +35,9 @@ and use the instruction-form m5op ABI from
 
 Independent suite results:
 
-- `results/riscv_tcc_atomics_matrix_20261213_r2/RISCV_TCC`: PASS
-- `results/riscv_tcc_atomics_matrix_20261213_r2/RISCV_TCC_OPT`: PASS
-- `results/riscv_tcc_atomics_matrix_20261213_r2/RISCV_TCC_ADAPT`: PASS
+- `results/riscv_tcc_semantics_final_589c0ba_20261213/RISCV_TCC`: PASS
+- `results/riscv_tcc_semantics_final_589c0ba_20261213/RISCV_TCC_OPT`: PASS
+- `results/riscv_tcc_semantics_final_589c0ba_20261213/RISCV_TCC_ADAPT`: PASS
 
 Counter checks confirm that the tests exercise the intended paths rather than
 only printing guest `PASS` text:
@@ -98,12 +98,11 @@ The fixes and final evidence are documented in
 ```sh
 GEM5_BIN="$PWD/build/RISCV_TCC_OPT/gem5.opt" \
     nice -n 19 tests/tcc_semantics/riscv/run_riscv_smoke.sh \
-    results/riscv_tcc_atomics_in_txn_20261213_latest
+    results/riscv_tcc_smoke
 
 nice -n 19 tests/tcc_semantics/riscv/run_riscv_matrix.sh \
-    results/riscv_tcc_atomics_matrix_20261213_r2
+    results/riscv_tcc_semantics_final
 
-tests/tcc_stamp/riscv/run_kmeans.sh
 tests/tcc_stamp/riscv/run_representative.sh
 tests/tcc_stamp/riscv/run_scaleout.sh
 ```

@@ -62,7 +62,7 @@ application oracle.
 ## Evidence
 
 ```text
-results/riscv_stamp_representative_8core_20261213/
+results/riscv_stamp_final_589c0ba_20261213/representative/
 ```
 
 The directory contains raw consoles, `stats.txt`, configuration files, build

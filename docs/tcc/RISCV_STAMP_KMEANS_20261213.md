@@ -57,7 +57,7 @@ is not a scalability-performance claim.
 Results are stored in:
 
 ```text
-results/riscv_stamp_kmeans_16core_runner_20261213/
+results/riscv_stamp_final_589c0ba_20261213/representative/kmeans/
 ```
 
 The directory includes raw console logs, `stats.txt`, configuration files,

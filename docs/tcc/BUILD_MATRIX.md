@@ -60,7 +60,7 @@ The rebuilt x86 target passed:
 - `sem_fp_checkpoint`: FP control/status and RFLAGS checkpoint restoration
 
 The regression results are in
-`results/x86_targeted_atomics_regression_20261213/`.
+`results/x86_targeted_atomics_rebuilt_589c0ba_20261213/`.
 
 ## RISC-V application regression
 
