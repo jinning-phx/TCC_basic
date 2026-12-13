@@ -10,8 +10,9 @@ validated across all three RISC-V commit-arbitration variants:
 - Intruder: concurrent signature detection with attack-count oracle;
 - Yada: transactional mesh refinement with final mesh validation.
 
-This is a representative application matrix, not yet a full eight-application
-STAMP run.
+This document records one half of the full RISC-V STAMP matrix. The other half,
+including SSCA2, is covered by `run_scaleout.sh` and summarized in
+`RISCV_STAMP_SCALEOUT_20261213.md`.
 
 ## Method
 

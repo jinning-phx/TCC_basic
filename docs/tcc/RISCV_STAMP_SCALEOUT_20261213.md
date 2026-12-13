@@ -1,9 +1,9 @@
-# RISC-V STAMP Scale-out Matrix (2026-12-13)
+# RISC-V STAMP Application Matrix (2026-12-13)
 
 ## Result
 
-Seven of the eight STAMP applications passed their application oracle at 2, 4,
-and 8 cores on `TCC`, `TCC_OPT`, and `TCC_ADAPT`:
+All eight STAMP applications passed their application oracle at 2, 4, and 8
+cores on `TCC`, `TCC_OPT`, and `TCC_ADAPT`:
 
 | Application | 2 cores | 4 cores | 8 cores | Oracle |
 |---|---:|---:|---:|---|
@@ -12,8 +12,12 @@ and 8 cores on `TCC`, `TCC_OPT`, and `TCC_ADAPT`:
 | Intruder | PASS | PASS | PASS | detected attacks equal generated attacks |
 | Kmeans | PASS | PASS | PASS | cluster centers within `1e-5` of 1-core |
 | Labyrinth | PASS | PASS | PASS | application verification passed |
+| SSCA2 | PASS | PASS | PASS | compact graph structure, counts, and adjacency checksum |
 | Vacation | PASS | PASS | PASS | table check completed |
 | Yada | PASS | PASS | PASS | final mesh valid, zero bad triangles |
+
+Each cell represents all three protocol variants. Protocol selection does not
+change any application oracle.
 
 Kmeans was additionally validated at 16 cores on all three protocols. Its four
 cluster centers matched the one-core reference within `1e-5`.
@@ -27,32 +31,43 @@ cluster centers matched the one-core reference within `1e-5`.
 - 16 cores was applied to Kmeans as a representative high-contention point; it
   is not yet claimed for every application.
 
-## SSCA2 status
+## SSCA2 correctness repair
 
-SSCA2 currently does not complete on the RISC-V SE/toolchain path. At scale 8
-and 10 it aborts in glibc with a `sysmalloc` heap assertion before producing
-the application result.
+The earlier `sysmalloc` failure was an SSCA2 source defect, not an RTL, glibc,
+or TCC-model limitation. Three independent application bugs were fixed:
 
-The failure is not specific to the TCC model: the same SSCA2 source was built
-as a sequential RISC-V binary without TCC pseudo operations and still produced
-the identical heap assertion under a non-Ruby `AtomicSimpleCPU` run.
+1. The small-scale edge arrays used empirical estimates. Inter-clique
+   generation can append
+   `2 * MAX_PARAL_EDGES * TOT_VERTICES * ceil(log2(TOT_VERTICES))` edges, so the
+   partial and merged arrays now use conservative checked bounds.
+2. The parallel vertex-count reduction wrote `max(local, global) + 1` on every
+   update. It now performs a pure maximum reduction and adds one only after the
+   global reduction.
+3. The parallel exclusive prefix scan omitted the last element of every
+   non-final chunk. It now includes that element in the local chunk total.
 
-Evidence:
+The scale-8 workload was then validated by both the TCC application oracle and
+an AddressSanitizer build. All ten final runs (one core reference plus three
+protocols at 2, 4, and 8 cores) report:
 
 ```text
-results/riscv_stamp_remaining_20261213/ssca2_s8_p1_test/
-results/riscv_ssca2_seq_debug_20261213/
+vertices=256 edges=1516 directed=900 implied=564
+in_total=564 out_checksum=d8fe7f6f6008bc8b
 ```
 
-SSCA2 is therefore tracked as an application/toolchain port gap, not counted as
-a TCC semantic failure and not claimed as passing evidence.
+This checks graph size, compact-graph totals, monotone prefix indexes,
+endpoint ranges, and a deterministic outgoing-adjacency checksum.
 
 ## Evidence
 
+- Consolidated eight-application index:
+  `results/riscv_stamp_full_matrix_13855bd_20261213/`
 - Representative application matrix:
   `results/riscv_stamp_representative_8core_20261213/`
 - Bayes/Genome/Vacation scale-out:
   `results/riscv_stamp_scaleout_20261213/`
+- SSCA2 three-protocol matrix:
+  `results/riscv_stamp_ssca2_matrix_final_13855bd_20261213/`
 - Kmeans through 16 cores:
   `results/riscv_stamp_kmeans_16core_runner_20261213/`
 
@@ -67,5 +82,11 @@ tests/tcc_stamp/riscv/run_scaleout.sh
 tests/tcc_stamp/riscv/run_kmeans.sh
 ```
 
-These cover the seven working applications. SSCA2 requires a separate RISC-V
-toolchain/glibc compatibility investigation before it can join the matrix.
+`run_representative.sh` covers Kmeans, Labyrinth, Intruder, and Yada.
+`run_scaleout.sh` covers Bayes, Genome, SSCA2, and Vacation. Together they cover
+all eight applications. A single scale-out application can be selected with,
+for example:
+
+```sh
+RISCV_STAMP_APPS=ssca2 tests/tcc_stamp/riscv/run_scaleout.sh
+```

@@ -65,20 +65,21 @@ The two-core tests cover conflicting AMO and LR/SC commits.
 
 ## Application-level validation
 
-Seven STAMP applications were cross-compiled as static RV64 TCC binaries and
-passed their application oracles on all three protocol variants at 2, 4, and 8
-cores:
+All eight STAMP applications were cross-compiled as static RV64 TCC binaries
+and passed their application oracles on all three protocol variants at 2, 4,
+and 8 cores:
 
 - Bayes: exact score match against the one-core reference;
 - Genome: exact gene reconstruction;
 - Intruder: detected attacks equal generated attacks;
 - Kmeans: cluster centers match within floating-point tolerance;
 - Labyrinth: application path verification passed;
+- SSCA2: graph totals, prefix indexes, endpoint ranges, and deterministic
+  outgoing-adjacency checksum match the one-core reference;
 - Vacation: table invariants passed;
 - Yada: final mesh valid with zero bad triangles.
 
-Bayes, Genome, Intruder, Labyrinth, Vacation, and Yada were also checked at
-eight cores. Kmeans passed all three protocols at 16 cores.
+Kmeans also passed all three protocols at 16 cores.
 
 Detailed evidence and counts are in
 [RISCV_STAMP_SCALEOUT_20261213.md](RISCV_STAMP_SCALEOUT_20261213.md).
@@ -87,9 +88,10 @@ The representative four-application record is in
 The focused Kmeans record is in
 [RISCV_STAMP_KMEANS_20261213.md](RISCV_STAMP_KMEANS_20261213.md).
 
-SSCA2 remains a known RISC-V application/toolchain gap: both the TCC binary and
-a non-TCC sequential RISC-V build hit the same glibc `sysmalloc` assertion, so
-it is not counted as a TCC semantic failure or passing evidence.
+The earlier SSCA2 `sysmalloc` assertion was traced to underestimated edge-array
+capacity plus two parallel reduction/scan defects in the application source.
+The fixes and final evidence are documented in
+[RISCV_STAMP_SCALEOUT_20261213.md](RISCV_STAMP_SCALEOUT_20261213.md).
 
 ## Reproduction
 

@@ -27,15 +27,24 @@ The combined runner covers Kmeans, Labyrinth, Intruder, and Yada on one core
 and on all three protocol variants at 2, 4, and 8 cores. Each application uses
 its own output or completion oracle.
 
-Run the Bayes/Genome/Vacation scale-out matrix:
+Run the Bayes/Genome/SSCA2/Vacation scale-out matrix:
 
 ```sh
 tests/tcc_stamp/riscv/run_scaleout.sh
 ```
 
-Those applications pass at 2, 4, and 8 cores on all three protocols. SSCA2 is
-not included because its non-TCC sequential RISC-V build also fails with the
-same glibc heap assertion.
+Those applications pass at 2, 4, and 8 cores on all three protocols. SSCA2's
+oracle checks graph totals, prefix indexes, endpoint ranges, and a deterministic
+outgoing-adjacency checksum.
+
+Set `RISCV_STAMP_APPS` to run a subset:
+
+```sh
+RISCV_STAMP_APPS=ssca2 tests/tcc_stamp/riscv/run_scaleout.sh
+```
+
+Together, `run_representative.sh` and `run_scaleout.sh` cover all eight STAMP
+applications.
 
 The RISC-V STAMP build does not require `libm5.a`: all TM operations used by
 the TCC backend are inline m5ops.

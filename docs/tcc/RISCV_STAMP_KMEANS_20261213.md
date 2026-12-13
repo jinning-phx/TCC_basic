@@ -65,10 +65,9 @@ normalized output diffs, a summary table, and a build/input SHA-256 manifest.
 
 ## Scope
 
-This closes the first real-application validation for the RISC-V TCC model. It
-does not yet claim full STAMP coverage or RISC-V performance/WCL conclusions.
-The remaining application work is to port additional representative STAMP
-programs and repeat the same output-oracle procedure.
+This closes the first real-application validation for the RISC-V TCC model.
+Full STAMP coverage is recorded in `RISCV_STAMP_SCALEOUT_20261213.md`; this
+document does not make a RISC-V performance or WCL claim.
 
 ## Reproduction
 
