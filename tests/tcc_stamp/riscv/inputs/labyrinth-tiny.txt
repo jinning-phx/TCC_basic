@@ -1,0 +1,6 @@
+# Deterministic four-path correctness input
+d 8 8 2
+p 0 0 0 7 7 0
+p 0 7 0 7 1 0
+p 1 0 1 6 7 1
+p 1 7 1 6 2 1

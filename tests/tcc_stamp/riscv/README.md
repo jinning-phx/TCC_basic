@@ -17,5 +17,15 @@ Run:
 tests/tcc_stamp/riscv/run_kmeans.sh
 ```
 
+Run the combined representative matrix:
+
+```sh
+tests/tcc_stamp/riscv/run_representative.sh
+```
+
+The combined runner covers Kmeans, Labyrinth, Intruder, and Yada on one core
+and on all three two-core protocol variants. Each application uses its own
+output or completion oracle.
+
 The RISC-V STAMP build does not require `libm5.a`: all TM operations used by
 the TCC backend are inline m5ops.

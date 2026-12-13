@@ -65,21 +65,22 @@ The two-core tests cover conflicting AMO and LR/SC commits.
 
 ## Application-level validation
 
-STAMP Kmeans (`color100`, four fixed clusters) was cross-compiled as a static
-RV64 TCC application and run on all three two-core protocol variants. Every
-run exited successfully and all four cluster-center lines matched the
-one-core RISC-V reference byte-for-byte:
+Four representative STAMP applications were cross-compiled as static RV64 TCC
+binaries and passed on all three two-core protocol variants:
 
-- `RISCV_TCC`: 405 commits, 22 conflict aborts
-- `RISCV_TCC_OPT`: 405 commits, 20 conflict aborts
-- `RISCV_TCC_ADAPT`: 405 commits, 22 conflict aborts
+- Kmeans: exact cluster-center match against the one-core reference;
+- Labyrinth: four paths routed and application verification passed;
+- Intruder: five generated attacks and five detected attacks;
+- Yada: final mesh valid with 40 elements and zero bad triangles.
 
-All two-core runs completed at 3,578,859,000 simulated ticks. Detailed evidence
-is in `results/riscv_stamp_kmeans_script_20261213_final/` and the method is
-recorded in [RISCV_STAMP_KMEANS_20261213.md](RISCV_STAMP_KMEANS_20261213.md).
+Detailed evidence is in `results/riscv_stamp_representative_20261213/`; method
+and per-protocol counts are in
+[RISCV_STAMP_REPRESENTATIVE_20261213.md](RISCV_STAMP_REPRESENTATIVE_20261213.md).
+The focused Kmeans record is in
+[RISCV_STAMP_KMEANS_20261213.md](RISCV_STAMP_KMEANS_20261213.md).
 
-This is the first real STAMP application validation, not yet a full
-eight-application RISC-V matrix.
+This is a representative four-application matrix, not yet a full
+eight-application RISC-V STAMP run.
 
 ## Reproduction
 
@@ -92,4 +93,5 @@ nice -n 19 tests/tcc_semantics/riscv/run_riscv_matrix.sh \
     results/riscv_tcc_atomics_matrix_20261213_r2
 
 tests/tcc_stamp/riscv/run_kmeans.sh
+tests/tcc_stamp/riscv/run_representative.sh
 ```
