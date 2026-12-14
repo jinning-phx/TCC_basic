@@ -1,4 +1,4 @@
-# RISC-V TCC Validation (2026-12-13; final update 2026-12-14)
+# RISC-V TCC Validation (final same-SHA run 2026-12-14)
 
 ## Build matrix
 
@@ -35,9 +35,9 @@ and use the instruction-form m5op ABI from
 
 Independent suite results:
 
-- `results/riscv_tcc_semantics_uniform_382f4cb_20261214_r2/RISCV_TCC`: PASS
-- `results/riscv_tcc_semantics_uniform_382f4cb_20261214_r2/RISCV_TCC_OPT`: PASS
-- `results/riscv_tcc_semantics_uniform_382f4cb_20261214_r2/RISCV_TCC_ADAPT`: PASS
+- `results/riscv_final_6f764d3_20261214/semantics/RISCV_TCC`: PASS
+- `results/riscv_final_6f764d3_20261214/semantics/RISCV_TCC_OPT`: PASS
+- `results/riscv_final_6f764d3_20261214/semantics/RISCV_TCC_ADAPT`: PASS
 
 This is 19 semantic tests on each of the three final protocol binaries, for 57
 successful runs in total.
@@ -85,7 +85,8 @@ and passed their application oracles on all three protocol variants at 2, 4,
 The final combined matrix therefore contains 8 applications × 3 protocols × 4
 core counts = 96 multi-core application runs, plus eight one-core references.
 All 96 runs pass and every one of the 24 sixteen-core points records activity
-on all 16 transaction sequencers.
+on all 16 transaction sequencers. All rows in this final matrix were run from
+source commit `6f764d3`, tagged `riscv-tcc-verified-20261214`.
 
 Bayes initially exposed `Nontransactional write hit a TCC commit-permission
 holder` at 16 cores. This was a real shared-sequencer race, not an application
@@ -93,12 +94,15 @@ oracle failure: a compatibility write already in flight could complete after
 another core acquired commit permission. Commit `382f4cb` tracks pending
 compatibility writes, blocks new overlapping writes while a token holder has
 the line in its read set, and delays token acquisition until pending writes
-finish. All 16-core points were rerun after this fix.
+finish. The complete final matrix was then rerun from commit `6f764d3`.
 
 The combined final matrix is
-`results/riscv_stamp_uniform_2_4_8_16_382f4cb_20261214/`. It has 104 data rows:
-96 multi-core passes, eight one-core references, and zero failures. Detailed
-oracles and counts are in
+`results/riscv_final_6f764d3_20261214/matrix_summary.tsv`. It has 104 data rows:
+96 multi-core passes, eight one-core references, and zero failures. Its index
+and provenance hashes are in
+`results/riscv_final_6f764d3_20261214/README.md` and
+`results/riscv_final_6f764d3_20261214/final_manifest.txt`. Detailed oracles and
+counts are in
 [RISCV_STAMP_SCALEOUT_20261213.md](RISCV_STAMP_SCALEOUT_20261213.md).
 The representative four-application record is in
 [RISCV_STAMP_REPRESENTATIVE_20261213.md](RISCV_STAMP_REPRESENTATIVE_20261213.md).
@@ -109,6 +113,9 @@ The earlier SSCA2 `sysmalloc` assertion was traced to underestimated edge-array
 capacity plus two parallel reduction/scan defects in the application source.
 The fixes and final evidence are documented in
 [RISCV_STAMP_SCALEOUT_20261213.md](RISCV_STAMP_SCALEOUT_20261213.md).
+
+The final x86 regression also passed from source commit `6f764d3`; see
+`results/riscv_final_6f764d3_20261214/x86/`.
 
 ## Reproduction
 

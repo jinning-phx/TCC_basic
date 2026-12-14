@@ -54,9 +54,11 @@ in `tests/tcc_semantics/riscv`.
 
 Complete RISC-V STAMP application validation is in `tests/tcc_stamp/riscv`.
 The final eight-application, three-protocol, 2/4/8/16-core result set is
-`results/riscv_stamp_uniform_2_4_8_16_382f4cb_20261214/`. It contains 96
-multi-core passes, eight one-core references, and no failures; every 16-core
-point uses all 16 transaction sequencers.
+`results/riscv_final_6f764d3_20261214/matrix_summary.tsv`. All 104 matrix rows
+were run from source commit `6f764d3`, tagged
+`riscv-tcc-verified-20261214`. It contains 96 multi-core passes, eight one-core
+references, and no failures; every 16-core point uses all 16 transaction
+sequencers.
 
 ## Relationship to the graduation project
 

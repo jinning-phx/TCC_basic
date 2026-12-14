@@ -39,7 +39,7 @@ deterministic outgoing-adjacency checksum.
 
 Both combined runners default to `RISCV_STAMP_CPUS="2 4 8 16"`. The final
 summary is
-`results/riscv_stamp_uniform_2_4_8_16_382f4cb_20261214/`.
+`results/riscv_final_6f764d3_20261214/matrix_summary.tsv`.
 
 Set `RISCV_STAMP_APPS` to run a subset:
 

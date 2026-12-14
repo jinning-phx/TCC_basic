@@ -57,16 +57,15 @@ is not a scalability-performance claim.
 Results are stored in:
 
 ```text
-results/riscv_stamp_final_589c0ba_20261213/representative/kmeans/
+results/riscv_final_6f764d3_20261214/stamp/representative/kmeans/
 ```
 
 The directory includes raw console logs, `stats.txt`, configuration files,
-normalized output diffs, a summary table, and a build/input SHA-256 manifest.
-The complete 2/4/8/16-core Kmeans rows, including the 16-core rerun after the
-Bayes-exposed sequencer fix in `382f4cb`, are consolidated in:
+normalized output diffs, a summary table, and an input SHA-256 manifest.
+The complete same-SHA Kmeans matrix is also consolidated in:
 
 ```text
-results/riscv_stamp_uniform_2_4_8_16_382f4cb_20261214/
+results/riscv_final_6f764d3_20261214/matrix_summary.tsv
 ```
 
 ## Scope

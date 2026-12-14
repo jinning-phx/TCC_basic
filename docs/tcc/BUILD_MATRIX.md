@@ -2,7 +2,7 @@
 
 | Target | ISA | TCC protocol | Status |
 |---|---|---|---|
-| `build/X86_TCC_OPT/gem5.opt` | x86-64 | `TCC_OPT` | Shared-core regression passed at final RISC-V matrix commit `382f4cb` |
+| `build/X86_TCC_OPT/gem5.opt` | x86-64 | `TCC_OPT` | Shared-core regression passed at verified source commit `6f764d3` |
 | `build/RISCV_TCC/gem5.opt` | RV64 | `TCC` | Built; expanded semantic suite passed |
 | `build/RISCV_TCC_OPT/gem5.opt` | RV64 | `TCC_OPT` | Built; expanded semantic suite passed |
 | `build/RISCV_TCC_ADAPT/gem5.opt` | RV64 | `TCC_ADAPT` | Built; expanded semantic suite passed |
@@ -60,19 +60,20 @@ The rebuilt x86 target passed:
 - `sem_fp_checkpoint`: FP control/status and RFLAGS checkpoint restoration
 
 The final regression results are in
-`results/x86_targeted_atomics_uniform_382f4cb_20261214/`.
+`results/riscv_final_6f764d3_20261214/x86/`.
 
 ## RISC-V application regression
 
 All eight STAMP applications passed at 2, 4, 8, and 16 cores on all three
 RISC-V protocols. The combined matrix has 104 data rows: 96 multi-core passes,
 eight one-core references, and zero failures. Every 16-core point was checked
-to have all 16 transaction sequencers active. SSCA2 includes a compact-graph
-structure oracle and deterministic outgoing-adjacency checksum.
+to have all 16 transaction sequencers active, and every matrix row used the
+same source commit `6f764d3`. SSCA2 includes a compact-graph structure oracle
+and deterministic outgoing-adjacency checksum.
 
 The 16-core runs exposed a pending compatibility-write versus commit-token
 serialization race on Bayes. Commit `382f4cb` fixed the shared sequencer path;
-all 24 sixteen-core application/protocol points were then rerun successfully.
+all matrix points were then rebuilt and rerun successfully from the final
+verified source commit.
 See [`RISCV_STAMP_SCALEOUT_20261213.md`](RISCV_STAMP_SCALEOUT_20261213.md)
-and
-`results/riscv_stamp_uniform_2_4_8_16_382f4cb_20261214/README.md`.
+and `results/riscv_final_6f764d3_20261214/README.md`.

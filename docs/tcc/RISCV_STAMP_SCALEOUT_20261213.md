@@ -1,4 +1,4 @@
-# RISC-V STAMP Application Matrix (2026-12-13; final uniform update 2026-12-14)
+# RISC-V STAMP Application Matrix (final same-SHA run 2026-12-14)
 
 ## Result
 
@@ -21,7 +21,9 @@ change any application oracle.
 
 The final matrix contains 104 rows: 96 multi-core passes, eight one-core
 references, and no failures. Every 16-core point confirms that all 16
-transaction sequencers executed at least one commit.
+transaction sequencers executed at least one commit. All 104 rows were
+generated from source commit `6f764d3`, tagged
+`riscv-tcc-verified-20261214`.
 
 ## Core-count rationale
 
@@ -35,7 +37,8 @@ transaction sequencers executed at least one commit.
 The 16-core Bayes runs exposed a race between an in-flight compatibility write
 and another core's commit-token acquisition. Commit `382f4cb` adds pending
 compatibility-write tracking and token-acquisition serialization. All 24
-sixteen-core application/protocol points pass after the fix.
+sixteen-core application/protocol points, and the complete 104-row matrix, pass
+after the fix from the final verified source commit.
 
 ## SSCA2 correctness repair
 
@@ -67,17 +70,19 @@ endpoint ranges, and a deterministic outgoing-adjacency checksum.
 ## Evidence
 
 - Combined uniform matrix:
-  `results/riscv_stamp_uniform_2_4_8_16_382f4cb_20261214/`
-- 2/4/8-core raw evidence:
-  `results/riscv_stamp_final_589c0ba_20261213/`
-- 16-core raw evidence:
-  `results/riscv_stamp_16core_382f4cb_20261214/`
+  `results/riscv_final_6f764d3_20261214/matrix_summary.tsv`
+- Source/binary/input provenance:
+  `results/riscv_final_6f764d3_20261214/final_manifest.txt`
+- Representative raw evidence:
+  `results/riscv_final_6f764d3_20261214/stamp/representative/`
+- Scale-out raw evidence:
+  `results/riscv_final_6f764d3_20261214/stamp/scaleout/`
 
-The combined directory contains `summary.tsv`, `16core_summary.tsv`,
-`core_activity_16core.tsv`, and a README. Raw result sets contain consoles,
-`stats.txt`, configuration files, summary tables, and binary/input manifests.
-The combined summary has 104 data rows: 96 multi-core passes, eight one-core
-references, and zero failures.
+The final directory contains `matrix_summary.tsv`, `core_activity.tsv`,
+`final_manifest.txt`, and a README. Raw result sets contain consoles,
+`stats.txt`, configuration files, and per-run manifests. The combined summary
+has 104 data rows: 96 multi-core passes, eight one-core references, and zero
+failures.
 
 ## Reproduction
 

@@ -1,4 +1,4 @@
-# RISC-V Representative STAMP Matrix (2026-12-13; final update 2026-12-14)
+# RISC-V Representative STAMP Matrix (final same-SHA run 2026-12-14)
 
 ## Scope
 
@@ -63,15 +63,13 @@ application oracle.
 ## Evidence
 
 ```text
-results/riscv_stamp_uniform_2_4_8_16_382f4cb_20261214/
-results/riscv_stamp_16core_382f4cb_20261214/representative/
+results/riscv_final_6f764d3_20261214/stamp/representative/
 ```
 
-The 2/4/8-core rows come from
-`results/riscv_stamp_final_589c0ba_20261213/representative/`; the 16-core rows
-were rerun after commit `382f4cb`. The result directories contain raw consoles,
-`stats.txt`, configuration files, build/input manifests, and normalized
-application oracles.
+All 2/4/8/16-core rows were rerun from source commit `6f764d3`, tagged
+`riscv-tcc-verified-20261214`. The result directory contains raw consoles,
+`stats.txt`, configuration files, input manifests, and normalized application
+oracles.
 
 ## Reproduction
 
