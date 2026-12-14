@@ -28,6 +28,7 @@ std::map<Addr, TCCSequencer *> TCCSequencer::s_compat_rmw_owners;
 namespace
 {
 std::set<Addr> protocolAuthoritativeLines;
+std::map<const Packet*, Addr> compatibilityWriteLines;
 
 uint64_t
 checkedBoundAdd(uint64_t lhs, uint64_t rhs, const char *component)
@@ -254,6 +255,9 @@ TCCSequencer::TCCSequencer(const Params &p)
       ADD_STAT(m_tcc_network_waits, "commit packet transmission waits"),
       ADD_STAT(m_tcc_network_blocked_requests,
                "CPU data requests blocked by another overflow network hold"),
+      ADD_STAT(m_tcc_compat_write_token_stalls,
+               "nontransactional writes deferred because the commit-token "
+               "holder read the same line"),
       ADD_STAT(m_tcc_write_through_bytes,
                "overflow bytes acknowledged by the Ruby Directory memory path"),
       ADD_STAT(m_tcc_write_through_acks,
@@ -1524,6 +1528,23 @@ TCCSequencer::tryAcquireCommitToken()
         m_token_wait_active = true;
         m_token_wait_start_tick = curTick();
     }
+    for (const auto &[line, version] : m_read_versions) {
+        for (const auto &entry : compatibilityWriteLines) {
+            if (line == entry.second) {
+                ++m_tcc_commit_retries;
+                return false;
+            }
+        }
+    }
+    for (const auto &[line, version] : m_read_victim) {
+        for (const auto &entry : compatibilityWriteLines) {
+            if (line == entry.second) {
+                ++m_tcc_commit_retries;
+                return false;
+            }
+        }
+    }
+
     if (!m_ruby_system->tccAcquireCommit(m_version)) {
         recordTokenBlocker(m_ruby_system->tccCommitBlocker(m_version));
         ++m_tcc_commit_retries;
@@ -1611,7 +1632,8 @@ TCCSequencer::tccRetryOverflowRequest()
     // RubySystem invokes this callback whenever commit-token state changes.
     // It historically woke capacity-overflow requests; bounded-retry recovery
     // uses the same Ruby retry path while keeping distinct accounting/state.
-    if (m_overflow_waiting || m_retry_bound_recovery_waiting)
+    if (m_overflow_waiting || m_retry_bound_recovery_waiting ||
+        m_compat_write_waiting)
         trySendRetries();
 }
 
@@ -1914,6 +1936,21 @@ TCCSequencer::makeRequest(PacketPtr pkt)
         m_ruby_system->tccRegisterSharer(
             lineAddress(pkt->getAddr()), m_version);
 
+    if (!m_tm_active && !pkt->req->isInstFetch() &&
+        (pkt->isWrite() || pkt->req->isReadModifyWrite() ||
+         pkt->req->isLockedRMW() || pkt->isAtomicOp() ||
+         pkt->req->isSwap())) {
+        const Addr line = lineAddress(pkt->getAddr());
+        for (const auto &[id, sequencer] : s_by_context) {
+            if (sequencer != this && sequencer->tccCommitTokenReads(line)) {
+                m_compat_write_waiting = true;
+                ++m_tcc_compat_write_token_stalls;
+                return RequestStatus_BufferFull;
+            }
+        }
+        m_compat_write_waiting = false;
+    }
+
     if (!m_tm_active &&
         (pkt->req->isLockedRMW() || pkt->isAtomicOp() ||
          pkt->req->isSwap())) {
@@ -1943,6 +1980,8 @@ TCCSequencer::makeRequest(PacketPtr pkt)
                 s_compat_rmw_owners.erase(line);
                 for (const auto &entry : s_by_context)
                     entry.second->trySendRetries();
+            } else if (status == RequestStatus_Issued) {
+                compatibilityWriteLines[pkt] = line;
             }
             return status;
         }
@@ -1977,11 +2016,20 @@ TCCSequencer::makeRequest(PacketPtr pkt)
         // The write half must retain ownership acquired by the read half.
         if (owner == s_compat_rmw_owners.end() || owner->second != this)
             return RequestStatus_BufferFull;
-        return Sequencer::makeRequest(pkt);
+        const RequestStatus status = Sequencer::makeRequest(pkt);
+        if (status == RequestStatus_Issued)
+            compatibilityWriteLines[pkt] = lineAddress(pkt->getAddr());
+        return status;
     }
 
-    if (!m_tm_active || pkt->req->isInstFetch())
-        return Sequencer::makeRequest(pkt);
+    if (!m_tm_active || pkt->req->isInstFetch()) {
+        const RequestStatus status = Sequencer::makeRequest(pkt);
+        if (status == RequestStatus_Issued &&
+            (pkt->isWrite() || pkt->isAtomicOp() || pkt->req->isSwap())) {
+            compatibilityWriteLines[pkt] = lineAddress(pkt->getAddr());
+        }
+        return status;
+    }
 
     fatal_if(m_commit_waiting,
              "Transactional data access after TCOMMIT: core=%u tx=%llu "
@@ -2173,11 +2221,16 @@ TCCSequencer::tccPostDataAccess(
         // through Directory state W and the real memory request queue.  Do not
         // bypass Ruby with a functional physical-memory write here.
         const Addr line = lineAddress(pkt->getAddr());
+        compatibilityWriteLines.erase(pkt);
         m_ruby_system->tccBumpVersion(line);
         ++m_tcc_foreign_write_events;
         for (const auto &[id, sequencer] : s_by_context) {
             if (sequencer != this)
                 sequencer->tccObserveForeignWrite(line);
+        }
+        for (const auto &[id, sequencer] : s_by_context) {
+            if (sequencer != this)
+                sequencer->tccNotifyCommitReady();
         }
         // This callback runs only after the successful Ruby write has updated
         // the DataBlock.  It is therefore the nontransactional store's trace
@@ -5223,6 +5276,7 @@ TCCSequencer::clearTransaction(bool committed)
     m_retry_bound_recovery_commit_seen = false;
     m_overflow_waiting = false;
     m_network_waiting = false;
+    m_compat_write_waiting = false;
     m_overflow_quiescence_retry_scheduled = false;
     m_read_overflowed = false;
     m_write_overflowed = false;

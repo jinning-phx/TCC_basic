@@ -63,6 +63,11 @@ class TCCSequencer : public Sequencer
     bool tmCommitWaiting() const
     { return m_tm_active && m_commit_waiting; }
     bool tmCommitTokenAcquired() const { return m_commit_token_acquired; }
+    bool tccCommitTokenReads(Addr line) const
+    {
+        return m_tm_active && m_commit_token_acquired &&
+               readSetContains(line);
+    }
     /** Verification-only observation of the prepared-before-token gate. */
     bool tccTestPretokenDelayActive() const
     { return m_test_pretoken_delay_active; }
@@ -386,6 +391,7 @@ class TCCSequencer : public Sequencer
     bool m_retry_bound_recovery_commit_seen = false;
     bool m_overflow_waiting = false;
     bool m_network_waiting = false;
+    bool m_compat_write_waiting = false;
     bool m_overflow_quiescence_retry_scheduled = false;
     bool m_read_overflowed = false;
     bool m_write_overflowed = false;
@@ -603,6 +609,7 @@ class TCCSequencer : public Sequencer
     statistics::Scalar m_tcc_timestamp_max_wait_cycles;
     statistics::Scalar m_tcc_network_waits;
     statistics::Scalar m_tcc_network_blocked_requests;
+    statistics::Scalar m_tcc_compat_write_token_stalls;
     statistics::Scalar m_tcc_write_through_bytes;
     statistics::Scalar m_tcc_write_through_acks;
     statistics::Scalar m_tcc_write_through_stalls;
