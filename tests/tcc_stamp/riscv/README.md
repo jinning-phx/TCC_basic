@@ -24,7 +24,7 @@ tests/tcc_stamp/riscv/run_representative.sh
 ```
 
 The combined runner covers Kmeans, Labyrinth, Intruder, and Yada on one core
-and on all three protocol variants at 2, 4, and 8 cores. Each application uses
+and on all three protocol variants at 2, 4, 8, and 16 cores. Each application uses
 its own output or completion oracle.
 
 Run the Bayes/Genome/SSCA2/Vacation scale-out matrix:
@@ -33,9 +33,13 @@ Run the Bayes/Genome/SSCA2/Vacation scale-out matrix:
 tests/tcc_stamp/riscv/run_scaleout.sh
 ```
 
-Those applications pass at 2, 4, and 8 cores on all three protocols. SSCA2's
-oracle checks graph totals, prefix indexes, endpoint ranges, and a deterministic
-outgoing-adjacency checksum.
+Those applications pass at 2, 4, 8, and 16 cores on all three protocols.
+SSCA2's oracle checks graph totals, prefix indexes, endpoint ranges, and a
+deterministic outgoing-adjacency checksum.
+
+Both combined runners default to `RISCV_STAMP_CPUS="2 4 8 16"`. The final
+summary is
+`results/riscv_stamp_uniform_2_4_8_16_382f4cb_20261214/`.
 
 Set `RISCV_STAMP_APPS` to run a subset:
 

@@ -1,4 +1,4 @@
-# RISC-V TCC Validation (2026-12-13)
+# RISC-V TCC Validation (2026-12-13; final update 2026-12-14)
 
 ## Build matrix
 
@@ -35,9 +35,12 @@ and use the instruction-form m5op ABI from
 
 Independent suite results:
 
-- `results/riscv_tcc_semantics_final_589c0ba_20261213/RISCV_TCC`: PASS
-- `results/riscv_tcc_semantics_final_589c0ba_20261213/RISCV_TCC_OPT`: PASS
-- `results/riscv_tcc_semantics_final_589c0ba_20261213/RISCV_TCC_ADAPT`: PASS
+- `results/riscv_tcc_semantics_uniform_382f4cb_20261214_r2/RISCV_TCC`: PASS
+- `results/riscv_tcc_semantics_uniform_382f4cb_20261214_r2/RISCV_TCC_OPT`: PASS
+- `results/riscv_tcc_semantics_uniform_382f4cb_20261214_r2/RISCV_TCC_ADAPT`: PASS
+
+This is 19 semantic tests on each of the three final protocol binaries, for 57
+successful runs in total.
 
 Counter checks confirm that the tests exercise the intended paths rather than
 only printing guest `PASS` text:
@@ -67,7 +70,7 @@ The two-core tests cover conflicting AMO and LR/SC commits.
 
 All eight STAMP applications were cross-compiled as static RV64 TCC binaries
 and passed their application oracles on all three protocol variants at 2, 4,
-and 8 cores:
+8, and 16 cores:
 
 - Bayes: exact score match against the one-core reference;
 - Genome: exact gene reconstruction;
@@ -79,13 +82,27 @@ and 8 cores:
 - Vacation: table invariants passed;
 - Yada: final mesh valid with zero bad triangles.
 
-Kmeans also passed all three protocols at 16 cores.
+The final combined matrix therefore contains 8 applications × 3 protocols × 4
+core counts = 96 multi-core application runs, plus eight one-core references.
+All 96 runs pass and every one of the 24 sixteen-core points records activity
+on all 16 transaction sequencers.
 
-Detailed evidence and counts are in
+Bayes initially exposed `Nontransactional write hit a TCC commit-permission
+holder` at 16 cores. This was a real shared-sequencer race, not an application
+oracle failure: a compatibility write already in flight could complete after
+another core acquired commit permission. Commit `382f4cb` tracks pending
+compatibility writes, blocks new overlapping writes while a token holder has
+the line in its read set, and delays token acquisition until pending writes
+finish. All 16-core points were rerun after this fix.
+
+The combined final matrix is
+`results/riscv_stamp_uniform_2_4_8_16_382f4cb_20261214/`. It has 104 data rows:
+96 multi-core passes, eight one-core references, and zero failures. Detailed
+oracles and counts are in
 [RISCV_STAMP_SCALEOUT_20261213.md](RISCV_STAMP_SCALEOUT_20261213.md).
 The representative four-application record is in
 [RISCV_STAMP_REPRESENTATIVE_20261213.md](RISCV_STAMP_REPRESENTATIVE_20261213.md).
-The focused Kmeans record is in
+The historical focused Kmeans record is in
 [RISCV_STAMP_KMEANS_20261213.md](RISCV_STAMP_KMEANS_20261213.md).
 
 The earlier SSCA2 `sysmalloc` assertion was traced to underestimated edge-array
@@ -106,3 +123,7 @@ nice -n 19 tests/tcc_semantics/riscv/run_riscv_matrix.sh \
 tests/tcc_stamp/riscv/run_representative.sh
 tests/tcc_stamp/riscv/run_scaleout.sh
 ```
+
+The STAMP runners default to `2 4 8 16` cores and the RISC-V semantic runner
+can reuse verified prebuilt test binaries with `RISCV_SKIP_BUILD=1` and
+`RISCV_TEST_BIN_DIR=/path/to/bin`.

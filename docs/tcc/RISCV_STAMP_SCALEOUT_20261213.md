@@ -1,26 +1,27 @@
-# RISC-V STAMP Application Matrix (2026-12-13)
+# RISC-V STAMP Application Matrix (2026-12-13; final uniform update 2026-12-14)
 
 ## Result
 
-All eight STAMP applications passed their application oracle at 2, 4, and 8
-cores on `TCC`, `TCC_OPT`, and `TCC_ADAPT`:
+All eight STAMP applications passed their application oracle at 2, 4, 8, and
+16 cores on `TCC`, `TCC_OPT`, and `TCC_ADAPT`:
 
-| Application | 2 cores | 4 cores | 8 cores | Oracle |
-|---|---:|---:|---:|---|
-| Bayes | PASS | PASS | PASS | exact score `-129.853317` |
-| Genome | PASS | PASS | PASS | `Sequence matches gene: yes` |
-| Intruder | PASS | PASS | PASS | detected attacks equal generated attacks |
-| Kmeans | PASS | PASS | PASS | cluster centers within `1e-5` of 1-core |
-| Labyrinth | PASS | PASS | PASS | application verification passed |
-| SSCA2 | PASS | PASS | PASS | compact graph structure, counts, and adjacency checksum |
-| Vacation | PASS | PASS | PASS | table check completed |
-| Yada | PASS | PASS | PASS | final mesh valid, zero bad triangles |
+| Application | 2 cores | 4 cores | 8 cores | 16 cores | Oracle |
+|---|---:|---:|---:|---:|---|
+| Bayes | PASS | PASS | PASS | PASS | exact score `-129.853317` |
+| Genome | PASS | PASS | PASS | PASS | `Sequence matches gene: yes` |
+| Intruder | PASS | PASS | PASS | PASS | detected attacks equal generated attacks |
+| Kmeans | PASS | PASS | PASS | PASS | cluster centers within `1e-5` of 1-core |
+| Labyrinth | PASS | PASS | PASS | PASS | application verification passed |
+| SSCA2 | PASS | PASS | PASS | PASS | compact graph structure, counts, and adjacency checksum |
+| Vacation | PASS | PASS | PASS | PASS | table check completed |
+| Yada | PASS | PASS | PASS | PASS | final mesh valid, zero bad triangles |
 
 Each cell represents all three protocol variants. Protocol selection does not
 change any application oracle.
 
-Kmeans was additionally validated at 16 cores on all three protocols. Its four
-cluster centers matched the one-core reference within `1e-5`.
+The final matrix contains 104 rows: 96 multi-core passes, eight one-core
+references, and no failures. Every 16-core point confirms that all 16
+transaction sequencers executed at least one commit.
 
 ## Core-count rationale
 
@@ -28,8 +29,13 @@ cluster centers matched the one-core reference within `1e-5`.
 - 4 cores checks that phase barriers, commit ordering, and fairness remain
   valid with more than one conflicting peer.
 - 8 cores stresses higher conflict density and resource reuse.
-- 16 cores was applied to Kmeans as a representative high-contention point; it
-  is not yet claimed for every application.
+- 16 cores applies the same standard to all eight applications and all three
+  protocols, rather than using one application as a representative point.
+
+The 16-core Bayes runs exposed a race between an in-flight compatibility write
+and another core's commit-token acquisition. Commit `382f4cb` adds pending
+compatibility-write tracking and token-acquisition serialization. All 24
+sixteen-core application/protocol points pass after the fix.
 
 ## SSCA2 correctness repair
 
@@ -47,8 +53,8 @@ or TCC-model limitation. Three independent application bugs were fixed:
    non-final chunk. It now includes that element in the local chunk total.
 
 The scale-8 workload was then validated by both the TCC application oracle and
-an AddressSanitizer build. All ten final runs (one core reference plus three
-protocols at 2, 4, and 8 cores) report:
+an AddressSanitizer build. All 13 final runs (one core reference plus three
+protocols at 2, 4, 8, and 16 cores) report:
 
 ```text
 vertices=256 edges=1516 directed=900 implied=564
@@ -60,16 +66,18 @@ endpoint ranges, and a deterministic outgoing-adjacency checksum.
 
 ## Evidence
 
-- Complete fresh matrix at final SHA `589c0ba`:
+- Combined uniform matrix:
+  `results/riscv_stamp_uniform_2_4_8_16_382f4cb_20261214/`
+- 2/4/8-core raw evidence:
   `results/riscv_stamp_final_589c0ba_20261213/`
-- Kmeans/Labyrinth/Intruder/Yada raw evidence:
-  `results/riscv_stamp_final_589c0ba_20261213/representative/`
-- Bayes/Genome/SSCA2/Vacation raw evidence:
-  `results/riscv_stamp_final_589c0ba_20261213/scaleout/`
+- 16-core raw evidence:
+  `results/riscv_stamp_16core_382f4cb_20261214/`
 
-Each result set contains raw consoles, `stats.txt`, configuration files,
-summary tables, and binary/input manifests. The combined final summary has 83
-data rows: 75 multi-core passes, eight one-core references, and zero failures.
+The combined directory contains `summary.tsv`, `16core_summary.tsv`,
+`core_activity_16core.tsv`, and a README. Raw result sets contain consoles,
+`stats.txt`, configuration files, summary tables, and binary/input manifests.
+The combined summary has 104 data rows: 96 multi-core passes, eight one-core
+references, and zero failures.
 
 ## Reproduction
 

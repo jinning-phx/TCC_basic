@@ -62,6 +62,12 @@ results/riscv_stamp_final_589c0ba_20261213/representative/kmeans/
 
 The directory includes raw console logs, `stats.txt`, configuration files,
 normalized output diffs, a summary table, and a build/input SHA-256 manifest.
+The complete 2/4/8/16-core Kmeans rows, including the 16-core rerun after the
+Bayes-exposed sequencer fix in `382f4cb`, are consolidated in:
+
+```text
+results/riscv_stamp_uniform_2_4_8_16_382f4cb_20261214/
+```
 
 ## Scope
 

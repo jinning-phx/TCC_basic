@@ -1,4 +1,4 @@
-# RISC-V Representative STAMP Matrix (2026-12-13)
+# RISC-V Representative STAMP Matrix (2026-12-13; final update 2026-12-14)
 
 ## Scope
 
@@ -22,7 +22,8 @@ cross compiler and `M5_LIBS=` because the TCC backend uses only inline m5ops.
 For each application:
 
 1. `RISCV_TCC_OPT` on one core produced the reference behavior.
-2. `RISCV_TCC`, `RISCV_TCC_OPT`, and `RISCV_TCC_ADAPT` ran on 2, 4, and 8 cores.
+2. `RISCV_TCC`, `RISCV_TCC_OPT`, and `RISCV_TCC_ADAPT` ran on 2, 4, 8, and
+   16 cores.
 3. The application-specific oracle was checked.
 4. Commits, aborts, conflict aborts, and `simTicks` were recorded.
 
@@ -37,12 +38,12 @@ Application-specific checks:
 
 ## Results
 
-| App | 2 cores | 4 cores | 8 cores |
-|---|---:|---:|---:|
-| Kmeans | PASS | PASS | PASS |
-| Labyrinth | PASS | PASS | PASS |
-| Intruder | PASS | PASS | PASS |
-| Yada | PASS | PASS | PASS |
+| App | 2 cores | 4 cores | 8 cores | 16 cores |
+|---|---:|---:|---:|---:|
+| Kmeans | PASS | PASS | PASS | PASS |
+| Labyrinth | PASS | PASS | PASS | PASS |
+| Intruder | PASS | PASS | PASS | PASS |
+| Yada | PASS | PASS | PASS | PASS |
 
 Every cell represents all three protocol variants. Exact commit, abort, and
 tick counts are in the result `summary.tsv`.
@@ -62,11 +63,15 @@ application oracle.
 ## Evidence
 
 ```text
-results/riscv_stamp_final_589c0ba_20261213/representative/
+results/riscv_stamp_uniform_2_4_8_16_382f4cb_20261214/
+results/riscv_stamp_16core_382f4cb_20261214/representative/
 ```
 
-The directory contains raw consoles, `stats.txt`, configuration files, build
-logs, a combined `summary.tsv`, and binary/input SHA-256 manifests.
+The 2/4/8-core rows come from
+`results/riscv_stamp_final_589c0ba_20261213/representative/`; the 16-core rows
+were rerun after commit `382f4cb`. The result directories contain raw consoles,
+`stats.txt`, configuration files, build/input manifests, and normalized
+application oracles.
 
 ## Reproduction
 
