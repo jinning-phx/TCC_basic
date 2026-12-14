@@ -8,8 +8,10 @@ out=${1:-"$repo/results/riscv_stamp_kmeans.$(date +%Y%m%d-%H%M%S)"}
 input="$repo/results/riscv_stamp_inputs/kmeans/color100"
 cpus_values=${RISCV_STAMP_CPUS:-"2 4 8 16"}
 read -r -a cpu_list <<<"$cpus_values"
+skip_build=${RISCV_SKIP_BUILD:-0}
 
-if ! command -v "${cross}gcc" >/dev/null 2>&1; then
+if [[ $skip_build != 1 ]] &&
+   ! command -v "${cross}gcc" >/dev/null 2>&1; then
     if [[ -x /tmp/riscv-toolchain/usr/bin/${cross}gcc ]]; then
         export PATH="/tmp/riscv-toolchain/usr/bin:$PATH"
         tool_lib=/tmp/riscv-toolchain/usr/lib/x86_64-linux-gnu
@@ -28,13 +30,15 @@ gzip -dc "$repo/stamp/kmeans/inputs/color100.gz" >"$input.tmp" || {
 }
 mv "$input.tmp" "$input" || exit 2
 
-LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-} \
-    make -B -C "$repo/stamp/kmeans" -f ../common/Makefile.tcc \
-    CC="${cross}gcc" LD="${cross}gcc" M5_LIBS= GEM5_ROOT="$repo" \
-    >"$out/build.log" 2>&1 || {
-        echo "FAIL Kmeans RISC-V build (see $out/build.log)" >&2
-        exit 2
-    }
+if [[ $skip_build != 1 ]]; then
+    LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-} \
+        make -B -C "$repo/stamp/kmeans" -f ../common/Makefile.tcc \
+        CC="${cross}gcc" LD="${cross}gcc" M5_LIBS= GEM5_ROOT="$repo" \
+        >"$out/build.log" 2>&1 || {
+            echo "FAIL Kmeans RISC-V build (see $out/build.log)" >&2
+            exit 2
+        }
+fi
 
 binary="$repo/stamp/kmeans/kmeans.tcc"
 if [[ ! -x "$binary" ]]; then
@@ -44,7 +48,11 @@ fi
 
 {
     printf 'commit=%s\n' "$(git -C "$repo" rev-parse HEAD)"
-    printf 'compiler=%s\n' "$("${cross}gcc" --version | head -n 1)"
+    if [[ $skip_build == 1 ]]; then
+        printf 'compiler=prebuilt\n'
+    else
+        printf 'compiler=%s\n' "$("${cross}gcc" --version | head -n 1)"
+    fi
     sha256sum "$binary" "$input"
 } >"$out/manifest.txt"
 
