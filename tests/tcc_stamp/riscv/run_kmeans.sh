@@ -6,6 +6,8 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)
 cross=${RISCV_CROSS_COMPILE:-riscv64-linux-gnu-}
 out=${1:-"$repo/results/riscv_stamp_kmeans.$(date +%Y%m%d-%H%M%S)"}
 input="$repo/results/riscv_stamp_inputs/kmeans/color100"
+cpus_values=${RISCV_STAMP_CPUS:-"2 4 8 16"}
+read -r -a cpu_list <<<"$cpus_values"
 
 if ! command -v "${cross}gcc" >/dev/null 2>&1; then
     if [[ -x /tmp/riscv-toolchain/usr/bin/${cross}gcc ]]; then
@@ -124,10 +126,41 @@ stat_value()
         END { print sum + 0 }' "$file"
 }
 
+append_core_activity()
+{
+    local target=$1
+    local cpus=$2
+    local dir=$3
+    awk -v target="$target" -v cpus="$cpus" '
+        $1 ~ /^system\.ruby\.l1_cntrl[0-9]+\.sequencer\.m_tm_commits$/ {
+            value = $2 + 0
+            configured++
+            total += value
+            if (value > 0)
+                active++
+            if (configured == 1 || value < minimum)
+                minimum = value
+            if (configured == 1 || value > maximum)
+                maximum = value
+        }
+        END {
+            if (configured == 0) {
+                minimum = 0
+                maximum = 0
+            }
+            printf "kmeans\t%s\t%s\t%d\t%d\t%d\t%d\t%d\n",
+                   target, cpus, active, configured,
+                   minimum, maximum, total
+        }' "$dir/stats.txt" >>"$core_activity"
+}
+
 failures=0
 summary="$out/summary.tsv"
 printf 'target\tcpus\tsimTicks\tcommits\taborts\tconflict_aborts\toutput_match\n' \
     >"$summary"
+core_activity="$out/core_activity.tsv"
+printf 'app\ttarget\tcpus\tactive_cores\tconfigured_cores\tmin_commits\tmax_commits\ttotal_commits\n' \
+    >"$core_activity"
 
 reference="$out/RISCV_TCC_OPT-p1"
 if run_app RISCV_TCC_OPT 1 "$reference"; then
@@ -138,11 +171,12 @@ if run_app RISCV_TCC_OPT 1 "$reference"; then
         "$(stat_value "$reference/stats.txt" .m_tm_aborts)" \
         "$(stat_value "$reference/stats.txt" .m_tm_conflict_aborts)" \
         reference >>"$summary"
+    append_core_activity RISCV_TCC_OPT 1 "$reference"
 else
     failures=$((failures + 1))
 fi
 
-for cpus in 2 4 8 16; do
+for cpus in "${cpu_list[@]}"; do
     for target in RISCV_TCC RISCV_TCC_OPT RISCV_TCC_ADAPT; do
         dir="$out/$target-p$cpus"
         if ! run_app "$target" "$cpus" "$dir"; then
@@ -171,6 +205,7 @@ for cpus in 2 4 8 16; do
             "$(stat_value "$dir/stats.txt" .m_tm_aborts)" \
             "$(stat_value "$dir/stats.txt" .m_tm_conflict_aborts)" \
             "$match" >>"$summary"
+        append_core_activity "$target" "$cpus" "$dir"
     done
 done
 

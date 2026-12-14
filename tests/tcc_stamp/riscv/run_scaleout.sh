@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Validate Bayes, Genome, SSCA2, and Vacation on RISC-V TCC at 2/4/8 cores.
+# Validate Bayes, Genome, SSCA2, and Vacation on RISC-V TCC.
 set -uo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -7,6 +7,8 @@ cross=${RISCV_CROSS_COMPILE:-riscv64-linux-gnu-}
 out=${1:-"$repo/results/riscv_stamp_scaleout.$(date +%Y%m%d-%H%M%S)"}
 apps=${RISCV_STAMP_APPS:-"bayes genome ssca2 vacation"}
 read -r -a app_list <<<"$apps"
+cpus_values=${RISCV_STAMP_CPUS:-"2 4 8 16"}
+read -r -a cpu_list <<<"$cpus_values"
 
 if ! command -v "${cross}gcc" >/dev/null 2>&1; then
     if [[ -x /tmp/riscv-toolchain/usr/bin/${cross}gcc ]]; then
@@ -162,9 +164,41 @@ append_summary()
         "$result" >>"$summary"
 }
 
+append_core_activity()
+{
+    local app=$1
+    local target=$2
+    local cpus=$3
+    local dir=$4
+    awk -v app="$app" -v target="$target" -v cpus="$cpus" '
+        $1 ~ /^system\.ruby\.l1_cntrl[0-9]+\.sequencer\.m_tm_commits$/ {
+            value = $2 + 0
+            configured++
+            total += value
+            if (value > 0)
+                active++
+            if (configured == 1 || value < minimum)
+                minimum = value
+            if (configured == 1 || value > maximum)
+                maximum = value
+        }
+        END {
+            if (configured == 0) {
+                minimum = 0
+                maximum = 0
+            }
+            printf "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\n",
+                   app, target, cpus, active, configured,
+                   minimum, maximum, total
+        }' "$dir/stats.txt" >>"$core_activity"
+}
+
 summary="$out/summary.tsv"
 printf 'app\ttarget\tcpus\tsimTicks\tcommits\taborts\tconflict_aborts\tresult\n' \
     >"$summary"
+core_activity="$out/core_activity.tsv"
+printf 'app\ttarget\tcpus\tactive_cores\tconfigured_cores\tmin_commits\tmax_commits\ttotal_commits\n' \
+    >"$core_activity"
 failures=0
 
 for app in "${app_list[@]}"; do
@@ -178,13 +212,14 @@ for app in "${app_list[@]}"; do
        validate_app "$app" "$reference/console.log" \
            "$reference/console.log"; then
         append_summary "$app" RISCV_TCC_OPT 1 "$reference" reference
+        append_core_activity "$app" RISCV_TCC_OPT 1 "$reference"
     else
         echo "FAIL $app 1-core oracle" >&2
         failures=$((failures + 1))
         continue
     fi
 
-    for cpus in 2 4 8; do
+    for cpus in "${cpu_list[@]}"; do
         for target in RISCV_TCC RISCV_TCC_OPT RISCV_TCC_ADAPT; do
             dir="$out/$app/$target-p$cpus"
             if run_app "$app" "$target" "$cpus" &&
@@ -192,6 +227,7 @@ for app in "${app_list[@]}"; do
                    "$reference/console.log"; then
                 echo "PASS $app $target ${cpus}c application oracle"
                 append_summary "$app" "$target" "$cpus" "$dir" PASS
+                append_core_activity "$app" "$target" "$cpus" "$dir"
             else
                 echo "FAIL $app $target ${cpus}-core oracle" >&2
                 failures=$((failures + 1))
