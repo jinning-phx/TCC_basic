@@ -5,12 +5,19 @@ set -uo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)
 gem5=${GEM5_BIN:-"$repo/build/RISCV_TCC_OPT/gem5.opt"}
 cross=${RISCV_CROSS_COMPILE:-riscv64-linux-gnu-}
+skip_build=${RISCV_SKIP_BUILD:-0}
+prebuilt=${RISCV_TEST_BIN_DIR:-}
 
 if [[ ! -x "$gem5" ]]; then
     echo "RISC-V gem5 binary not found: $gem5" >&2
     exit 2
 fi
-if ! command -v "${cross}gcc" >/dev/null 2>&1; then
+if [[ $skip_build == 1 ]]; then
+    if [[ ! -d "$prebuilt" ]]; then
+        echo "RISCV_TEST_BIN_DIR is required when RISCV_SKIP_BUILD=1" >&2
+        exit 2
+    fi
+elif ! command -v "${cross}gcc" >/dev/null 2>&1; then
     if [[ -x /tmp/riscv-toolchain/usr/bin/${cross}gcc ]]; then
         export PATH="/tmp/riscv-toolchain/usr/bin:$PATH"
         tool_lib=/tmp/riscv-toolchain/usr/lib/x86_64-linux-gnu
@@ -65,7 +72,11 @@ tests=(
 )
 
 for name in "${tests[@]}"; do
-    compile "$name" || exit 2
+    if [[ $skip_build == 1 ]]; then
+        ln -sf "$prebuilt/$name" "$out/bin/$name"
+    else
+        compile "$name" || exit 2
+    fi
 done
 
 failures=0
