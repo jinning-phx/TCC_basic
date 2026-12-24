@@ -152,7 +152,5 @@ counts `{2, 4, 8, 16}`.
 - [TCC_basic design document](docs/tcc/TCC_DESIGN.md)
 - [ISA adaptation contract](docs/tcc/ISA_CONTRACT.md)
 - [TCC conformance specification](docs/tcc/TCC_CONFORMANCE_SPEC.md)
-- [Semantic merge record](docs/tcc/SEMANTIC_MERGE_20261025.md)
-- [RISC-V validation report](docs/tcc/RISCV_VALIDATION_20261213.md)
-- [RISC-V STAMP application matrix](docs/tcc/RISCV_STAMP_SCALEOUT_20261213.md)
+- [Final validation matrix](docs/tcc/VALIDATION.md)
 - [Original gem5 documentation](README.gem5.md)
