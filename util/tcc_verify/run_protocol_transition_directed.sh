@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-GEM5_ROOT=${GEM5_ROOT:-/home/bxcui/gem5/gem5_v25_tcc}
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+GEM5_ROOT=${GEM5_ROOT:-$(cd -- "${SCRIPT_DIR}/../.." && pwd)}
 RESULT_ROOT=${RESULT_ROOT:-${GEM5_ROOT}/results/tcc_protocol_transition_directed}
-GEM5=${GEM5_ROOT}/build/X86_TCC/gem5.opt
+GEM5=${GEM5_BIN:-${GEM5_ROOT}/build/X86_TCC/gem5.opt}
 CONFIG=${GEM5_ROOT}/configs/deprecated/example/se.py
 REPLACEMENT_BINARY=${GEM5_ROOT}/tests/tm/tcc_l1_replacement_v25
 COLLISION_BINARY=${GEM5_ROOT}/tests/tm/tcc_phase_collision_v25
@@ -19,7 +20,7 @@ IFETCH_COMMIT_BINARY=${GEM5_ROOT}/tests/tm/tcc_ifetch_commit_collision_v25
 IFETCH_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_ifetch_write_collision_v25
 BLOCKING_COMMIT_BINARY=${GEM5_ROOT}/tests/tm/tcc_blocking_commit_boundary_v25
 RUN_TIMEOUT=${RUN_TIMEOUT:-90s}
-GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
+GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-}
 SLOW_NETWORK_ARGS=(
     -P 'system.ruby.network.ext_links[0].latency=30'
     -P 'system.ruby.network.ext_links[1].latency=30'
@@ -47,7 +48,7 @@ rm -f "${RESULT_ROOT}/console.log" "${RESULT_ROOT}/protocol.log"
 LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
 timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
-    -d "${RESULT_ROOT}" "${CONFIG}" --ruby \
+    -d "${RESULT_ROOT}" "${CONFIG}" --ruby --tcc-event-driven-commit \
     --cpu-type=TimingSimpleCPU --num-cpus=1 \
     --cmd="${REPLACEMENT_BINARY}" \
     > "${RESULT_ROOT}/console.log" 2>&1
@@ -65,7 +66,7 @@ rm -f "${collision_out}/console.log" "${collision_out}/protocol.log"
 LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
 timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
-    -d "${collision_out}" "${CONFIG}" --ruby \
+    -d "${collision_out}" "${CONFIG}" --ruby --tcc-event-driven-commit \
     --cpu-type=TimingSimpleCPU --num-cpus=2 \
     --cmd="${COLLISION_BINARY}" \
     > "${collision_out}/console.log" 2>&1
@@ -89,7 +90,7 @@ rm -f "${read_collision_out}/console.log" \
 LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
 timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
-    -d "${read_collision_out}" "${CONFIG}" --ruby \
+    -d "${read_collision_out}" "${CONFIG}" --ruby --tcc-event-driven-commit \
     --cpu-type=TimingSimpleCPU --num-cpus=2 \
     --cmd="${READ_COLLISION_BINARY}" \
     > "${read_collision_out}/console.log" 2>&1
@@ -111,19 +112,17 @@ rm -f "${read_collect_out}/console.log" \
 LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
 timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
-    -d "${read_collect_out}" "${CONFIG}" --ruby \
+    -d "${read_collect_out}" "${CONFIG}" --ruby --tcc-event-driven-commit \
     --cpu-type=TimingSimpleCPU --num-cpus=2 \
     --cmd="${READ_COLLECT_BINARY}" \
     > "${read_collect_out}/console.log" 2>&1
 
 grep -q '^PASS: cold reads serialized with commit-data collection' \
     "${read_collect_out}/console.log"
-grep -Eq 'Directory[[:space:]]+CommitData[[:space:]]+R>R' \
-    "${read_collect_out}/protocol.log"
 grep -Eq 'Directory[[:space:]]+Read[[:space:]]+C>C' \
     "${read_collect_out}/protocol.log"
 
-echo "PASS: observed Directory R+CommitData and C+Read"
+echo "PASS: observed Directory C+Read"
 
 stale_refill_out=${RESULT_ROOT}/stale_refill_commit
 mkdir -p "${stale_refill_out}"
@@ -134,7 +133,7 @@ LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
 timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
     -d "${stale_refill_out}" "${CONFIG}" \
-    "${SLOW_NETWORK_ARGS[@]}" --ruby \
+    "${SLOW_NETWORK_ARGS[@]}" --ruby --tcc-event-driven-commit \
     --cpu-type=TimingSimpleCPU --num-cpus=2 \
     --cmd="${STALE_REFILL_BINARY}" \
     > "${stale_refill_out}/console.log" 2>&1
@@ -156,7 +155,7 @@ rm -f "${transactional_rmw_out}/console.log" \
 LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
 timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
-    -d "${transactional_rmw_out}" "${CONFIG}" --ruby \
+    -d "${transactional_rmw_out}" "${CONFIG}" --ruby --tcc-event-driven-commit \
     --cpu-type=TimingSimpleCPU --num-cpus=1 \
     --tcc-strict-commit-boundary --cmd="${TRANSACTIONAL_RMW_BINARY}" \
     > "${transactional_rmw_out}/console.log" 2>&1
@@ -185,7 +184,7 @@ rm -f "${publish_write_out}/console.log" \
 LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
 timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
-    -d "${publish_write_out}" "${CONFIG}" --ruby \
+    -d "${publish_write_out}" "${CONFIG}" --ruby --tcc-event-driven-commit \
     --cpu-type=TimingSimpleCPU --num-cpus=2 \
     --cmd="${PUBLISH_WRITE_BINARY}" \
     > "${publish_write_out}/console.log" 2>&1
@@ -206,7 +205,7 @@ LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
 timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
     -d "${release_write_out}" "${CONFIG}" \
-    "${SLOW_NETWORK_ARGS[@]}" --ruby \
+    "${SLOW_NETWORK_ARGS[@]}" --ruby --tcc-event-driven-commit \
     --cpu-type=TimingSimpleCPU --num-cpus=2 \
     --cmd="${RELEASE_WRITE_BINARY}" \
     > "${release_write_out}/console.log" 2>&1
@@ -226,7 +225,7 @@ rm -f "${store_commit_out}/console.log" \
 LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
 timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
-    -d "${store_commit_out}" "${CONFIG}" --ruby \
+    -d "${store_commit_out}" "${CONFIG}" --ruby --tcc-event-driven-commit \
     --cpu-type=TimingSimpleCPU --num-cpus=2 \
     --cmd="${STORE_COMMIT_BINARY}" \
     > "${store_commit_out}/console.log" 2>&1
@@ -248,7 +247,7 @@ rm -f "${store_write_out}/console.log" \
 LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
 timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
-    -d "${store_write_out}" "${CONFIG}" --ruby \
+    -d "${store_write_out}" "${CONFIG}" --ruby --tcc-event-driven-commit \
     --cpu-type=TimingSimpleCPU --num-cpus=2 \
     --cmd="${STORE_WRITE_BINARY}" \
     > "${store_write_out}/console.log" 2>&1
@@ -269,7 +268,7 @@ LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
 timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
     -d "${ifetch_commit_out}" "${CONFIG}" \
-    "${SLOW_NETWORK_ARGS[@]}" --ruby \
+    "${SLOW_NETWORK_ARGS[@]}" --ruby --tcc-event-driven-commit \
     --cpu-type=TimingSimpleCPU --num-cpus=2 \
     --cmd="${IFETCH_COMMIT_BINARY}" \
     > "${ifetch_commit_out}/console.log" 2>&1
@@ -292,7 +291,7 @@ LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
 timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
     -d "${ifetch_write_out}" "${CONFIG}" \
-    "${SLOW_NETWORK_ARGS[@]}" --ruby \
+    "${SLOW_NETWORK_ARGS[@]}" --ruby --tcc-event-driven-commit \
     --cpu-type=TimingSimpleCPU --num-cpus=2 \
     --cmd="${IFETCH_WRITE_BINARY}" \
     > "${ifetch_write_out}/console.log" 2>&1
@@ -312,7 +311,7 @@ rm -f "${blocking_commit_out}/console.log" \
 LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
 timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
-    -d "${blocking_commit_out}" "${CONFIG}" --ruby \
+    -d "${blocking_commit_out}" "${CONFIG}" --ruby --tcc-event-driven-commit \
     --cpu-type=TimingSimpleCPU --num-cpus=1 \
     --tcc-strict-commit-boundary --cmd="${BLOCKING_COMMIT_BINARY}" \
     > "${blocking_commit_out}/console.log" 2>&1

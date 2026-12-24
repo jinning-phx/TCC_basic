@@ -2,12 +2,11 @@
 """Project concrete gem5 TCC_TRACE records into the abstract TCC history."""
 
 import argparse
-from collections import Counter
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
-
 
 TRACE_RE = re.compile(
     r"^\s*(?P<tick>\d+):\s+(?P<component>[^:]+):\s+"
@@ -30,6 +29,20 @@ EVENT_FIELDS = {
     "COMMIT_RELEASE_ACK": ("order", "line"),
     "COMMIT_END": (),
     "ABORT": ("reason",),
+}
+DIAGNOSTIC_EVENTS = {
+    "EXECUTION_DEADLINE_ABORT",
+    "FIFO_HANDOFF_DEADLINE_ABORT",
+    "FIFO_IDLE_HEAD_DEADLINE_ABORT",
+    "OVERFLOW_WRITE_ACK",
+    "OVERFLOW_WRITE_SENT",
+    "PREP_BUDGET_ABORT",
+    "PREP_READY",
+    "PREP_RETRY",
+    "PRETOKEN_TEST_PAUSE",
+    "PRETOKEN_TEST_RELEASE",
+    "RETRY_GAP_DEADLINE_MISS",
+    "TERMINAL_PRETOKEN_DEADLINE_ABORT",
 }
 DATA_EVENTS = {"LOAD", "STORE", "NON_TX_STORE"}
 NON_TRANSACTION_EVENTS = {"NON_TX_STORE"}
@@ -77,6 +90,8 @@ def project(lines, tracked_ranges=None, check_component=True):
     last_tick = None
     concrete_events = 0
     dropped_data_events = 0
+    ignored_diagnostic_events = 0
+    diagnostic_counts = Counter()
 
     for line_number, line in enumerate(lines, 1):
         if "TCC_TRACE" not in line:
@@ -103,21 +118,20 @@ def project(lines, tracked_ranges=None, check_component=True):
                 f"line {line_number}: invalid TCC_TRACE JSON: {error}"
             ) from error
         if not isinstance(event, dict):
-            raise ProjectionError(f"line {line_number}: payload is not an object")
+            raise ProjectionError(
+                f"line {line_number}: payload is not an object"
+            )
 
         kind = event.get("event")
-        if kind not in EVENT_FIELDS:
-            raise ProjectionError(f"line {line_number}: unknown event {kind!r}")
+        if kind not in EVENT_FIELDS and kind not in DIAGNOSTIC_EVENTS:
+            raise ProjectionError(
+                f"line {line_number}: unknown event {kind!r}"
+            )
         core = integer(event, "core", line_number)
         if core < 0:
-            raise ProjectionError(f"line {line_number}: invalid core identifier")
-        tx = None
-        if kind not in NON_TRANSACTION_EVENTS:
-            tx = integer(event, "tx", line_number)
-            if tx <= 0:
-                raise ProjectionError(
-                    f"line {line_number}: invalid transaction identifier"
-                )
+            raise ProjectionError(
+                f"line {line_number}: invalid core identifier"
+            )
 
         if check_component:
             component = COMPONENT_RE.search(match.group("component"))
@@ -131,6 +145,21 @@ def project(lines, tracked_ranges=None, check_component=True):
                 raise ProjectionError(
                     f"line {line_number}: component core {component_core} "
                     f"does not match payload core {core}"
+                )
+
+        concrete_events += 1
+        cores.add(core)
+        if kind in DIAGNOSTIC_EVENTS:
+            ignored_diagnostic_events += 1
+            diagnostic_counts[kind] += 1
+            continue
+
+        tx = None
+        if kind not in NON_TRANSACTION_EVENTS:
+            tx = integer(event, "tx", line_number)
+            if tx <= 0:
+                raise ProjectionError(
+                    f"line {line_number}: invalid transaction identifier"
                 )
 
         abstract = {"event": kind, "core": core}
@@ -149,9 +178,7 @@ def project(lines, tracked_ranges=None, check_component=True):
         if kind in DATA_EVENTS and "paddr" in event:
             abstract["paddr"] = integer(event, "paddr", line_number)
 
-        concrete_events += 1
         counts[kind] += 1
-        cores.add(core)
         if kind in DATA_EVENTS and not tracked(abstract["addr"], ranges):
             dropped_data_events += 1
             continue
@@ -164,10 +191,12 @@ def project(lines, tracked_ranges=None, check_component=True):
         "concrete_events": concrete_events,
         "projected_events": len(projected),
         "dropped_data_events": dropped_data_events,
+        "ignored_diagnostic_events": ignored_diagnostic_events,
         "first_tick": first_tick,
         "last_tick": last_tick,
         "cores": sorted(cores),
         "event_counts": dict(sorted(counts.items())),
+        "diagnostic_event_counts": dict(sorted(diagnostic_counts.items())),
     }
     return projected, summary
 
@@ -178,7 +207,9 @@ def verify_stats(lines, summary):
         "m_tm_commits": ("COMMIT_LINEARIZE", "COMMIT_END"),
         "m_tm_aborts": ("ABORT",),
         "m_tcc_commit_data_messages": (
-            "COMMIT_COLLECT", "COMMIT_PUBLISH", "COMMIT_RELEASE"
+            "COMMIT_COLLECT",
+            "COMMIT_PUBLISH",
+            "COMMIT_RELEASE",
         ),
         "m_tcc_commit_data_acks": ("COMMIT_COLLECT_ACK",),
         "m_tcc_commit_install_acks": ("COMMIT_INSTALL_ACK",),
@@ -218,11 +249,18 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("debug_log", type=Path)
     parser.add_argument("abstract_trace", type=Path)
-    parser.add_argument("--address-range", action="append", type=parse_range,
-                        help="retain LOAD/STORE bytes in START:END (repeatable)")
+    parser.add_argument(
+        "--address-range",
+        action="append",
+        type=parse_range,
+        help="retain LOAD/STORE bytes in START:END (repeatable)",
+    )
     parser.add_argument("--summary-json", type=Path)
-    parser.add_argument("--stats", type=Path,
-                        help="cross-check transaction and commit-phase counters")
+    parser.add_argument(
+        "--stats",
+        type=Path,
+        help="cross-check transaction and commit-phase counters",
+    )
     parser.add_argument("--no-component-check", action="store_true")
     args = parser.parse_args()
 
@@ -252,6 +290,7 @@ def main():
         f"concrete={summary['concrete_events']} "
         f"projected={summary['projected_events']} "
         f"dropped={summary['dropped_data_events']} "
+        f"ignored_diagnostics={summary['ignored_diagnostic_events']} "
         f"cores={len(summary['cores'])}"
     )
     return 0

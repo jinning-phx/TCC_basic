@@ -1,3 +1,4 @@
 # The Makefile emits binaries with the same base names as test sources.
 /sem_*
 !/sem_*.c
+/.tcc-run.*

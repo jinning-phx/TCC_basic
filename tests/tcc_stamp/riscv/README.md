@@ -37,9 +37,9 @@ Those applications pass at 2, 4, 8, and 16 cores on all three protocols.
 SSCA2's oracle checks graph totals, prefix indexes, endpoint ranges, and a
 deterministic outgoing-adjacency checksum.
 
-Both combined runners default to `RISCV_STAMP_CPUS="2 4 8 16"`. The final
-summary is
-`results/riscv_final_6f764d3_20261214/matrix_summary.tsv`.
+Both combined runners default to `RISCV_STAMP_CPUS="2 4 8 16"` and write a
+`summary.tsv` under the output directory passed as their first argument. If no
+argument is given, the runner creates a timestamped directory below `results/`.
 
 Set `RISCV_STAMP_APPS` to run a subset:
 

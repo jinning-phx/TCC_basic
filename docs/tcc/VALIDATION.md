@@ -30,7 +30,7 @@ RVWMO fence semantics, or a general worst-case execution-time bound.
 |---|---|---|
 | Directed semantic tests | Trigger a specific transaction path or boundary | x86-64 directed suite; 19 RV64 scenarios on each protocol |
 | Randomized transactional tests | Exercise interleavings, conflicts, rollback, and exactly-once transaction outcomes | Three x86-64 random seeds; deterministic RV64 randomized scenario |
-| Abstract-model checks | Check finite transition systems and invariant preservation | Z3 checks for I-2, I-3, and I-4 in the declared protocol abstraction |
+| Abstract-model checks | Check bounded transition systems and invariant preservation | Python finite-state exhaustive checks for I-2, I-3, and I-4 under Basic and FIFO scheduling abstractions |
 | Protocol assertions and counters | Confirm the claimed mechanism was actually exercised | Commit, conflict, overflow, doom, token-wait, AMO, and LR/SC counters |
 | Application validation | Exercise complete program, syscall, and multi-core paths | Eight STAMP applications with application-specific result oracles |
 
@@ -49,13 +49,17 @@ Passing requires all of the following:
 
 ### 3.1 Semantic and protocol matrix
 
-The final x86-64 evidence contains 22 successful checks:
+The x86-64 semantic set contains 22 source-level scenarios. The random
+transaction scenario is additionally repeated with three deterministic salts:
 
 | Area | Final result |
 |---|---:|
-| Three deterministic random seeds, two cores, 3,000 transactions per seed | 3/3 PASS |
-| Directed transaction, rollback, ISA, overflow, I/O, and conflict microbenchmarks | 21/21 PASS |
-| Total | **22/22 PASS** |
+| Directed transaction, rollback, ISA, overflow, I/O, and conflict scenarios | 21/21 PASS |
+| Random transaction scenario, two cores, 3,000 transactions per seed | 3/3 seeds PASS |
+| Distinct semantic scenarios | **22/22 PASS** |
+
+The complete runner additionally builds the false-violation negative control
+and executes three random salts, for 25 executed simulator runs in total.
 
 The directed coverage includes:
 
@@ -158,7 +162,7 @@ oracle.
 | C1 SWMR | I-1, I-2, I-4; unique token and phase gate | commit-wait and ordered-phase tests, token invariants, multi-core STAMP |
 | C2 Data-Value | I-2, I-3, I-9; version revalidation, doom, compatible-write protection | random transactions, foreign-write, WAR/WAW, overflow, repeated-read tests |
 | C3 Atomic commit | I-1, I-10; commit package and protected overflow | overflow tests, commit ACK accounting, application oracles |
-| C4 Commit ordering | I-1, I-4; commit sequence and oldest-phase gate | phase tests, Z3 ordering invariant, multi-core STAMP |
+| C4 Commit ordering | I-1, I-4; commit sequence and oldest-phase gate | phase tests, finite-state ordering invariant, multi-core STAMP |
 | C5 Rollback invisibility | I-3, I-6-I-10; checkpoint, rollback, I/O gate, atomic overlay | checkpoint tests, transactional atomics, syscall/I/O tests, random final-state checks |
 
 ## 6. Reproduction
@@ -167,6 +171,14 @@ Model builds, validation build paths, and runnable commands are maintained in
 [`README.md`](../../README.md). The main entry points are:
 
 - `tests/tcc_semantics/run_merge_short.sh` for the x86-64 short semantic suite;
+- `tests/tcc_semantics/run_x86_semantics.sh` for the complete x86-64 semantic
+  matrix;
+- `python3 -m unittest discover -s util/tcc_verify -p 'test_*.py' -v` for the
+  abstract-model and trace-checker unit tests;
+- `util/tcc_verify/run_basic_conformance_repro.sh` for the combined bounded
+  conformance bundle;
+- `util/tcc_verify/run_randomized_arbiter_matrix.sh` for randomized
+  `TCC`/`TCC_OPT`/`TCC_ADAPT` trace projection;
 - `tests/tcc_semantics/riscv/run_riscv_matrix.sh` for all built RV64 protocol
   variants;
 - `tests/tcc_stamp/riscv/run_representative.sh` for Kmeans, Labyrinth, Intruder,
@@ -177,6 +189,13 @@ Model builds, validation build paths, and runnable commands are maintained in
 The STAMP runners build their guest binaries by default. Output logs, console
 files, `stats.txt`, and summaries should be directed to a user-selected output
 directory outside version control.
+
+The Python abstract model is a bounded exhaustive exploration rather than a
+Z3 theorem-prover proof. Its phase model covers the Basic and FIFO scheduling
+abstractions. TCC's safety invariants are scheduling-order independent, while
+the concrete `TCC_ADAPT` implementation is exercised separately by the
+semantic and randomized implementation matrices. The model does not prove
+that the adaptive heuristic itself is starvation-free.
 
 ## 7. Conclusion boundary
 

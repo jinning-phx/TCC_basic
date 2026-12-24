@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-GEM5_ROOT=${GEM5_ROOT:-/home/bxcui/gem5/gem5_v25_tcc}
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+GEM5_ROOT=${GEM5_ROOT:-$(cd -- "${SCRIPT_DIR}/../.." && pwd)}
 RESULT_ROOT=${RESULT_ROOT:-${GEM5_ROOT}/results/tcc_strict_commit_compare}
 CONFIG=${GEM5_ROOT}/configs/deprecated/example/se.py
-GEM5=${GEM5_ROOT}/build/X86_TCC/gem5.opt
+GEM5=${GEM5_BIN:-${GEM5_ROOT}/build/X86_TCC/gem5.opt}
 SOURCE=${GEM5_ROOT}/tests/tm/tcc_randomized_linearization.c
 BINARY=${GEM5_ROOT}/tests/tm/tcc_randomized_linearization_v25
 ITERATIONS=${ITERATIONS:-64}
@@ -13,7 +14,7 @@ BACKOFF_BASE=${BACKOFF_BASE:-8}
 BACKOFF_MAX=${BACKOFF_MAX:-512}
 BACKOFF_SKEW=${BACKOFF_SKEW:-7}
 RUN_TIMEOUT=${RUN_TIMEOUT:-120s}
-GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
+GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-}
 CFLAGS="-O0 -g -std=gnu11 -static -nostdlib -nostartfiles -nodefaultlibs -I${GEM5_ROOT}/include -I${GEM5_ROOT}/util/m5/src"
 
 mkdir -p "${RESULT_ROOT}"
@@ -28,11 +29,14 @@ for seed in ${SEEDS}; do
     cell_start=$((cell_start_hex))
     cell_end=$((cell_start + 8 * 64))
 
-    for mode in polling strict; do
+    for mode in event strict; do
         out="${RESULT_ROOT}/${mode}_seed_${seed}"
         rm -rf "${out}"
         mkdir -p "${out}"
-        extra=(--tcc-conflict-backoff-base-cycles="$BACKOFF_BASE" --tcc-conflict-backoff-max-cycles="$BACKOFF_MAX" --tcc-conflict-backoff-core-skew-cycles="$BACKOFF_SKEW")
+        extra=(--tcc-event-driven-commit
+            --tcc-conflict-backoff-base-cycles="$BACKOFF_BASE"
+            --tcc-conflict-backoff-max-cycles="$BACKOFF_MAX"
+            --tcc-conflict-backoff-core-skew-cycles="$BACKOFF_SKEW")
         if [[ "${mode}" == strict ]]; then
             extra+=(--tcc-strict-commit-boundary)
         fi
@@ -79,13 +83,13 @@ for seed in ${SEEDS}; do
 
         boundary_pass=1
         profile_configured=1
+        grep -q '^tcc_event_driven_commit=true$' "${out}/config.ini" || \
+            profile_configured=0
         if [[ "${mode}" == strict ]]; then
             if grep -Eq 'L1Cache[[:space:]]+OwnCommit[[:space:]]+(V|IL|II)>' \
                 "${out}/debug.log"; then
                 boundary_pass=0
             fi
-            grep -q '^tcc_event_driven_commit=true$' "${out}/config.ini" || \
-                profile_configured=0
         fi
 
         events=0

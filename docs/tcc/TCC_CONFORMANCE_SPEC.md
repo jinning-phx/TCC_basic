@@ -26,6 +26,12 @@ The declared protocol builds are:
 `OPT` denotes the `TCC_OPT` protocol configuration, not a compiler optimization
 level.
 
+The conformance contract covers the declared build targets, the behavior in
+this document, and the final evidence in `VALIDATION.md`. Additional
+timing-bound, deadline, pre-token, and retry-priority command-line switches
+retained in the source tree are experimental diagnostics and are not part of
+this TCC_basic conformance claim.
+
 Within the declared observation domain, the implementation MUST provide:
 
 - speculative reads and private writes for flat transactions;
@@ -270,9 +276,16 @@ MUST also reject `fatal`, `panic`, or assertion failure, check the intended
 guest result or application oracle, and verify relevant transaction statistics
 where the test claims to exercise a particular mechanism.
 
+The abstract model in `util/tcc_verify` is a bounded Python state-space
+exploration. It provides finite-domain evidence and is not a machine-checked
+proof of every unbounded execution. The concrete trace format and projection
+contract are documented in
+[`util/tcc_verify/TRACE_FORMAT.md`](../../util/tcc_verify/TRACE_FORMAT.md).
+
 The final implementation evidence is:
 
-- x86-64: 22 semantic checks and an eight-application STAMP matrix;
+- x86-64: 22 semantic scenarios, three deterministic salts for the randomized
+  scenario, and an eight-application STAMP matrix;
 - RISC-V: 19 semantic scenarios on each of three protocol builds and an
   eight-application, three-protocol, `{2, 4, 8, 16}`-core STAMP matrix.
 

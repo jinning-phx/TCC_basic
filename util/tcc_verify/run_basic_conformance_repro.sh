@@ -6,15 +6,19 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 GEM5_ROOT=${GEM5_ROOT:-$(cd -- "${SCRIPT_DIR}/../.." && pwd)}
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 RESULT_ROOT=${RESULT_ROOT:-${GEM5_ROOT}/results/tcc_basic_conformance_${STAMP}}
-GEM5=${GEM5_ROOT}/build/X86_TCC/gem5.opt
+GEM5_BIN=${GEM5_BIN:-${GEM5_ROOT}/build/X86_TCC/gem5.opt}
+GEM5=${GEM5_BIN}
 CONFIG=${GEM5_ROOT}/configs/deprecated/example/se.py
-GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib}
-export LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}:${LD_LIBRARY_PATH:-}"
+PYTHON_CONFIG=${PYTHON_CONFIG:-/usr/bin/python3-config}
+GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-}
+export GEM5_PYTHON_LIB
+if [[ -n "${GEM5_PYTHON_LIB}" ]]; then
+    export LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+fi
 BUILD=${BUILD:-1}
 JOBS=${JOBS:-$(nproc)}
 ITERATIONS=${ITERATIONS:-128}
 SEEDS=${SEEDS:-"1 7 19"}
-REPETITIONS=${REPETITIONS:-1}
 RUN_TIMEOUT=${RUN_TIMEOUT:-120s}
 
 mkdir -p "${RESULT_ROOT}/logs"
@@ -67,7 +71,6 @@ write_manifest()
         echo "jobs=${JOBS}"
         echo "iterations=${ITERATIONS}"
         echo "seeds=${SEEDS}"
-        echo "repetitions=${REPETITIONS}"
         echo "run_timeout=${RUN_TIMEOUT}"
         echo "arbiter=basic"
         echo "strict_commit_boundary=1"
@@ -137,43 +140,50 @@ trap finalize_bundle EXIT
 write_manifest
 
 if [[ "${BUILD}" == 1 ]]; then
-    run_step build env PYTHON_CONFIG=/home/bxcui/miniconda3/bin/python3-config \
+    run_step build env PYTHON_CONFIG="${PYTHON_CONFIG}" \
         scons --ignore-style -C "${GEM5_ROOT}" "build/X86_TCC/gem5.opt" -j"${JOBS}"
 else
     printf 'build\tSKIP\t0\texisting binary\n' >> "${STATUS_FILE}"
 fi
 [[ -x "${GEM5}" ]] || { echo "missing ${GEM5}" >&2; exit 2; }
 
+if [[ ! -f "${GEM5_ROOT}/util/m5/build/x86/out/libm5.a" ]]; then
+    run_step build_m5 scons -C "${GEM5_ROOT}/util/m5" \
+        build/x86/out/libm5.a -j"${JOBS}"
+fi
+
 run_step unit_tests bash -lc \
-    "cd '${GEM5_ROOT}/util/tcc_verify' && python3 -m unittest -v"
+    "cd '${GEM5_ROOT}/util/tcc_verify' && python3 -m unittest discover -v"
 run_step model_basic python3 "${GEM5_ROOT}/util/tcc_verify/model_check_basic_tcc.py"
 run_step model_phases_basic python3 \
     "${GEM5_ROOT}/util/tcc_verify/model_check_tcc_phases.py" --mode basic
 run_step strict_random env \
-    GEM5_ROOT="${GEM5_ROOT}" RESULT_ROOT="${RESULT_ROOT}/strict_random" \
+    GEM5_ROOT="${GEM5_ROOT}" GEM5_BIN="${GEM5}" \
+    RESULT_ROOT="${RESULT_ROOT}/strict_random" \
     ITERATIONS="${ITERATIONS}" SEEDS="${SEEDS}" RUN_TIMEOUT="${RUN_TIMEOUT}" \
     bash "${GEM5_ROOT}/util/tcc_verify/run_strict_commit_boundary_compare.sh"
-run_step minimal_semantics env \
-    GEM5_ROOT="${GEM5_ROOT}" RESULT_ROOT="${RESULT_ROOT}/minimal_semantics" \
-    REPETITIONS="${REPETITIONS}" RUN_TIMEOUT="${RUN_TIMEOUT}" \
-    STRICT_COMMIT_BOUNDARY=1 \
-    bash "${GEM5_ROOT}/util/tcc_experiments/run_tcc_minimal_semantics.sh"
+run_step x86_semantics env \
+    GEM5_BIN="${GEM5}" M5_BUILD="${GEM5_ROOT}/util/m5/build/x86/out" \
+    RUN_TIMEOUT="${RUN_TIMEOUT}" \
+    bash "${GEM5_ROOT}/tests/tcc_semantics/run_x86_semantics.sh" \
+    "${RESULT_ROOT}/x86_semantics"
 run_step directed_transitions env \
-    GEM5_ROOT="${GEM5_ROOT}" RESULT_ROOT="${RESULT_ROOT}/directed" \
+    GEM5_ROOT="${GEM5_ROOT}" GEM5_BIN="${GEM5}" \
+    RESULT_ROOT="${RESULT_ROOT}/directed" \
     RUN_TIMEOUT="${RUN_TIMEOUT}" \
     bash "${GEM5_ROOT}/util/tcc_verify/run_protocol_transition_directed.sh"
 
-CAPACITY_OUT=${RESULT_ROOT}/capacity129_protocol
-mkdir -p "${CAPACITY_OUT}"
-run_step capacity129_protocol bash -lc \
-    "LD_LIBRARY_PATH='${GEM5_PYTHON_LIB}' timeout '${RUN_TIMEOUT}' '${GEM5}' --debug-flags=ProtocolTrace --debug-file=protocol.log -d '${CAPACITY_OUT}' '${CONFIG}' --ruby --cpu-type=TimingSimpleCPU --num-cpus=1 --tcc-strict-commit-boundary --cmd='${GEM5_ROOT}/tests/tm/tcc_capacity_write_129_v25' > '${CAPACITY_OUT}/console.log' 2>&1 && grep -q '^PASS:' '${CAPACITY_OUT}/console.log'"
+WRITE_OVERFLOW_OUT=${RESULT_ROOT}/write_overflow_protocol
+mkdir -p "${WRITE_OVERFLOW_OUT}"
+run_step write_overflow_protocol bash -lc \
+    "timeout '${RUN_TIMEOUT}' '${GEM5}' --debug-flags=ProtocolTrace --debug-file=protocol.log -d '${WRITE_OVERFLOW_OUT}' '${CONFIG}' --ruby --cpu-type=TimingSimpleCPU --num-cpus=1 --tcc-event-driven-commit --tcc-strict-commit-boundary --tcc-write-buffer-bytes=8192 --cmd='${GEM5_ROOT}/tests/tcc_semantics/sem_write_overflow' > '${WRITE_OVERFLOW_OUT}/console.log' 2>&1 && grep -q '^PASS:' '${WRITE_OVERFLOW_OUT}/console.log'"
 
 run_step transition_coverage python3 \
     "${GEM5_ROOT}/util/tcc_verify/protocol_transition_coverage.py" \
     --l1 "${GEM5_ROOT}/src/mem/ruby/protocol/TCC-cache.sm" \
     --directory "${GEM5_ROOT}/src/mem/ruby/protocol/TCC-dir.sm" \
     --trace-root "${RESULT_ROOT}/directed" \
-    --trace "${CAPACITY_OUT}/protocol.log" \
+    --trace "${WRITE_OVERFLOW_OUT}/protocol.log" \
     --classification "${GEM5_ROOT}/util/tcc_verify/protocol_transition_classification.json" \
     --json "${RESULT_ROOT}/transition_coverage.json"
 

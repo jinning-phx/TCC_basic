@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-GEM5_ROOT=${GEM5_ROOT:-/home/bxcui/gem5/gem5_v25_tcc}
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+GEM5_ROOT=${GEM5_ROOT:-$(cd -- "${SCRIPT_DIR}/../.." && pwd)}
 RESULT_ROOT=${RESULT_ROOT:-${GEM5_ROOT}/results/tcc_randomized_verify}
 CONFIG=${GEM5_ROOT}/configs/deprecated/example/se.py
-GEM5=${GEM5_ROOT}/build/X86_TCC/gem5.opt
+GEM5=${GEM5_BIN:-${GEM5_ROOT}/build/X86_TCC/gem5.opt}
 SOURCE=${GEM5_ROOT}/tests/tm/tcc_randomized_linearization.c
 BINARY=${GEM5_ROOT}/tests/tm/tcc_randomized_linearization_v25
 ITERATIONS=${ITERATIONS:-128}
@@ -26,7 +27,8 @@ for seed in ${SEEDS}; do
     set +e
     timeout "${RUN_TIMEOUT}" "${GEM5}" --debug-flags=RubySequencer \
         --debug-file=debug.log -d "${out}" "${CONFIG}" --ruby \
-        --cpu-type=TimingSimpleCPU --num-cpus=2 --cmd="${BINARY}" \
+        --tcc-event-driven-commit --cpu-type=TimingSimpleCPU \
+        --num-cpus=2 --cmd="${BINARY}" \
         > "${out}/console.log" 2>&1
     status=$?
     set -e
@@ -58,7 +60,8 @@ for seed in ${SEEDS}; do
         trace_pass=1
     fi
 
-    events=$(wc -l < "${out}/trace.jsonl")
+    events=0
+    [[ -f "${out}/trace.jsonl" ]] && events=$(wc -l < "${out}/trace.jsonl")
     commits=$(awk '$1 ~ /m_tm_commits$/ {x += $2} END {print x + 0}' "${out}/stats.txt")
     aborts=$(awk '$1 ~ /m_tm_aborts$/ {x += $2} END {print x + 0}' "${out}/stats.txt")
     ticks=$(awk '$1 == "simTicks" {print $2; exit}' "${out}/stats.txt")

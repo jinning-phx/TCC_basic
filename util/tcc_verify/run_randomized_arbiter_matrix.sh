@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-GEM5_ROOT=${GEM5_ROOT:-/home/bxcui/gem5/gem5_v25_tcc}
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+GEM5_ROOT=${GEM5_ROOT:-$(cd -- "${SCRIPT_DIR}/../.." && pwd)}
 RESULT_ROOT=${RESULT_ROOT:-${GEM5_ROOT}/results/tcc_randomized_arbiter}
 CONFIG=${GEM5_ROOT}/configs/deprecated/example/se.py
 SOURCE=${GEM5_ROOT}/tests/tm/tcc_randomized_linearization.c
@@ -12,7 +13,7 @@ RUN_TIMEOUT=${RUN_TIMEOUT:-120s}
 CFLAGS="-O0 -g -std=gnu11 -static -nostdlib -nostartfiles -nodefaultlibs -I${GEM5_ROOT}/include -I${GEM5_ROOT}/util/m5/src"
 
 mkdir -p "${RESULT_ROOT}"
-printf 'mode\tseed\texit\tprogram_pass\tprojection_pass\ttrace_pass\tevents\tcommits\taborts\tabort_rate_pct\tcommit_wait_cycles\tmax_commit_wait_cycles\ttimestamp_hol_cycles\tsim_ticks\n' > "${RESULT_ROOT}/summary.tsv"
+printf 'mode\tseed\texit\tprogram_pass\tprojection_pass\ttrace_pass\tevents\tcommits\taborts\tabort_rate_pct\tcommit_wait_cycles\tmax_commit_wait_cycles\tsim_ticks\n' > "${RESULT_ROOT}/summary.tsv"
 
 for seed in ${SEEDS}; do
     gcc ${CFLAGS} -DRANDOM_SEED="${seed}" -DITERATIONS="${ITERATIONS}" \
@@ -22,25 +23,22 @@ for seed in ${SEEDS}; do
     cell_start=$((cell_start_hex))
     cell_end=$((cell_start + 8 * 64))
 
-    for mode in basic fifo timestamp; do
+    for mode in basic fifo adaptive; do
         out="${RESULT_ROOT}/${mode}_seed_${seed}"
         rm -rf "${out}"
         mkdir -p "${out}"
-        extra=()
         case "${mode}" in
             basic) gem5="${GEM5_ROOT}/build/X86_TCC/gem5.opt" ;;
             fifo) gem5="${GEM5_ROOT}/build/X86_TCC_OPT/gem5.opt" ;;
-            timestamp)
-                gem5="${GEM5_ROOT}/build/X86_TCC/gem5.opt"
-                extra+=(--tcc-timestamp-commit-arbiter)
-                ;;
+            adaptive) gem5="${GEM5_ROOT}/build/X86_TCC_ADAPT/gem5.opt" ;;
         esac
 
         set +e
         timeout "${RUN_TIMEOUT}" "${gem5}" --debug-flags=RubySequencer \
             --debug-file=debug.log -d "${out}" "${CONFIG}" --ruby \
-            --cpu-type=TimingSimpleCPU --num-cpus=2 --cmd="${BINARY}" \
-            "${extra[@]}" > "${out}/console.log" 2>&1
+            --tcc-event-driven-commit --cpu-type=TimingSimpleCPU \
+            --num-cpus=2 --cmd="${BINARY}" \
+            > "${out}/console.log" 2>&1
         status=$?
         set -e
 
@@ -66,20 +64,20 @@ for seed in ${SEEDS}; do
             trace_pass=1
         fi
 
-        events=$(wc -l < "${out}/trace.jsonl")
-        read -r commits aborts waits max_wait hol ticks < <(
+        events=0
+        [[ -f "${out}/trace.jsonl" ]] && events=$(wc -l < "${out}/trace.jsonl")
+        read -r commits aborts waits max_wait ticks < <(
             awk '$1 ~ /m_tm_commits$/ {c += $2}
                  $1 ~ /m_tm_aborts$/ {a += $2}
                  $1 ~ /m_tm_commit_wait_cycles$/ {w += $2}
                  $1 ~ /m_tm_max_commit_wait_cycles$/ {if ($2 > mw) mw = $2}
-                 $1 ~ /m_tcc_timestamp_wait_cycles$/ {h += $2}
                  $1 == "simTicks" {t = $2}
-                 END {print c+0, a+0, w+0, mw+0, h+0, t+0}' "${out}/stats.txt")
+                 END {print c+0, a+0, w+0, mw+0, t+0}' "${out}/stats.txt")
         abort_rate=$(awk -v c="${commits}" -v a="${aborts}" 'BEGIN {printf "%.4f", 100*a/(a+c)}')
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
             "${mode}" "${seed}" "${status}" "${program_pass}" "${projection_pass}" \
             "${trace_pass}" "${events}" "${commits}" "${aborts}" "${abort_rate}" \
-            "${waits}" "${max_wait}" "${hol}" "${ticks}" >> "${RESULT_ROOT}/summary.tsv"
+            "${waits}" "${max_wait}" "${ticks}" >> "${RESULT_ROOT}/summary.tsv"
     done
 done
 

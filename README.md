@@ -99,20 +99,33 @@ to a separate output path such as `/tmp/...`.
 
 ### x86-64 semantic validation
 
-Build the x86-64 m5 library, then run the short semantic suite against the
-basic x86 TCC model:
+Build the x86-64 m5 library first:
 
 ```bash
 scons -C util/m5 build/x86/out/libm5.a -j"$(nproc)"
+```
 
+Run the short smoke suite:
+
+```bash
 X86_OUT="/tmp/tcc_x86_semantics_$(date +%Y%m%d-%H%M%S)"
 GEM5_BIN="$PWD/build/X86_TCC/gem5.opt" \
 M5_BUILD="$PWD/util/m5/build/x86/out" \
     tests/tcc_semantics/run_merge_short.sh "$X86_OUT"
 ```
 
-The runner compiles `tests/tcc_semantics/sem_*` and records logs and
-`stats.txt` under `$X86_OUT`.
+Run the complete semantic matrix:
+
+```bash
+X86_FULL_OUT="/tmp/tcc_x86_semantics_full_$(date +%Y%m%d-%H%M%S)"
+GEM5_BIN="$PWD/build/X86_TCC/gem5.opt" \
+M5_BUILD="$PWD/util/m5/build/x86/out" \
+    tests/tcc_semantics/run_x86_semantics.sh "$X86_FULL_OUT"
+```
+
+The short runner covers the highest-value smoke paths. The complete runner
+builds and runs every `tests/tcc_semantics/sem_*` scenario and records logs
+and `stats.txt` under the selected output directory.
 
 ### RISC-V semantic validation
 
@@ -146,6 +159,11 @@ tests/tcc_stamp/riscv/run_scaleout.sh "$SCALEOUT_OUT"
 `run_scaleout.sh` covers Bayes, Genome, SSCA2, and Vacation. Together they
 cover all eight STAMP applications on every built protocol variant and core
 counts `{2, 4, 8, 16}`.
+
+The `stamp/` tree retains the official application sources and reference input
+assets for future workloads. The documented validation runners select bounded
+inputs and write generated inputs below the ignored output locations described
+above.
 
 ## Documentation
 

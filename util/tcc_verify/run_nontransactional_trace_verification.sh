@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-GEM5_ROOT=${GEM5_ROOT:-/home/bxcui/gem5/gem5_v25_tcc}
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+GEM5_ROOT=${GEM5_ROOT:-$(cd -- "${SCRIPT_DIR}/../.." && pwd)}
 RESULT_ROOT=${RESULT_ROOT:-${GEM5_ROOT}/results/tcc_nontransactional_trace}
 CONFIG=${GEM5_ROOT}/configs/deprecated/example/se.py
-GEM5=${GEM5_ROOT}/build/X86_TCC/gem5.opt
+GEM5=${GEM5_BIN:-${GEM5_ROOT}/build/X86_TCC/gem5.opt}
 SOURCE=${GEM5_ROOT}/tests/tm/tcc_nontransactional_writer.c
 BINARY=${GEM5_ROOT}/tests/tm/tcc_nontransactional_writer_v25
 RUN_TIMEOUT=${RUN_TIMEOUT:-120s}
@@ -42,10 +43,11 @@ print(json.dumps(image, sort_keys=True))' \
     "${input}" "${output}" 5 105 > "${RESULT_ROOT}/expected.json"
 
 set +e
-LD_LIBRARY_PATH=${GEM5_PYTHON_LIB:-/home/bxcui/miniconda3/lib} \
+LD_LIBRARY_PATH=${GEM5_PYTHON_LIB:-} \
 timeout "${RUN_TIMEOUT}" "${GEM5}" --debug-flags=RubySequencer \
     --debug-file=debug.log -d "${RESULT_ROOT}" "${CONFIG}" --ruby \
-    --cpu-type=TimingSimpleCPU --num-cpus=2 --cmd="${BINARY}" \
+    --tcc-event-driven-commit --cpu-type=TimingSimpleCPU --num-cpus=2 \
+    --cmd="${BINARY}" \
     > "${RESULT_ROOT}/console.log" 2>&1
 status=$?
 set -e

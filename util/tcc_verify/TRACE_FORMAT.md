@@ -8,7 +8,7 @@ the tested shared region has no virtual aliases; `paddr` remains in the
 projected evidence for auditing. Integer fields may be JSON integers or strings
 accepted by Python `int(value, 0)`.
 
-Exactly fifteen events are defined:
+Exactly fifteen semantic events are projected:
 
 - `NON_TX_STORE(core, addr, paddr, value)`
 - `BEGIN(core, tx)`
@@ -25,6 +25,13 @@ Exactly fifteen events are defined:
 - `COMMIT_RELEASE_ACK(core, tx, order, line)`
 - `COMMIT_END(core, tx)`
 - `ABORT(core, tx, reason)`
+
+The debug log may also contain known non-semantic diagnostic events such as
+`PREP_READY`, `PREP_RETRY`, `OVERFLOW_WRITE_SENT`,
+`OVERFLOW_WRITE_ACK`, and timing-deadline diagnostics. The projector validates
+their tick order, component/core correspondence, and JSON structure, records
+their counts in the projection summary, and excludes them from the abstract
+transaction history. Unknown event names are still rejected.
 
 A separate JSON object supplies initial committed memory, for example:
 

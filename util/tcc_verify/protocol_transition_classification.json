@@ -1,8 +1,8 @@
 {
   "schema": 3,
   "profile": {
-    "name": "strict_tcc_commit_boundary",
-    "required_option": "--tcc-strict-commit-boundary",
+    "name": "event_driven_tcc_commit",
+    "required_option": "--tcc-event-driven-commit",
     "invariant": "After TCOMMIT starts, the core issues no later instruction or data request until collect, publish, and release complete."
   },
   "classes": {
@@ -125,7 +125,16 @@
       {"state":"IWP","event":"CommitPublishAck","next_state":"IWP","classification":"defensive_unproven","rationale":"A local publish acknowledgement during a poisoned store fill is not expected under strict TCOMMIT."},
       {"state":"IWP","event":"CommitReleaseAck","next_state":"IWP","classification":"defensive_unproven","rationale":"A local release acknowledgement during a poisoned store fill is not expected under strict TCOMMIT."},
 
-      {"state":"I","event":"Replacement","next_state":"I","classification":"redundant","rationale":"Replacement is triggered only after cacheAvail is false and cacheProbe synchronously selects an allocated victim."}
+      {"state":"I","event":"Replacement","next_state":"I","classification":"redundant","rationale":"Replacement is triggered only after cacheAvail is false and cacheProbe synchronously selects an allocated victim."},
+
+      {"state":"I","event":"OverflowWriteAck","next_state":"I","classification":"observed_reachable","rationale":"Directory installed a serialized overflow write while the target L1 line was invalid."},
+      {"state":"V","event":"OverflowWriteAck","next_state":"V","classification":"observed_reachable","rationale":"Directory installed a serialized overflow write while the target L1 held a valid committed copy."},
+      {"state":"IL","event":"OverflowWriteAck","next_state":"IL","classification":"defensive_unproven","rationale":"An overflow acknowledgement is handled without changing an outstanding data-fill state."},
+      {"state":"II","event":"OverflowWriteAck","next_state":"II","classification":"defensive_unproven","rationale":"An overflow acknowledgement is handled without changing an outstanding instruction-fill state."},
+      {"state":"IW","event":"OverflowWriteAck","next_state":"IW","classification":"defensive_unproven","rationale":"An overflow acknowledgement is handled without changing an outstanding store-fill state."},
+      {"state":"ILP","event":"OverflowWriteAck","next_state":"ILP","classification":"defensive_unproven","rationale":"An overflow acknowledgement is handled without changing a poisoned data-fill state."},
+      {"state":"IIP","event":"OverflowWriteAck","next_state":"IIP","classification":"defensive_unproven","rationale":"An overflow acknowledgement is handled without changing a poisoned instruction-fill state."},
+      {"state":"IWP","event":"OverflowWriteAck","next_state":"IWP","classification":"defensive_unproven","rationale":"An overflow acknowledgement is handled without changing a poisoned store-fill state."}
     ],
     "Directory": [
       {"state":"I","event":"Read","next_state":"R","classification":"observed_reachable","rationale":"Clean memory read request observed."},
@@ -162,7 +171,31 @@
       {"state":"R","event":"Publish","next_state":"R","classification":"defensive_unproven","rationale":"Publish follows the collect ACK; a successful collect would hold the line in C, not R."},
       {"state":"R","event":"Release","next_state":"R","classification":"defensive_unproven","rationale":"Release follows install ACK and therefore expects the line in A."},
       {"state":"W","event":"Publish","next_state":"W","classification":"defensive_unproven","rationale":"Publish follows the collect ACK; collection stalls until W completes."},
-      {"state":"W","event":"Release","next_state":"W","classification":"defensive_unproven","rationale":"Release follows install ACK and therefore expects the line in A."}
+      {"state":"W","event":"Release","next_state":"W","classification":"defensive_unproven","rationale":"Release follows install ACK and therefore expects the line in A."},
+
+      {"state":"I","event":"OverflowWrite","next_state":"O","classification":"observed_reachable","rationale":"A token holder's serialized write-through allocates an overflow TBE."},
+      {"state":"O","event":"MemoryAck","next_state":"I","classification":"observed_reachable","rationale":"The Memory controller completes an overflow write-through and returns its acknowledgement."},
+      {"state":"W","event":"MemoryAckForCommit","next_state":"F","classification":"observed_reachable","rationale":"A pending same-line compatible write drains before its line is reserved for a waiting commit."},
+      {"state":"W","event":"WriteDeferred","next_state":"W","classification":"reachable_uncovered","rationale":"A same-line write deferred by the commit-drain policy remains buffered."},
+      {"state":"F","event":"CommitData","next_state":"C","classification":"observed_reachable","rationale":"A waiting commit collects a line after the same-line compatible write has drained."},
+      {"state":"F","event":"Write","next_state":"F","classification":"reachable_uncovered","rationale":"A compatible write arriving after line reservation is stalled until commit completion."},
+      {"state":"F","event":"Read","next_state":"F","classification":"reachable_uncovered","rationale":"A read arriving after line reservation is stalled until commit completion."},
+      {"state":"F","event":"Publish","next_state":"F","classification":"reachable_uncovered","rationale":"A publish arriving before the reserved line has been collected is stalled."},
+      {"state":"F","event":"Release","next_state":"F","classification":"reachable_uncovered","rationale":"A release arriving before collection cannot modify the reserved line."},
+      {"state":"F","event":"OverflowWrite","next_state":"F","classification":"reachable_uncovered","rationale":"An overflow write to a line reserved by the same token holder is serialized."},
+
+      {"state":"R","event":"OverflowWrite","next_state":"R","classification":"defensive_unproven","rationale":"Overflow write-through is stalled behind an outstanding Memory read."},
+      {"state":"W","event":"OverflowWrite","next_state":"W","classification":"defensive_unproven","rationale":"Overflow write-through is stalled behind an active compatible write."},
+      {"state":"C","event":"OverflowWrite","next_state":"C","classification":"defensive_unproven","rationale":"Overflow write-through is stalled while collected data is private."},
+      {"state":"P","event":"OverflowWrite","next_state":"P","classification":"defensive_unproven","rationale":"Overflow write-through is stalled while commit data is installing."},
+      {"state":"A","event":"OverflowWrite","next_state":"A","classification":"defensive_unproven","rationale":"Overflow write-through is stalled during atomic release."},
+      {"state":"O","event":"OverflowWrite","next_state":"O","classification":"defensive_unproven","rationale":"A repeated overflow write to the line already awaiting Memory acknowledgement is stalled."},
+
+      {"state":"O","event":"Read","next_state":"O","classification":"defensive_unproven","rationale":"A read is stalled behind the serialized overflow write-through."},
+      {"state":"O","event":"Write","next_state":"O","classification":"defensive_unproven","rationale":"A compatible write is stalled behind the serialized overflow write-through."},
+      {"state":"O","event":"CommitData","next_state":"O","classification":"defensive_unproven","rationale":"Commit collection is stalled behind the same-line overflow write-through."},
+      {"state":"O","event":"Publish","next_state":"O","classification":"defensive_unproven","rationale":"Commit publication is stalled behind the same-line overflow write-through."},
+      {"state":"O","event":"Release","next_state":"O","classification":"defensive_unproven","rationale":"Commit release is stalled behind the same-line overflow write-through."}
     ]
   }
 }
