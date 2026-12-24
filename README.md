@@ -1,81 +1,158 @@
 # TCC_basic
 
-`TCC_basic` is the verified common baseline implementation of Transactional
-Coherence and Consistency (TCC) in gem5/Ruby. It is intended as the reusable
-starting point for subsequent TCC-related research.
+`TCC_basic` is a gem5/Ruby implementation of Transactional Coherence and
+Consistency (TCC) for x86-64 and RISC-V RV64. Both ISAs use the same
+transactional coherence core; ISA-specific code is limited to m5op encoding,
+checkpoint state, and transactional atomic-operation handling.
 
-## Baseline
+The complete semantics, architecture, behavior, resource constraints, and
+validation argument are recorded in the
+[TCC_basic design document](docs/tcc/TCC_DESIGN.md).
 
-```text
-baseline source commit: 76ef0e90e4d7e9cd926553c75ca811ae5a1264ff
-release tag: tcc-basic-v1.0.0
-ISA: x86-64 and RV64
-mode: gem5 SE
-memory system: Ruby
-CPU used by the verified STAMP profile: TimingSimpleCPU
-build variants: X86_TCC, X86_TCC_OPT, RISCV_TCC, RISCV_TCC_OPT,
-                RISCV_TCC_ADAPT
-```
+## Scope
 
-The release tree contains the TCC protocol, sequencer, configuration,
-pseudo-instruction support, checkpoint/rollback support, and the relevant
-semantic and transactional tests.
+The repository provides:
 
-Obsolete experiment reports, SPLASH-3 material, generated result tables, and
-backup files have been removed from the published tree.
+- a shared TCC transaction core and Ruby L1/Directory protocol;
+- x86-64 and RISC-V RV64 ISA adaptation;
+- inline transaction pseudo-operations and syscall/I/O boundaries;
+- checkpoint and rollback support for both ISAs;
+- semantic, randomized, conformance, and STAMP validation assets;
+- design, ISA, interface, and validation documentation.
 
-## Building
+The implementation targets gem5 SE mode, `TimingSimpleCPU`, and the Ruby memory
+system. Within the stated validation boundary, it does not claim nested
+transactions, complete RVWMO fence semantics, cycle-accurate hardware behavior,
+or RTL equivalence.
 
-The project uses the standard gem5 build system. For the strict optimized TCC
-configuration:
+## Build targets
+
+| Target | ISA | TCC protocol | Meaning |
+|---|---|---|---|
+| `X86_TCC` | x86-64 | `TCC` | Basic global-token arbitration |
+| `X86_TCC_OPT` | x86-64 | `TCC_OPT` | Strict FIFO/fair arbitration |
+| `X86_TCC_ADAPT` | x86-64 | `TCC_ADAPT` | Adaptive arbitration |
+| `RISCV_TCC` | RISC-V RV64 | `TCC` | Basic global-token arbitration |
+| `RISCV_TCC_OPT` | RISC-V RV64 | `TCC_OPT` | Strict FIFO/fair arbitration |
+| `RISCV_TCC_ADAPT` | RISC-V RV64 | `TCC_ADAPT` | Adaptive arbitration |
+
+`OPT` in these target names denotes the `TCC_OPT` protocol configuration. It
+does not denote a compiler optimization level.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `src/arch/generic/tcc.hh` | ISA-independent checkpoint and pseudo-operation interface |
+| `src/arch/{x86,riscv}/tcc.cc` | ISA checkpoint and restore implementations |
+| `src/mem/ruby/system/TCCSequencer.{hh,cc}` | Per-core transaction state machine |
+| `src/mem/ruby/system/RubySystem.{hh,cc}` | Commit token, global versions, ordering, and shared state |
+| `src/mem/ruby/protocol/TCC*` | TCC L1, Directory, message, and protocol definitions |
+| `src/sim/pseudo_inst.{hh,cc}` | Inline transaction-operation dispatch |
+| `include/gem5/m5ops.h` | Shared x86-64 and RISC-V transaction m5op definitions |
+| `tests/tcc_semantics/` | Shared and RISC-V semantic tests |
+| `tests/tcc_stamp/riscv/` | RISC-V STAMP runners and application oracles |
+| `docs/tcc/` | Design, ISA, conformance, and validation documentation |
+
+## Prerequisites
+
+- a gem5-capable C++ toolchain and SCons;
+- Python 3 and `python3-config` for the gem5 build;
+- `riscv64-linux-gnu-gcc` in `PATH`, or `RISCV_CROSS_COMPILE` set to the
+  desired toolchain prefix, for RISC-V semantic and STAMP builds.
+
+Clone the repository with:
 
 ```bash
-scons build/X86_TCC_OPT/gem5.opt -j"$(nproc)"
+git clone https://github.com/jinning-phx/TCC_basic.git
+cd TCC_basic
 ```
 
-For the base TCC configuration:
+## Building the TCC models
+
+gem5 writes model binaries below `build/<target>/`:
 
 ```bash
-scons build/X86_TCC/gem5.opt -j"$(nproc)"
+PYTHON_CONFIG=/usr/bin/python3-config scons build/X86_TCC/gem5.opt -j"$(nproc)"
+PYTHON_CONFIG=/usr/bin/python3-config scons build/X86_TCC_OPT/gem5.opt -j"$(nproc)"
+PYTHON_CONFIG=/usr/bin/python3-config scons build/X86_TCC_ADAPT/gem5.opt -j"$(nproc)"
+
+PYTHON_CONFIG=/usr/bin/python3-config scons build/RISCV_TCC/gem5.opt -j"$(nproc)"
+PYTHON_CONFIG=/usr/bin/python3-config scons build/RISCV_TCC_OPT/gem5.opt -j"$(nproc)"
+PYTHON_CONFIG=/usr/bin/python3-config scons build/RISCV_TCC_ADAPT/gem5.opt -j"$(nproc)"
 ```
 
-For the RISC-V optimized configuration:
+## Validation build paths
+
+Validation uses three distinct kinds of build artifacts:
+
+| Validation | gem5 model binary | Guest/test build artifact | Simulation output |
+|---|---|---|---|
+| x86-64 semantics | `build/X86_TCC/gem5.opt` | `util/m5/build/x86/out/libm5.a`; compiled `tests/tcc_semantics/sem_*` binaries | User-selected output directory |
+| RISC-V semantics | `build/RISCV_TCC{,_OPT,_ADAPT}/gem5.opt` | `<output>/bin/riscv_*` guest binaries | The same user-selected output directory |
+| RISC-V STAMP | `build/RISCV_TCC/gem5.opt` or either protocol variant | `stamp/<application>/<application>.tcc`, generated by `stamp/common/Makefile.tcc` | User-selected output directory |
+
+Generated x86 test binaries and RISC-V STAMP binaries are ignored by Git.
+The STAMP runners also materialize ignored inputs below
+`results/riscv_stamp_inputs/`. Simulation logs and summaries should be written
+to a separate output path such as `/tmp/...`.
+
+### x86-64 semantic validation
+
+Build the x86-64 m5 library, then run the short semantic suite against the
+basic x86 TCC model:
 
 ```bash
-PYTHON_CONFIG=/usr/bin/python3-config \
-    scons build/RISCV_TCC_OPT/gem5.opt -j2
+scons -C util/m5 build/x86/out/libm5.a -j"$(nproc)"
+
+X86_OUT="/tmp/tcc_x86_semantics_$(date +%Y%m%d-%H%M%S)"
+GEM5_BIN="$PWD/build/X86_TCC/gem5.opt" \
+M5_BUILD="$PWD/util/m5/build/x86/out" \
+    tests/tcc_semantics/run_merge_short.sh "$X86_OUT"
 ```
 
-The shared TCC core is ISA independent. ISA-specific checkpoint and pseudo-op
-adaptation is described in
-[`docs/tcc/ISA_CONTRACT.md`](docs/tcc/ISA_CONTRACT.md), and the RV64 semantic
-suite for the `RISCV_TCC`, `RISCV_TCC_OPT`, and `RISCV_TCC_ADAPT` variants is
-in `tests/tcc_semantics/riscv`.
+The runner compiles `tests/tcc_semantics/sem_*` and records logs and
+`stats.txt` under `$X86_OUT`.
 
-Complete RISC-V STAMP application validation is in `tests/tcc_stamp/riscv`.
-The final eight-application, three-protocol, 2/4/8/16-core result set is
-`results/riscv_final_6f764d3_20261214/matrix_summary.tsv`. All 104 matrix rows
-were run from source commit `6f764d3`, tagged
-`riscv-tcc-verified-20261214`. It contains 96 multi-core passes, eight one-core
-references, and no failures; every 16-core point uses all 16 transaction
-sequencers.
+### RISC-V semantic validation
 
-## Relationship to the graduation project
+The RISC-V runners cross-compile the guest binaries and write each model's
+logs under the selected output directory:
 
-The graduation-project version is maintained separately at:
-
-```text
-gem5-tcc-modeling-and-analysis
+```bash
+RISCV_OUT="/tmp/tcc_riscv_semantics_$(date +%Y%m%d-%H%M%S)"
+tests/tcc_semantics/riscv/run_riscv_smoke.sh "$RISCV_OUT/smoke"
+tests/tcc_semantics/riscv/run_riscv_matrix.sh "$RISCV_OUT/matrix"
 ```
 
-It descends from this baseline and adds the final WCL/IWTI experiment,
-eight-application O2 evaluation, analysis, and reproducibility package.
+`run_riscv_smoke.sh` uses `build/RISCV_TCC_OPT/gem5.opt` by default.
+`run_riscv_matrix.sh` runs the same suite against every built target among
+`RISCV_TCC`, `RISCV_TCC_OPT`, and `RISCV_TCC_ADAPT`.
+
+### RISC-V STAMP validation
+
+The combined STAMP runners build the applications before simulation unless
+`RISCV_SKIP_BUILD=1` is set:
+
+```bash
+REPRESENTATIVE_OUT="/tmp/tcc_riscv_stamp_representative_$(date +%Y%m%d-%H%M%S)"
+SCALEOUT_OUT="/tmp/tcc_riscv_stamp_scaleout_$(date +%Y%m%d-%H%M%S)"
+
+tests/tcc_stamp/riscv/run_representative.sh "$REPRESENTATIVE_OUT"
+tests/tcc_stamp/riscv/run_scaleout.sh "$SCALEOUT_OUT"
+```
+
+`run_representative.sh` covers Kmeans, Labyrinth, Intruder, and Yada.
+`run_scaleout.sh` covers Bayes, Genome, SSCA2, and Vacation. Together they
+cover all eight STAMP applications on every built protocol variant and core
+counts `{2, 4, 8, 16}`.
 
 ## Documentation
 
-The original gem5 documentation is retained in
-[`README.gem5.md`](README.gem5.md).
-
-The TCC implementation remains subject to the declared correctness,
-configuration, workload, and capacity boundaries recorded by the accompanying
-graduation-project evidence.
+- [TCC_basic design document](docs/tcc/TCC_DESIGN.md)
+- [ISA adaptation contract](docs/tcc/ISA_CONTRACT.md)
+- [TCC conformance specification](docs/tcc/TCC_CONFORMANCE_SPEC.md)
+- [Semantic merge record](docs/tcc/SEMANTIC_MERGE_20261025.md)
+- [RISC-V validation report](docs/tcc/RISCV_VALIDATION_20261213.md)
+- [RISC-V STAMP application matrix](docs/tcc/RISCV_STAMP_SCALEOUT_20261213.md)
+- [Original gem5 documentation](README.gem5.md)
