@@ -6978,6 +6978,12 @@ TCCSequencer::tccObserveCommitLine(
 {
     if (source == m_version)
         return;
+    fatal_if(m_commit_token_acquired,
+             "TCC context %u observed commit line %#llx from context %llu "
+             "(order %llu) while holding the commit token",
+             m_version, static_cast<unsigned long long>(line),
+             static_cast<unsigned long long>(source),
+             static_cast<unsigned long long>(commit_order));
     ++m_tcc_observed_commits;
     if (m_tm_active && !m_doomed && readSetContains(line)) {
         m_doomed = true;
