@@ -8,8 +8,8 @@
    <cc:Work>
     <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
     <dc:title>Figure 5. Constraints, control points, and scope</dc:title>
-    <dc:date>2026-12-25T17:21:55.274413</dc:date>
-    <dc:description>Domain-and-gate constraint map: blue private speculative state attempts to cross a jointly required visibility/serialization gate, and only the orange committed result enters the committed observation domain. A separate legend distinguishes dashed attempted updates from solid admitted commits and explains the four domain colors. Cost and arbitration annotations are explicitly separated from the four gate controls and are neither additional correctness properties nor completion-time bounds. I-1…I-10 are implementation enforcement checks; C1…C5 apply only in the committed observation domain.</dc:description>
+    <dc:date>2026-12-25T17:29:51.951012</dc:date>
+    <dc:description>Domain-and-gate constraint map: blue private speculative state attempts to cross a jointly required visibility/serialization gate, and only the orange committed result enters the committed observation domain. A separate legend distinguishes dashed attempted updates from solid admitted commits and explains the four domain colors. I-1…I-10 are implementation enforcement checks; C1…C5 apply only in the committed observation domain. Detailed service-cost and arbitration-policy parameters remain in the surrounding C.3/C.4 prose.</dc:description>
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>
      <cc:Agent>
@@ -43,7 +43,7 @@ Q 12.96 28.0332 12.96 32.346
 L 12.96 293.2704
 Q 12.96 297.5832 17.28 297.5832
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #f8fafc; stroke-dasharray: 3,2.25; stroke-dashoffset: 0; stroke: #4472c4; stroke-width: 0.75; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #f8fafc; stroke-dasharray: 3,2.25; stroke-dashoffset: 0; stroke: #4472c4; stroke-width: 0.75; stroke-linejoin: miter"/>
    </g>
    <g id="patch_3">
     <path d="M 185.76 297.5832
@@ -56,7 +56,7 @@ Q 181.44 28.0332 181.44 32.346
 L 181.44 293.2704
 Q 181.44 297.5832 185.76 297.5832
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #f8fafc; stroke-dasharray: 3,2.25; stroke-dashoffset: 0; stroke: #44546a; stroke-width: 0.75; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #f8fafc; stroke-dasharray: 3,2.25; stroke-dashoffset: 0; stroke: #44546a; stroke-width: 0.75; stroke-linejoin: miter"/>
    </g>
    <g id="patch_4">
     <path d="M 371.52 297.5832
@@ -69,7 +69,7 @@ Q 367.2 28.0332 367.2 32.346
 L 367.2 293.2704
 Q 367.2 297.5832 371.52 297.5832
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #f8fafc; stroke-dasharray: 3,2.25; stroke-dashoffset: 0; stroke: #ed7d31; stroke-width: 0.75; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #f8fafc; stroke-dasharray: 3,2.25; stroke-dashoffset: 0; stroke: #ed7d31; stroke-width: 0.75; stroke-linejoin: miter"/>
    </g>
    <g id="patch_5">
     <path d="M 34.56 112.1328
@@ -82,7 +82,7 @@ Q 30.24 69.0048 30.24 73.3176
 L 30.24 107.82
 Q 30.24 112.1328 34.56 112.1328
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #f8fafc; stroke: #4472c4; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #f8fafc; stroke: #4472c4; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
    <g id="patch_6">
     <path d="M 34.56 185.4504
@@ -95,7 +95,7 @@ Q 30.24 133.6968 30.24 138.0096
 L 30.24 181.1376
 Q 30.24 185.4504 34.56 185.4504
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #f8fafc; stroke: #4472c4; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #f8fafc; stroke: #4472c4; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
    <g id="patch_7">
     <path d="M 34.56 263.0808
@@ -108,7 +108,7 @@ Q 30.24 207.0144 30.24 211.3272
 L 30.24 258.768
 Q 30.24 263.0808 34.56 263.0808
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #f8fafc; stroke: #4472c4; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #f8fafc; stroke: #4472c4; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
    <g id="patch_8">
     <path d="M 203.04 103.5072
@@ -121,7 +121,7 @@ Q 198.72 60.3792 198.72 64.692
 L 198.72 99.1944
 Q 198.72 103.5072 203.04 103.5072
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
    <g id="patch_9">
     <path d="M 203.04 168.1992
@@ -134,7 +134,7 @@ Q 198.72 120.7584 198.72 125.0712
 L 198.72 163.8864
 Q 198.72 168.1992 203.04 168.1992
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #f8fafc; stroke: #44546a; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #f8fafc; stroke: #44546a; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
    <g id="patch_10">
     <path d="M 203.04 224.2656
@@ -147,7 +147,7 @@ Q 198.72 185.4504 198.72 189.7632
 L 198.72 219.9528
 Q 198.72 224.2656 203.04 224.2656
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #f8fafc; stroke: #44546a; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #f8fafc; stroke: #44546a; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
    <g id="patch_11">
     <path d="M 203.04 280.332
@@ -160,7 +160,7 @@ Q 198.72 239.3604 198.72 243.6732
 L 198.72 276.0192
 Q 198.72 280.332 203.04 280.332
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
    <g id="patch_12">
     <path d="M 388.8 86.256
@@ -173,7 +173,7 @@ Q 384.48 54.34128 384.48 58.65408
 L 384.48 81.9432
 Q 384.48 86.256 388.8 86.256
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
    <g id="patch_13">
     <path d="M 388.8 129.384
@@ -186,7 +186,7 @@ Q 384.48 97.46928 384.48 101.78208
 L 384.48 125.0712
 Q 384.48 129.384 388.8 129.384
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
    <g id="patch_14">
     <path d="M 388.8 172.512
@@ -199,7 +199,7 @@ Q 384.48 140.59728 384.48 144.91008
 L 384.48 168.1992
 Q 384.48 172.512 388.8 172.512
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
    <g id="patch_15">
     <path d="M 388.8 215.64
@@ -212,7 +212,7 @@ Q 384.48 183.72528 384.48 188.03808
 L 384.48 211.3272
 Q 384.48 215.64 388.8 215.64
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
    <g id="patch_16">
     <path d="M 388.8 258.768
@@ -225,7 +225,7 @@ Q 384.48 226.85328 384.48 231.16608
 L 384.48 254.4552
 Q 384.48 258.768 388.8 258.768
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
    <g id="patch_17">
     <path d="M 17.28 357.9624
@@ -238,7 +238,7 @@ Q 12.96 312.678 12.96 316.9908
 L 12.96 353.6496
 Q 12.96 357.9624 17.28 357.9624
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #f2f2f2; stroke: #44546a; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #f2f2f2; stroke: #44546a; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
    <g id="text_1">
     <text style="font-weight: 700; font-size: 7.2px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #595959" x="8.64" y="18.784884" transform="rotate(-0 8.64 18.784884)">C  CORRECTNESS CONSTRAINTS, RESOURCES, AND SCOPE</text>
@@ -307,127 +307,124 @@ z
     <text style="font-size: 5.3px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="263.52" y="269.756502" transform="rotate(-0 263.52 269.756502)">all required ACKs before token release</text>
    </g>
    <g id="text_23">
-    <text style="font-weight: 700; font-size: 4.35px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #595959" x="263.52" y="45.205501" transform="rotate(-0 263.52 45.205501)">COST / POLICY ANNOTATIONS — NOT C1–C5 OR COMPLETION BOUNDS</text>
+    <text style="font-weight: 700; font-size: 4.7px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="263.52" y="289.407735" transform="rotate(-0 263.52 289.407735)">ALL FOUR CONTROLS JOINTLY REQUIRED</text>
    </g>
    <g id="text_24">
-    <text style="font-weight: 700; font-size: 4.7px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="263.52" y="289.407735" transform="rotate(-0 263.52 289.407735)">ALL FOUR CONTROLS REQUIRED</text>
-   </g>
-   <g id="text_25">
     <text style="font-weight: 700; font-size: 6.2px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="436.32" y="66.707513" transform="rotate(-0 436.32 66.707513)">C1  SWMR</text>
    </g>
-   <g id="text_26">
+   <g id="text_25">
     <text style="font-size: 4.8px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="436.32" y="74.627576" transform="rotate(-0 436.32 74.627576)">single committed writer per value</text>
    </g>
-   <g id="text_27">
+   <g id="text_26">
     <text style="font-weight: 700; font-size: 6.2px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="436.32" y="109.835513" transform="rotate(-0 436.32 109.835513)">C2  Data-Value</text>
    </g>
-   <g id="text_28">
+   <g id="text_27">
     <text style="font-size: 4.8px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="436.32" y="117.755576" transform="rotate(-0 436.32 117.755576)">no stale committed read</text>
    </g>
-   <g id="text_29">
+   <g id="text_28">
     <text style="font-weight: 700; font-size: 6.2px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="436.32" y="152.963513" transform="rotate(-0 436.32 152.963513)">C3  Atomic commit</text>
    </g>
-   <g id="text_30">
+   <g id="text_29">
     <text style="font-size: 4.8px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="436.32" y="160.883576" transform="rotate(-0 436.32 160.883576)">whole write set becomes stable</text>
    </g>
-   <g id="text_31">
+   <g id="text_30">
     <text style="font-weight: 700; font-size: 6.2px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="436.32" y="196.091513" transform="rotate(-0 436.32 196.091513)">C4  Commit order</text>
    </g>
-   <g id="text_32">
+   <g id="text_31">
     <text style="font-size: 4.8px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="436.32" y="204.011576" transform="rotate(-0 436.32 204.011576)">unique total/phase order</text>
    </g>
-   <g id="text_33">
+   <g id="text_32">
     <text style="font-weight: 700; font-size: 6.2px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="436.32" y="239.219513" transform="rotate(-0 436.32 239.219513)">C5  Rollback invisible</text>
    </g>
-   <g id="text_34">
+   <g id="text_33">
     <text style="font-size: 4.8px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="436.32" y="247.139576" transform="rotate(-0 436.32 247.139576)">aborted writes never escape</text>
    </g>
-   <g id="text_35">
+   <g id="text_34">
     <text style="font-weight: 700; font-size: 7.2px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="259.2" y="325.856244" transform="rotate(-0 259.2 325.856244)">Declared applicability boundary</text>
    </g>
-   <g id="text_36">
+   <g id="text_35">
     <text style="font-size: 5.25px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="259.2" y="333.329702" transform="rotate(-0 259.2 333.329702)">gem5 SE · Ruby · TimingSimpleCPU · finite workload/profile and declared capacities</text>
    </g>
-   <g id="text_37">
+   <g id="text_36">
     <text style="font-size: 5.25px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="259.2" y="343.033502" transform="rotate(-0 259.2 343.033502)">not RTL · not formal C++/SLICC refinement · not generic fairness or RVWMO-fence proof</text>
    </g>
-   <g id="text_38">
+   <g id="text_37">
     <text style="font-size: 4.9px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #44546a" x="259.2" y="372.26701" transform="rotate(-0 259.2 372.26701)">I-1…I-10 are implementation/runtime enforcement checks for the gate; C1…C5 apply only in the committed observation domain.</text>
    </g>
-   <g id="text_39">
+   <g id="text_38">
     <text style="font-weight: 700; font-size: 5px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #44546a" x="17.28" y="389.548484" transform="rotate(-0 17.28 389.548484)">ARROWS</text>
    </g>
-   <g id="text_40">
+   <g id="text_39">
     <text style="font-size: 5px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #44546a" x="116.64" y="389.548484" transform="rotate(-0 116.64 389.548484)">private update attempts to escape</text>
    </g>
-   <g id="text_41">
+   <g id="text_40">
     <text style="font-size: 5px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #44546a" x="293.76" y="389.548484" transform="rotate(-0 293.76 389.548484)">admitted commit becomes visible</text>
    </g>
-   <g id="text_42">
+   <g id="text_41">
     <text style="font-weight: 700; font-size: 5px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #44546a" x="17.28" y="412.837604" transform="rotate(-0 17.28 412.837604)">DOMAINS</text>
    </g>
-   <g id="text_43">
+   <g id="text_42">
     <text style="font-size: 5px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #44546a" x="104.544" y="412.837604" transform="rotate(-0 104.544 412.837604)">private / speculative</text>
    </g>
-   <g id="text_44">
+   <g id="text_43">
     <text style="font-size: 5px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #44546a" x="208.224" y="412.837604" transform="rotate(-0 208.224 412.837604)">serialization / validation</text>
    </g>
-   <g id="text_45">
+   <g id="text_44">
     <text style="font-size: 5px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #44546a" x="316.224" y="412.837604" transform="rotate(-0 316.224 412.837604)">commit / overflow / visible</text>
    </g>
-   <g id="text_46">
+   <g id="text_45">
     <text style="font-size: 5px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #44546a" x="428.544" y="412.835212" transform="rotate(-0 428.544 412.835212)">scope boundary</text>
    </g>
-   <g id="text_47">
+   <g id="text_46">
     <text style="font-weight: 700; font-size: 5.9px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #595959" x="19.008" y="37.999429" transform="rotate(-0 19.008 37.999429)">PRIVATE / SPECULATIVE DOMAIN</text>
    </g>
-   <g id="text_48">
+   <g id="text_47">
     <text style="font-weight: 700; font-size: 5.9px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #595959" x="187.488" y="37.999429" transform="rotate(-0 187.488 37.999429)">VISIBILITY &amp; SERIALIZATION GATE</text>
    </g>
-   <g id="text_49">
+   <g id="text_48">
     <text style="font-weight: 700; font-size: 5.9px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #595959" x="373.248" y="37.999429" transform="rotate(-0 373.248 37.999429)">COMMITTED OBSERVATION DOMAIN</text>
    </g>
    <g id="patch_18">
     <path d="M 143.561426 235.0476
 Q 161.999025 235.0476 179.430394 235.0476
-" clip-path="url(#p1a7e6201e6)" style="fill: none; stroke-dasharray: 3.6,2.7; stroke-dashoffset: 0; stroke: #4472c4; stroke-width: 0.9; stroke-linecap: round"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: none; stroke-dasharray: 3.6,2.7; stroke-dashoffset: 0; stroke: #4472c4; stroke-width: 0.9; stroke-linecap: round"/>
     <path d="M 176.430394 233.5476
 L 179.430394 235.0476
 L 176.430394 236.5476
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #4472c4; stroke-dasharray: 3.6,2.7; stroke-dashoffset: 0; stroke: #4472c4; stroke-width: 0.9; stroke-linecap: round"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #4472c4; stroke-dasharray: 3.6,2.7; stroke-dashoffset: 0; stroke: #4472c4; stroke-width: 0.9; stroke-linecap: round"/>
    </g>
    <g id="patch_19">
     <path d="M 346.599316 235.0476
 Q 356.400484 235.0476 365.195421 235.0476
-" clip-path="url(#p1a7e6201e6)" style="fill: none; stroke: #ed7d31; stroke-width: 0.9; stroke-linecap: round"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: none; stroke: #ed7d31; stroke-width: 0.9; stroke-linecap: round"/>
     <path d="M 362.195421 233.5476
 L 365.195421 235.0476
 L 362.195421 236.5476
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #ed7d31; stroke: #ed7d31; stroke-width: 0.9; stroke-linecap: round"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #ed7d31; stroke: #ed7d31; stroke-width: 0.9; stroke-linecap: round"/>
    </g>
    <g id="patch_20">
     <path d="M 87.403008 388.152
 Q 99.361157 388.152 110.313075 388.152
-" clip-path="url(#p1a7e6201e6)" style="fill: none; stroke-dasharray: 3.6,2.7; stroke-dashoffset: 0; stroke: #4472c4; stroke-width: 0.9; stroke-linecap: round"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: none; stroke-dasharray: 3.6,2.7; stroke-dashoffset: 0; stroke: #4472c4; stroke-width: 0.9; stroke-linecap: round"/>
     <path d="M 107.913075 386.952
 L 110.313075 388.152
 L 107.913075 389.352
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #4472c4; stroke-dasharray: 3.6,2.7; stroke-dashoffset: 0; stroke: #4472c4; stroke-width: 0.9; stroke-linecap: round"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #4472c4; stroke-dasharray: 3.6,2.7; stroke-dashoffset: 0; stroke: #4472c4; stroke-width: 0.9; stroke-linecap: round"/>
    </g>
    <g id="patch_21">
     <path d="M 264.523008 388.152
 Q 276.481157 388.152 287.433075 388.152
-" clip-path="url(#p1a7e6201e6)" style="fill: none; stroke: #ed7d31; stroke-width: 0.9; stroke-linecap: round"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: none; stroke: #ed7d31; stroke-width: 0.9; stroke-linecap: round"/>
     <path d="M 285.033075 386.952
 L 287.433075 388.152
 L 285.033075 389.352
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #ed7d31; stroke: #ed7d31; stroke-width: 0.9; stroke-linecap: round"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #ed7d31; stroke: #ed7d31; stroke-width: 0.9; stroke-linecap: round"/>
    </g>
-   <g id="text_50">
+   <g id="text_49">
     <g id="patch_22">
      <path d="M 30.326562 288.108374
 L 142.473437 288.108374
@@ -443,41 +440,7 @@ z
     </g>
     <text style="font-style: italic; font-size: 5px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #595959" x="86.4" y="286.041284" transform="rotate(-0 86.4 286.041284)">not part of the committed observation domain</text>
    </g>
-   <g id="text_51">
-    <g id="patch_23">
-     <path d="M 185.76 62.711383
-L 236.789516 62.711383
-Q 237.541516 62.711383 237.541516 61.959383
-L 237.541516 51.898537
-Q 237.541516 51.146537 236.789516 51.146537
-L 185.76 51.146537
-Q 185.008 51.146537 185.008 51.898537
-L 185.008 61.959383
-Q 185.008 62.711383 185.76 62.711383
-z
-" style="fill: #f8fafc; opacity: 0.92"/>
-    </g>
-    <text style="font-size: 4.7px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; fill: #595959" transform="translate(185.76 55.725319)">commit service model</text>
-    <text style="font-size: 4.7px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; fill: #595959" transform="translate(185.76 60.753493)">S = 4 + ceil(bytes / 16)</text>
-   </g>
-   <g id="text_52">
-    <g id="patch_24">
-     <path d="M 242.649531 62.713632
-L 315.36 62.713632
-Q 316.112 62.713632 316.112 61.961632
-L 316.112 51.896288
-Q 316.112 51.144288 315.36 51.144288
-L 242.649531 51.144288
-Q 241.897531 51.144288 241.897531 51.896288
-L 241.897531 61.961632
-Q 241.897531 62.713632 242.649531 62.713632
-z
-" style="fill: #f8fafc; opacity: 0.92"/>
-    </g>
-    <text style="font-size: 4.7px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; fill: #595959" transform="translate(252.830172 55.72307)">ordering / arbitration policy</text>
-    <text style="font-size: 4.7px; font-family: 'Microsoft YaHei', 'DejaVu Sans', sans-serif; fill: #595959" transform="translate(242.649531 60.755742)">configured budgets &amp; deadlines</text>
-   </g>
-   <g id="patch_25">
+   <g id="patch_23">
     <path d="M 84.024 415.75392
 L 98.28 415.75392
 Q 100.224 415.75392 100.224 413.81316
@@ -488,9 +451,9 @@ Q 82.08 407.12832 82.08 409.06908
 L 82.08 413.81316
 Q 82.08 415.75392 84.024 415.75392
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #f8fafc; stroke: #4472c4; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #f8fafc; stroke: #4472c4; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
-   <g id="patch_26">
+   <g id="patch_24">
     <path d="M 187.704 415.75392
 L 201.96 415.75392
 Q 203.904 415.75392 203.904 413.81316
@@ -501,9 +464,9 @@ Q 185.76 407.12832 185.76 409.06908
 L 185.76 413.81316
 Q 185.76 415.75392 187.704 415.75392
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #f8fafc; stroke: #44546a; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #f8fafc; stroke: #44546a; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
-   <g id="patch_27">
+   <g id="patch_25">
     <path d="M 295.704 415.75392
 L 309.96 415.75392
 Q 311.904 415.75392 311.904 413.81316
@@ -514,9 +477,9 @@ Q 293.76 407.12832 293.76 409.06908
 L 293.76 413.81316
 Q 293.76 415.75392 295.704 415.75392
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #fce4d6; stroke: #ed7d31; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
-   <g id="patch_28">
+   <g id="patch_26">
     <path d="M 408.024 415.75392
 L 422.28 415.75392
 Q 424.224 415.75392 424.224 413.81316
@@ -527,12 +490,12 @@ Q 406.08 407.12832 406.08 409.06908
 L 406.08 413.81316
 Q 406.08 415.75392 408.024 415.75392
 z
-" clip-path="url(#p1a7e6201e6)" style="fill: #f2f2f2; stroke: #44546a; stroke-width: 0.9; stroke-linejoin: miter"/>
+" clip-path="url(#pf3fc7e54a3)" style="fill: #f2f2f2; stroke: #44546a; stroke-width: 0.9; stroke-linejoin: miter"/>
    </g>
   </g>
  </g>
  <defs>
-  <clipPath id="p1a7e6201e6">
+  <clipPath id="pf3fc7e54a3">
    <rect x="0" y="0" width="518.4" height="431.28"/>
   </clipPath>
  </defs>
