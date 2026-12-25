@@ -81,8 +81,8 @@ verify the relevant commit, conflict, overflow, commit-wait, and I/O counters.
 
 ### 3.2 STAMP application matrix
 
-The bounded-input STAMP validation runs all eight applications on `{2, 4, 8,
-16}` x86-64 cores:
+The bounded-input STAMP validation runs all eight applications on
+`X86_TCC_OPT` at 2, 4, 8, and 16 x86-64 cores:
 
 ```text
 8 applications x 4 core counts = 32/32 PASS
@@ -91,6 +91,15 @@ The bounded-input STAMP validation runs all eight applications on `{2, 4, 8,
 Every run requires at least one committed transaction, no simulator failure,
 and an application-specific result check. Performance differences are not used
 as correctness evidence.
+
+The reproducible entry point is:
+
+```bash
+tests/tcc_stamp/x86/run_matrix.sh /tmp/tcc_x86_stamp_matrix
+```
+
+The runner also records the eight one-core reference runs separately from the
+32 multi-core matrix rows.
 
 ## 4. RISC-V RV64 validation
 
@@ -173,8 +182,12 @@ Model builds, validation build paths, and runnable commands are maintained in
 - `tests/tcc_semantics/run_merge_short.sh` for the x86-64 short semantic suite;
 - `tests/tcc_semantics/run_x86_semantics.sh` for the complete x86-64 semantic
   matrix;
+- `tests/tcc_stamp/x86/run_matrix.sh` for the bounded-input x86-64 STAMP
+  matrix;
 - `python3 -m unittest discover -s util/tcc_verify -p 'test_*.py' -v` for the
   abstract-model and trace-checker unit tests;
+- `python3 util/tcc_verify/tcc_invariants_z3.py` for the bounded Z3 mechanism
+  model and its token-removal negative control;
 - `util/tcc_verify/run_basic_conformance_repro.sh` for the combined bounded
   conformance bundle;
 - `util/tcc_verify/run_randomized_arbiter_matrix.sh` for randomized
@@ -190,8 +203,11 @@ The STAMP runners build their guest binaries by default. Output logs, console
 files, `stats.txt`, and summaries should be directed to a user-selected output
 directory outside version control.
 
-The Python abstract model is a bounded exhaustive exploration rather than a
-Z3 theorem-prover proof. Its phase model covers the Basic and FIFO scheduling
+The Python abstract model is a bounded exhaustive exploration; a separate
+bounded Z3 model checks the abstract transition relation for I-2, I-3, and
+I-4 and requires a token-removal variant to produce an I-2 counterexample.
+Neither model proves arbitrary-size executions or refines the C++/SLICC
+implementation. The Python phase model covers the Basic and FIFO scheduling
 abstractions. TCC's safety invariants are scheduling-order independent, while
 the concrete `TCC_ADAPT` implementation is exercised separately by the
 semantic and randomized implementation matrices. The model does not prove

@@ -180,7 +180,7 @@ fi
 
 labyrinth_input="$repo/results/riscv_stamp_inputs/labyrinth/tiny-8x8x2-n4.txt"
 mkdir -p -- "$(dirname "$labyrinth_input")"
-cp "$repo/tests/tcc_stamp/riscv/inputs/labyrinth-tiny.txt" \
+cp "$repo/tests/tcc_stamp/inputs/labyrinth-tiny.txt" \
     "$labyrinth_input"
 
 yada_input="$repo/results/riscv_stamp_inputs/yada/spiral.2"
