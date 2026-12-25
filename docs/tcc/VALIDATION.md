@@ -2,8 +2,9 @@
 
 This document consolidates the final validation evidence for `TCC_basic`. The
 correctness argument and implementation invariants are defined in
-[`TCC_CONFORMANCE_SPEC.md`](TCC_CONFORMANCE_SPEC.md), and the system design in
-[`TCC_DESIGN.md`](TCC_DESIGN.md).
+[`TCC_CONFORMANCE_SPEC.md`](TCC_CONFORMANCE_SPEC.md), and the system
+implementation design in
+[`TCC_IMPLEMENTATION_DESIGN.md`](TCC_IMPLEMENTATION_DESIGN.md).
 
 ## 1. Validation claim
 

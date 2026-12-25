@@ -6,8 +6,8 @@ transactional coherence core; ISA-specific code is limited to m5op encoding,
 checkpoint state, and transactional atomic-operation handling.
 
 The complete semantics, architecture, behavior, resource constraints, and
-validation argument are recorded in the
-[TCC_basic design document](docs/tcc/TCC_DESIGN.md).
+validation argument for the `TCC_basic` implementation are recorded in the
+[TCC_basic implementation design document](docs/tcc/TCC_IMPLEMENTATION_DESIGN.md).
 
 ## Scope
 
@@ -200,7 +200,7 @@ python3 util/tcc_verify/tcc_invariants_z3.py
 
 ## Documentation
 
-- [TCC_basic design document](docs/tcc/TCC_DESIGN.md)
+- [TCC_basic implementation design document](docs/tcc/TCC_IMPLEMENTATION_DESIGN.md)
 - [ISA adaptation contract](docs/tcc/ISA_CONTRACT.md)
 - [TCC conformance specification](docs/tcc/TCC_CONFORMANCE_SPEC.md)
 - [Final validation matrix](docs/tcc/VALIDATION.md)

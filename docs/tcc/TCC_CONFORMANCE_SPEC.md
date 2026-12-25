@@ -3,7 +3,8 @@
 This document defines the normative observable semantics and validation
 obligations of `TCC_basic`. The system architecture, component behavior, and
 resource constraints are documented in
-[`TCC_DESIGN.md`](TCC_DESIGN.md), ISA-specific contracts in
+[`TCC_IMPLEMENTATION_DESIGN.md`](TCC_IMPLEMENTATION_DESIGN.md),
+ISA-specific contracts in
 [`ISA_CONTRACT.md`](ISA_CONTRACT.md), and the final result matrix in
 [`VALIDATION.md`](VALIDATION.md).
 
