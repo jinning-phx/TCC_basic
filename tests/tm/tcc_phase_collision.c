@@ -6,13 +6,10 @@
 #define SYS_clone 56
 #define CHILD_STACK_BYTES (64 * 1024)
 #ifndef ITERATIONS
-#define ITERATIONS 32
+#define ITERATIONS 64
 #endif
 #ifndef ACCESS_MODE
 #define ACCESS_MODE 1
-#endif
-#ifndef COMMIT_LINES
-#define COMMIT_LINES 4
 #endif
 
 struct Cell {
@@ -20,7 +17,7 @@ struct Cell {
     uint8_t padding[56];
 } __attribute__((aligned(64)));
 
-static struct Cell targets[COMMIT_LINES];
+static struct Cell target;
 static struct Cell child_ready;
 static struct Cell parent_done;
 static struct Cell child_operations;
@@ -66,12 +63,12 @@ child_main(void)
     child_ready.value = 1;
     while (!parent_done.value) {
 #if ACCESS_MODE == 0
-        volatile uint64_t snapshot = targets[0].value;
+        volatile uint64_t snapshot = target.value;
         (void)snapshot;
         ++operations;
 #else
-        targets[0].value = value++;
-        operations += targets[0].value != 0;
+        target.value = value++;
+        operations += target.value != 0;
 #endif
     }
     child_operations.value = operations;
@@ -98,10 +95,7 @@ parent_main(void)
 
     for (uint64_t iteration = 1; iteration <= ITERATIONS; ++iteration) {
         m5_tm_begin();
-        for (uint64_t line = 0; line < COMMIT_LINES; ++line) {
-            targets[line].value =
-                UINT64_C(0x100000000) + (line << 32) + iteration;
-        }
+        target.value = UINT64_C(0x100000000) + iteration;
         while (!m5_tm_commit()) {
         }
     }

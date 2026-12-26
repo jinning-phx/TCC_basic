@@ -6,19 +6,19 @@ GEM5_ROOT=${GEM5_ROOT:-$(cd -- "${SCRIPT_DIR}/../.." && pwd)}
 RESULT_ROOT=${RESULT_ROOT:-${GEM5_ROOT}/results/tcc_protocol_transition_directed}
 GEM5=${GEM5_BIN:-${GEM5_ROOT}/build/X86_TCC/gem5.opt}
 CONFIG=${GEM5_ROOT}/configs/deprecated/example/se.py
-REPLACEMENT_BINARY=${GEM5_ROOT}/tests/tm/tcc_l1_replacement_v25
-COLLISION_BINARY=${GEM5_ROOT}/tests/tm/tcc_phase_collision_v25
-READ_COLLISION_BINARY=${GEM5_ROOT}/tests/tm/tcc_phase_read_collision_v25
-READ_COLLECT_BINARY=${GEM5_ROOT}/tests/tm/tcc_read_collect_collision_v25
-STALE_REFILL_BINARY=${GEM5_ROOT}/tests/tm/tcc_stale_refill_commit_v25
-TRANSACTIONAL_RMW_BINARY=${GEM5_ROOT}/tests/tm/tcc_transactional_rmw_v25
-PUBLISH_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_publish_write_collision_v25
-RELEASE_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_release_write_collision_v25
-STORE_COMMIT_BINARY=${GEM5_ROOT}/tests/tm/tcc_store_commit_collision_v25
-STORE_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_store_write_collision_v25
-IFETCH_COMMIT_BINARY=${GEM5_ROOT}/tests/tm/tcc_ifetch_commit_collision_v25
-IFETCH_WRITE_BINARY=${GEM5_ROOT}/tests/tm/tcc_ifetch_write_collision_v25
-BLOCKING_COMMIT_BINARY=${GEM5_ROOT}/tests/tm/tcc_blocking_commit_boundary_v25
+REPLACEMENT_BINARY=tests/tm/tcc_l1_replacement_v25
+COLLISION_BINARY=tests/tm/tcc_phase_collision_v25
+READ_COLLISION_BINARY=tests/tm/tcc_phase_read_collision_v25
+READ_COLLECT_BINARY=tests/tm/tcc_read_collect_collision_v25
+STALE_REFILL_BINARY=tests/tm/tcc_stale_refill_commit_v25
+TRANSACTIONAL_RMW_BINARY=tests/tm/tcc_transactional_rmw_v25
+PUBLISH_WRITE_BINARY=tests/tm/tcc_publish_write_collision_v25
+RELEASE_WRITE_BINARY=tests/tm/tcc_release_write_collision_v25
+STORE_COMMIT_BINARY=tests/tm/tcc_store_commit_collision_v25
+STORE_WRITE_BINARY=tests/tm/tcc_store_write_collision_v25
+IFETCH_COMMIT_BINARY=tests/tm/tcc_ifetch_commit_collision_v25
+IFETCH_WRITE_BINARY=tests/tm/tcc_ifetch_write_collision_v25
+BLOCKING_COMMIT_BINARY=tests/tm/tcc_blocking_commit_boundary_v25
 RUN_TIMEOUT=${RUN_TIMEOUT:-90s}
 GEM5_PYTHON_LIB=${GEM5_PYTHON_LIB:-}
 SLOW_NETWORK_ARGS=(
@@ -33,6 +33,10 @@ SLOW_NETWORK_ARGS=(
     -P 'system.ruby.network.int_links[5].latency=30'
 )
 
+mkdir -p "${RESULT_ROOT}"
+RESULT_ROOT=$(cd -- "${RESULT_ROOT}" && pwd)
+cd -- "${GEM5_ROOT}"
+
 make -C "${GEM5_ROOT}/tests/tm" \
     tcc_l1_replacement_v25 tcc_phase_collision_v25 \
     tcc_phase_read_collision_v25 tcc_read_collect_collision_v25 \
@@ -42,7 +46,6 @@ make -C "${GEM5_ROOT}/tests/tm" \
     tcc_store_commit_collision_v25 tcc_store_write_collision_v25 \
     tcc_ifetch_commit_collision_v25 tcc_ifetch_write_collision_v25 \
     tcc_blocking_commit_boundary_v25
-mkdir -p "${RESULT_ROOT}"
 rm -f "${RESULT_ROOT}/console.log" "${RESULT_ROOT}/protocol.log"
 
 LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
