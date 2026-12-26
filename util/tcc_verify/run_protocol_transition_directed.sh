@@ -112,7 +112,8 @@ rm -f "${read_collect_out}/console.log" \
 LD_LIBRARY_PATH="${GEM5_PYTHON_LIB}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
 timeout "${RUN_TIMEOUT}" "${GEM5}" \
     --debug-flags=ProtocolTrace --debug-file=protocol.log \
-    -d "${read_collect_out}" "${CONFIG}" --ruby --tcc-event-driven-commit \
+    -d "${read_collect_out}" "${CONFIG}" \
+    "${SLOW_NETWORK_ARGS[@]}" --ruby --tcc-event-driven-commit \
     --cpu-type=TimingSimpleCPU --num-cpus=2 \
     --cmd="${READ_COLLECT_BINARY}" \
     > "${read_collect_out}/console.log" 2>&1
